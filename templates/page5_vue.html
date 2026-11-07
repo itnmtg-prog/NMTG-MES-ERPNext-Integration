@@ -36,6 +36,11 @@ Data View | NMTG
   };
 </script>
 
+<script>
+  window.JMS_CURRENT_USERNAME = {{ (session.get("username") or "") | tojson }};
+  window.JMS_CURRENT_USER = window.JMS_CURRENT_USERNAME;
+  window.JMS_USER_ROLE = {{ (session.get("role") or "") | tojson }};
+</script>
 <script
   type="module"
   src="{{ url_for('static', filename='vue/data-view/data-view.js') }}?v={{ version }}"

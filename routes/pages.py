@@ -73,6 +73,15 @@ def get_process_master_process_names():
 def index():
     return render_template("page1.html", active_page="page1")
 
+# PAGE1_VUE_PILOT_V1
+@pages_bp.route("/page1-vue")
+@page_required("page1")
+def page1_vue():
+    return render_template(
+        "page1_vue.html",
+        active_page="page1",
+    )
+
 
 @pages_bp.route("/page2")
 @page_required("page2")
@@ -106,6 +115,10 @@ def page4():
 
 @pages_bp.route("/page5")
 def page5():
+    # PAGE5_RETIRED_V1  old Data View retired, Vue page is the live one
+    from flask import redirect, url_for
+    return redirect(url_for("pages.page5_vue"))
+
     from db import get_connection
     dispatch_access = False
     if session.get("role") == "supervisor" and session.get("username") != "admin":

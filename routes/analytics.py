@@ -5,7 +5,7 @@ When a single date is passed (from=to), shows that day's data.
 Default: last 30 days.
 """
 
-from datetime import date, timedelta
+from datetime import date
 
 from flask import Blueprint, jsonify, request
 

@@ -1,4 +1,4 @@
-﻿
+
 /* =========================================================
    NMTG JMS - FINAL GLOBAL THEME LAYER V1
 
@@ -728,3 +728,73 @@ tr:hover {
    END FINAL GLOBAL THEME
 ========================================================= */
 
+
+/* JMS_DARK_FIX_V1 */
+html.jms-dark-theme table th,
+html.jms-dark-theme table td {
+  background-color: var(--theme-surface) !important;
+  color: var(--theme-text) !important;
+  border-color: var(--theme-border) !important;
+}
+html.jms-dark-theme table tbody tr:hover td {
+  background-color: var(--theme-hover, #242d35) !important;
+}
+
+html.jms-dark-theme .header-stat,
+html.jms-dark-theme .wip-bar,
+html.jms-dark-theme .logged-user-display,
+html.jms-dark-theme .nmtg-dd-v3-avatar,
+html.jms-dark-theme kbd {
+  background-color: var(--theme-surface-soft, #20272e) !important;
+  color: var(--theme-text) !important;
+  border-color: var(--theme-border) !important;
+}
+
+html.jms-dark-theme .pill-num,
+html.jms-dark-theme .pill-days-tag {
+  background-color: var(--theme-hover, #242d35) !important;
+  color: var(--theme-text-secondary, #c6cdd4) !important;
+  border-color: var(--theme-border) !important;
+}
+
+html.jms-dark-theme .proc-pill-v2.pill-done,
+html.jms-dark-theme .timeline-badge-ontime {
+  background-color: #14301f !important;
+  border-color: #2f6a46 !important;
+  color: #8de7ad !important;
+}
+
+html.jms-dark-theme .proc-pill-v2.pill-overdue,
+html.jms-dark-theme .timeline-badge-delayed,
+html.jms-dark-theme .remaining-stat.remaining-red,
+html.jms-dark-theme .auth-modal-icon-danger,
+html.jms-dark-theme .erp-notification-count {
+  background-color: #3a1e22 !important;
+  border-color: #8a3b45 !important;
+  color: #ff9ea8 !important;
+}
+
+html.jms-dark-theme .radio-label.ok,
+html.jms-dark-theme .radio-label.notok {
+  background-color: var(--theme-surface-soft, #20272e) !important;
+  color: var(--theme-text) !important;
+  border-color: var(--theme-border) !important;
+}
+
+html.jms-dark-theme .erp-sidebar-divider {
+  background-color: var(--theme-border) !important;
+}
+
+html.jms-dark-theme .p-select,
+html.jms-dark-theme .p-select-overlay,
+html.jms-dark-theme .p-select-list,
+html.jms-dark-theme .p-select-option,
+html.jms-dark-theme .p-select-label {
+  background-color: var(--theme-surface) !important;
+  color: var(--theme-text) !important;
+  border-color: var(--theme-border) !important;
+}
+html.jms-dark-theme .p-select-option:hover,
+html.jms-dark-theme .p-select-option.p-focus {
+  background-color: var(--theme-hover, #242d35) !important;
+}

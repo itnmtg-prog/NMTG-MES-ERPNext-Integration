@@ -1,4 +1,4 @@
-﻿<script setup>
+<script setup>
 import {
     computed,
     onBeforeUnmount,
@@ -32,6 +32,7 @@ const previousGlobalLoadData =
 ========================================================= */
 
 const activeTab = ref("ppc");
+const jcView = ref("active");
 
 const loading = ref(false);
 const errorMessage = ref("");
@@ -45,6 +46,10 @@ const perPage = ref(50);
 const search = ref("");
 const sortCol = ref("");
 const sortOrder = ref("desc");
+
+const autoOnly = ref(false);
+
+watch(autoOnly, () => { page.value = 1; loadPpcData(); });
 
 let searchTimer = null;
 let requestSequence = 0;
@@ -1266,6 +1271,12 @@ function buildPpcParams({
         "1"
     );
 
+    if (autoOnly.value) {
+        params.set("auto_oee_only", "1");
+    }
+
+    params.set("jc_view", jcView.value);
+
 
     Object.entries(
         excelFilters.value
@@ -1929,6 +1940,133 @@ function openPriorityPreview(row) {
 }
 
 
+window.JMS_STAGE_CHANGED = function () { loadPpcData(); };
+
+// DVV_STAGE_FORM_V1
+const stageSaving = ref(false);
+const stageConfirm = ref(false);
+const stageForm = ref({ actual: "", remark: "", rm: "", sub: false, vendor: "", leadDays: "" });
+
+const stagePlanned = computed(() => {
+  const it = stageItem.value || {};
+  const jc = Number(it.job_card_qty);
+  if (isFinite(jc) && jc > 0) { return jc; }
+  const so = Number(it.so_qty);
+  if (isFinite(so) && so > 0) { return so; }
+  return null;
+});
+
+const stageIsRm = computed(() =>
+  String(previewNextProcess.value || "").trim().toLowerCase() === "raw material"
+);
+
+const stageExpected = computed(() => {
+  const d = parseInt(stageForm.value.leadDays, 10);
+  if (!d || d < 1) { return ""; }
+  const t = new Date();
+  t.setDate(t.getDate() + d);
+  return t.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+});
+
+watch(stageItem, (it) => {
+  stageConfirm.value = false;
+  stageMore.value = false;
+  const planned = stagePlanned.value;
+  let a = it && it.actual_qty;
+  if (!a || String(a) === "0") { a = planned == null ? "" : planned; }
+  stageForm.value = { actual: a, remark: "", rm: "", sub: false, vendor: "", leadDays: "" };
+});
+
+// DVV_RAIL_V1
+const stageMore = ref(false);
+
+const stageProcesses = computed(() => {
+  const it = stageItem.value || {};
+  return Array.isArray(it.processes) ? it.processes : [];
+});
+
+const stageIdx = computed(() => {
+  const it = stageItem.value || {};
+  return it.wip_process_index == null ? -1 : Number(it.wip_process_index);
+});
+
+function stageRailClass(i) {
+  return {
+    done: i < stageIdx.value,
+    now: i === stageIdx.value,
+    next: i === stageIdx.value + 1
+  };
+}
+
+function stageToast(message, kind) {
+  if (window.ERP && typeof window.ERP.toast === "function") {
+    window.ERP.toast(message, kind || "success");
+  }
+}
+
+async function submitStageChange() {
+  const next = previewNextProcess.value;
+  if (!next) { stageToast("No further stage for this item.", "warn"); return; }
+
+  const planned = stagePlanned.value;
+  const raw = stageForm.value.actual;
+  const actual = raw === "" || raw == null ? null : Number(raw);
+  if (actual !== null && (!isFinite(actual) || actual < 0)) {
+    stageToast("Enter a valid Actual Qty", "error"); return;
+  }
+  if (actual !== null && planned != null && actual > planned) {
+    stageToast("Actual Qty cannot be more than Planned Qty", "error"); return;
+  }
+  if (stageForm.value.sub) {
+    if (!String(stageForm.value.vendor).trim()) { stageToast("Enter the vendor name", "error"); return; }
+    if (!parseInt(stageForm.value.leadDays, 10)) { stageToast("Enter the lead days", "error"); return; }
+  }
+
+  if (!stageConfirm.value) { stageConfirm.value = true; return; }
+
+  stageSaving.value = true;
+  const by = String(window.JMS_CURRENT_USER || window.JMS_CURRENT_USERNAME || "System").trim();
+  const jcNo = sideRow.value.job_card_no;
+  const itemName = sideRow.value.item_name;
+
+  try {
+    let data;
+    if (stageForm.value.sub) {
+      data = await apiJson("/api/wip/subcontract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          job_card_no: jcNo, item_name: itemName, process: next,
+          vendor_name: String(stageForm.value.vendor).trim(),
+          lead_days: parseInt(stageForm.value.leadDays, 10),
+          changed_by: by,
+          stage_remark: String(stageForm.value.remark || "").trim(),
+          rm_hold_reason: stageForm.value.rm || null
+        })
+      });
+    } else {
+      data = await apiJson("/api/wip/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          job_card_no: jcNo, item_name: itemName, new_stage: next,
+          changed_by: by, actual_qty: actual == null ? 0 : actual,
+          rejected_qty: 0, rework_qty: 0, rework_remarks: "",
+          stage_remark: String(stageForm.value.remark || "").trim()
+        })
+      });
+    }
+    stageToast(data.message || "Stage updated", "success");
+    stageConfirm.value = false;
+  stageMore.value = false;
+    closeSidePanel();
+    loadPpcData();
+  } catch (err) {
+    stageToast(err.message || "Update failed", "error");
+  } finally {
+    stageSaving.value = false;
+  }
+}
 async function openStagePreview(row) {
 
     sideMode.value = "stage";
@@ -2055,18 +2193,16 @@ const sideTitle =
     });
 
 
-const previewNextProcess =
-    computed(() => {
-
-        return (
-            stageItem.value?.next_process ||
-            stagePayload.value?.next_process ||
-            stagePayload.value
-                ?.data?.next_process ||
-            ""
-        );
-
-    });
+const previewNextProcess = computed(() => {
+    // DVV_NEXT_PROCESS_V1  same rule the original page used
+    const it = stageItem.value || {};
+    const direct = it.next_process || (stagePayload.value && stagePayload.value.next_process) || "";
+    if (direct) { return direct; }
+    const procs = Array.isArray(it.processes) ? it.processes : [];
+    const idx = it.wip_process_index == null ? -1 : Number(it.wip_process_index);
+    if (idx < 0) { return ""; }
+    return idx + 1 < procs.length ? procs[idx + 1] : "Store";
+});
 
 
 function fieldEditable(key) {
@@ -2290,6 +2426,17 @@ function closeWipDetail() {
    TAB SWITCH
 ========================================================= */
 
+async function switchJcView(mode) {
+    jcView.value = mode;
+    activeTab.value = "ppc";
+    closeSidePanel();
+    closeHeaderFilter();
+    closeColumns();
+    filterOptionsCache.value = {};
+    page.value = 1;
+    loadPpcData();
+}
+
 async function switchTab(tab) {
 
     activeTab.value =
@@ -2360,6 +2507,58 @@ function csvEscape(value) {
 }
 
 
+
+// DVV_EXCEL_EXPORT_V1
+function loadXlsx() {
+  if (window.XLSX) { return Promise.resolve(window.XLSX); }
+  if (window.__xlsxPromise) { return window.__xlsxPromise; }
+  window.__xlsxPromise = new Promise(function (resolve, reject) {
+    var s = document.createElement("script");
+    s.src = "https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js";
+    s.onload = function () { resolve(window.XLSX); };
+    s.onerror = function () { reject(new Error("Could not load the Excel library.")); };
+    document.head.appendChild(s);
+  });
+  return window.__xlsxPromise;
+}
+
+async function exportExcel() {
+  exportLoading.value = true;
+  errorMessage.value = "";
+  try {
+    const XLSX = await loadXlsx();
+    const data = await apiJson(
+      "/api/data/job_cards?" + buildPpcParams({ exportAll: true }).toString()
+    );
+    const exportRows = Array.isArray(data.data) ? data.data : [];
+    const columns = visibleColumns.value;
+
+    const aoa = [columns.map(function (c) { return c.label; })];
+    exportRows.forEach(function (row) {
+      aoa.push(columns.map(function (c) {
+        const val = displayValue(row, c);
+        return val === "\u2014" ? "" : val;
+      }));
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = columns.map(function (c) {
+      return { wch: Math.max(10, Math.min(42, Math.round((c.width || 120) / 7))) };
+    });
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Data View");
+
+    const d = new Date();
+    const stamp = d.getFullYear() +
+      String(d.getMonth() + 1).padStart(2, "0") +
+      String(d.getDate()).padStart(2, "0");
+    XLSX.writeFile(wb, "Data View " + stamp + ".xlsx");
+  } catch (err) {
+    errorMessage.value = err.message || "Export failed.";
+  } finally {
+    exportLoading.value = false;
+  }
+}
 async function exportCsv() {
 
     exportLoading.value = true;
@@ -2689,33 +2888,16 @@ onBeforeUnmount(
                         Data View
                     </h1>
 
-                    <Tag
-                        value="Vue Pilot"
-                        severity="info"
-                        rounded
-                    />
 
                 </div>
 
 
-                <p>
-                    Production records, WIP status and
-                    delivery tracking.
-                </p>
 
             </div>
 
 
             <div class="dvv-header-actions">
 
-                <Button
-                    label="Original Page"
-                    icon="pi pi-arrow-left"
-                    severity="secondary"
-                    outlined
-                    size="small"
-                    @click="openOriginalPage"
-                />
 
                 <Button
                     label="Refresh"
@@ -2745,10 +2927,10 @@ onBeforeUnmount(
                 type="button"
                 :class="{
                     active:
-                        activeTab === 'ppc'
+                        activeTab === 'ppc' && jcView !== 'completed'
                 }"
                 @click="
-                    switchTab('ppc')
+                    switchJcView('active')
                 "
             >
 
@@ -2758,6 +2940,21 @@ onBeforeUnmount(
 
             </button>
 
+
+            <!-- DVV_COMPLETED_TAB_V1 -->
+            <button
+                type="button"
+                :class="{
+                    active:
+                        activeTab === 'ppc' && jcView === 'completed'
+                }"
+                @click="
+                    switchJcView('completed')
+                "
+            >
+                <i class="pi pi-check-circle"></i>
+                Completed Job Card
+            </button>
 
             <button
                 type="button"
@@ -2831,6 +3028,12 @@ onBeforeUnmount(
 
                 <div class="dvv-toolbar-actions">
 
+                    <label class="dvv-auto-toggle" :class="{ 'dvv-active-button': autoOnly }">
+                        <input type="checkbox" v-model="autoOnly" />
+                        <i class="pi pi-bolt"></i>
+                        <span>Auto-created only</span>
+                    </label>
+
                     <Button
                         :label="
                             totalFilterCount
@@ -2862,13 +3065,13 @@ onBeforeUnmount(
 
 
                     <Button
-                        label="Export CSV"
+                        label="Excel"
                         icon="pi pi-download"
                         severity="secondary"
                         outlined
                         size="small"
                         :loading="exportLoading"
-                        @click="exportCsv"
+                        @click="exportExcel"
                     />
 
                 </div>
@@ -4694,25 +4897,6 @@ onBeforeUnmount(
                         "
                     >
 
-                        <div class="dvv-pilot-banner">
-
-                            <i class="pi pi-lock"></i>
-
-                            <div>
-
-                                <strong>
-                                    Safe Vue Pilot
-                                </strong>
-
-                                <span>
-                                    Editing is intentionally
-                                    read-only here until this
-                                    Data View UX is approved.
-                                </span>
-
-                            </div>
-
-                        </div>
 
 
                         <div class="dvv-preview-form">
@@ -4992,184 +5176,82 @@ onBeforeUnmount(
 
                         <template v-else>
 
-                            <div class="dvv-pilot-banner">
-
-                                <i class="pi pi-lock"></i>
-
-                                <div>
-
-                                    <strong>
-                                        Stage Preview
-                                    </strong>
-
-                                    <span>
-                                        The familiar WIP click
-                                        is preserved. Actual stage
-                                        movement remains on the
-                                        original page during this
-                                        UX pilot.
-                                    </span>
-
+                            <div class="dvv-sd-item">
+                                <strong>{{ text(sideRow?.item_name) }}</strong>
+                                <div class="dvv-sd-meta">
+                                    <div><span>JC No</span><b>{{ text(sideRow?.job_card_no) }}</b></div>
+                                    <div><span>Material</span><b>{{ text(sideRow?.material) }}</b></div>
+                                    <div><span>SO No</span><b>{{ text(sideRow?.so_no) }}</b></div>
+                                    <div><span>Days in Stage</span><b>{{ text(sideRow?.wip_stage_days) }}</b></div>
                                 </div>
-
                             </div>
 
+                            <div class="dvv-sf-row">
+                                <label class="dvv-sf">
+                                    <span>Planned Qty</span>
+                                    <input type="text" :value="stagePlanned == null ? '' : stagePlanned" readonly />
+                                </label>
+                                <label class="dvv-sf">
+                                    <span>Actual Qty</span>
+                                    <input type="text" inputmode="numeric" v-model="stageForm.actual" />
+                                </label>
+                            </div>
 
-                            <Message
-                                v-if="
-                                    stagePayload
-                                        ?.error
-                                "
-                                severity="error"
-                                :closable="false"
-                            >
-                                {{
-                                    stagePayload.error
-                                }}
-                            </Message>
-
-
-                            <template v-else>
-
-                                <div class="dvv-stage-current">
-
-                                    <span>
-                                        Current Process
-                                    </span>
-
-                                    <strong>
-                                        {{
-                                            text(
-                                                stageItem
-                                                    ?.wip_status ||
-                                                sideRow
-                                                    ?.wip_status
-                                            )
-                                        }}
-                                    </strong>
-
+                            <div v-if="stageIsRm" class="dvv-sf-rm">
+                                <span>Raw Material Status</span>
+                                <div>
+                                    <button type="button" :class="{ on: stageForm.rm === 'testing' }"
+                                        @click="stageForm.rm = stageForm.rm === 'testing' ? '' : 'testing'">Testing</button>
+                                    <button type="button" :class="{ on: stageForm.rm === 'shortage' }"
+                                        @click="stageForm.rm = stageForm.rm === 'shortage' ? '' : 'shortage'">Shortage</button>
                                 </div>
+                            </div>
 
+                            <label class="dvv-sf">
+                                <span>Stage change remark, optional</span>
+                                <textarea rows="2" v-model="stageForm.remark" placeholder="Why is this moving?"></textarea>
+                            </label>
 
-                                <div class="dvv-stage-arrow">
+                            <label class="dvv-sf-toggle">
+                                <input type="checkbox" v-model="stageForm.sub" />
+                                <span>Send next stage to subcontracting</span>
+                            </label>
 
-                                    <i
-                                        class="pi pi-arrow-down"
-                                    ></i>
+                            <div v-if="stageForm.sub" class="dvv-sf-sub">
+                                <label class="dvv-sf">
+                                    <span>Vendor</span>
+                                    <input type="text" v-model="stageForm.vendor" placeholder="Vendor or subcontractor" />
+                                </label>
+                                <label class="dvv-sf">
+                                    <span>Lead days</span>
+                                    <input type="text" inputmode="numeric" v-model="stageForm.leadDays" placeholder="5" />
+                                </label>
+                                <p v-if="stageExpected" class="dvv-sf-exp">Expected {{ stageExpected }}</p>
+                            </div>
 
+                            <div class="dvv-rail-label">Processes</div>
+                            <div class="dvv-rail">
+                                <div v-for="(pname, i) in stageProcesses" :key="i" class="dvv-rail-step" :class="stageRailClass(i)">
+                                    <span class="dvv-rail-n">P{{ i + 1 }}</span>
+                                    <span class="dvv-rail-name">{{ pname }}</span>
+                                    <span v-if="i === stageIdx" class="dvv-rail-tag">now</span>
+                                    <span v-else-if="i === stageIdx + 1" class="dvv-rail-tag">next</span>
                                 </div>
+                            </div>
+
+                            <button type="button" class="dvv-advance" :class="{ confirm: stageConfirm }"
+                                :disabled="!previewNextProcess || stageSaving" @click="submitStageChange">
+                                <i :class="stageConfirm ? 'pi pi-exclamation-triangle' : 'pi pi-arrow-right'"></i>
+                                <span v-if="stageSaving">Working...</span>
+                                <span v-else-if="stageConfirm">Tap again to confirm</span>
+                                <span v-else>Advance to {{ previewNextProcess || "no further stage" }}</span>
+                            </button>
+
+                            <button v-if="stageConfirm" type="button" class="dvv-advance-cancel" @click="stageConfirm = false">
+                                Cancel
+                            </button>
 
 
-                                <div class="dvv-stage-next">
-
-                                    <span>
-                                        Move To / Next Process
-                                    </span>
-
-                                    <strong>
-                                        {{
-                                            previewNextProcess ||
-                                            'Use existing stage workflow'
-                                        }}
-                                    </strong>
-
-                                </div>
-
-
-                                <div class="dvv-detail-grid dvv-stage-qty">
-
-                                    <div>
-                                        <span>Planned Qty</span>
-                                        <strong>
-                                            {{
-                                                text(
-                                                    stageItem
-                                                        ?.job_card_qty ||
-                                                    stageItem
-                                                        ?.so_qty ||
-                                                    sideRow
-                                                        ?.so_qty
-                                                )
-                                            }}
-                                        </strong>
-                                    </div>
-
-
-                                    <div>
-                                        <span>Actual Qty</span>
-                                        <strong>
-                                            {{
-                                                text(
-                                                    stageItem
-                                                        ?.actual_qty ??
-                                                    sideRow
-                                                        ?.actual_qty
-                                                )
-                                            }}
-                                        </strong>
-                                    </div>
-
-
-                                    <div>
-                                        <span>Days in Stage</span>
-                                        <strong>
-                                            {{
-                                                text(
-                                                    sideRow
-                                                        ?.wip_stage_days
-                                                )
-                                            }}
-                                        </strong>
-                                    </div>
-
-
-                                    <div>
-                                        <span>Subcontractor</span>
-                                        <strong>
-                                            {{
-                                                text(
-                                                    sideRow
-                                                        ?.vendor_name
-                                                )
-                                            }}
-                                        </strong>
-                                    </div>
-
-                                </div>
-
-
-                                <div
-                                    v-if="
-                                        sideRow
-                                            ?.rm_hold_reason
-                                    "
-                                    class="dvv-rm-preview"
-                                >
-
-                                    <span>
-                                        Raw Material Status
-                                    </span>
-
-                                    <strong>
-                                        {{
-                                            sideRow
-                                                .rm_hold_reason
-                                        }}
-                                    </strong>
-
-                                </div>
-
-
-                                <Button
-                                    label="Open Original Stage Change"
-                                    icon="pi pi-external-link"
-                                    class="dvv-full-button"
-                                    @click="
-                                        openOriginalPage
-                                    "
-                                />
-
-                            </template>
 
                         </template>
 
@@ -5469,18 +5551,6 @@ onBeforeUnmount(
         <!-- =================================================
              PILOT FOOTNOTE
         ================================================== -->
-
-        <div class="dvv-pilot-footnote">
-
-            <i class="pi pi-shield"></i>
-
-            <span>
-                Vue pilot is using the existing Flask/MySQL
-                read APIs. Production-changing actions remain
-                on the original Data View until UX approval.
-            </span>
-
-        </div>
 
     </main>
 

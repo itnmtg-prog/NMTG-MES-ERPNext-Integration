@@ -1,5 +1,5 @@
 """
-Demo 2 — Flask application entry point.
+Demo 2 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Flask application entry point.
 """
 
 import os
@@ -24,6 +24,7 @@ from routes.auth import auth_bp
 from routes.bom import bom_bp
 from routes.cutting_plan import cutting_plan_bp
 from routes.raw_material_shortage import raw_material_shortage_bp
+from routes.subcontracting_planning import subcontracting_planning_bp
 from routes.data_view import data_view_bp
 from routes.job_cards import job_cards_bp
 from routes.pages import pages_bp
@@ -34,6 +35,14 @@ from routes.quality_check import quality_check_bp
 from routes.oee import oee_bp
 from routes.system_backup import system_backup_bp
 from routes.users import users_bp
+
+from routes.dispatch_planning import bp as dispatch_planning_bp
+from routes.dispatch_fg_traceability import bp as dispatch_fg_traceability_bp
+from routes.dispatch_department_queue import bp as dispatch_department_queue_bp
+# NMTG_DEPARTMENT_QUEUE_BLUEPRINT_V1
+from routes.department_planning import bp as department_planning_bp
+
+
 
 app = Flask(__name__)
 
@@ -180,8 +189,38 @@ app.register_blueprint(quality_check_bp)
 app.register_blueprint(oee_bp)
 app.register_blueprint(cutting_plan_bp)
 app.register_blueprint(raw_material_shortage_bp)
+app.register_blueprint(subcontracting_planning_bp)
 app.register_blueprint(analytics_bp)
 app.register_blueprint(data_view_bp)
+
+app.register_blueprint(dispatch_planning_bp)
+app.register_blueprint(dispatch_fg_traceability_bp)
+app.register_blueprint(dispatch_department_queue_bp)
+
+# NMTG_FG_JOURNEY_BLUEPRINT_V1
+from routes.dispatch_fg_journey import bp as dispatch_fg_journey_bp
+app.register_blueprint(dispatch_fg_journey_bp)
+
+# NMTG_FG_SEARCH_BLUEPRINT_V1
+from routes.dispatch_fg_search import bp as dispatch_fg_search_bp
+app.register_blueprint(dispatch_fg_search_bp)
+
+# NMTG_FG_STAGE_FLOW_V1
+from routes.dispatch_fg_stage_flow import bp as dispatch_fg_stage_flow_bp
+app.register_blueprint(dispatch_fg_stage_flow_bp)
+
+# NMTG_PAGE_ACCESS_V1
+from routes.page_access import register as register_page_access
+register_page_access(app)
+
+# NMTG_PAGE_RIGHTS_API_V1
+from routes.page_rights import bp as page_rights_bp
+app.register_blueprint(page_rights_bp)
+# NMTG_ADV_SO_ALLOC_V1
+from routes.advance_so_allocation import bp as advance_so_alloc_bp
+app.register_blueprint(advance_so_alloc_bp)
+# NMTG_DEPARTMENT_PLANNING_V1
+app.register_blueprint(department_planning_bp)
 app.register_blueprint(audit_trail_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(users_bp)
@@ -262,7 +301,11 @@ def inject_version():
 if __name__ == "__main__":
     app.run(
         debug=True,
-        use_reloader=True,
+        # COVERAGE_RELOADER_GUARD_V1
+        # The reloader forks a child process and coverage measures only the
+        # parent, so results come back empty. Set JMS_COVERAGE=1 to disable it
+        # while profiling. Normal runs are unaffected.
+        use_reloader=not os.environ.get("JMS_COVERAGE"),
         reloader_type="stat",
         extra_files=[
             "templates/page1.html",

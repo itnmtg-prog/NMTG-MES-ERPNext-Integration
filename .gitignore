@@ -1,37 +1,84 @@
-# Python bytecode
-__pycache__/
-*.pyc
-*.pyo
+# ============================================================
+# NMTG JMS
+# ============================================================
 
-# Virtual environment
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- Virtual environments ----
 .venv/
 venv/
 env/
+ENV/
 
-# Environment / secrets — never commit
+# ---- Secrets: never commit ----
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 
-# IDE / tool config
-.claude/
+# ---- Editor / tooling ----
 .vscode/
 .idea/
+.claude/
 .agents/
+.archify/
+*.code-workspace
 
-# Backups and snapshots
+# ---- Node / Vue tooling ----
+node_modules/
+.vite/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---- Build output ----
+build/
+dist/
+*.manifest
+
+# ---- Backups and snapshots ----
+_backup*/
+_patch_backups/
+backup_*/
 backups/
+deployment_backups/
+*.bak
+*.bak_*
+*.bak-*
+*.staged
+*.orig
+*_BACKUP_*
+*.before_restore*
+*.BROKEN*
 
-# Dev and test scripts
-load_data.py
-test.py
-test_api_endpoints.py
-test_calc.py
-
-# Generated reports
+# ---- Generated output ----
+exports/
+deployment_exports/
 performance_report.md
 
-# Unused assets
+# ---- Logs ----
+*.log
+logs/*
+!logs/.gitkeep
+
+# ---- Archives ----
+*.zip
+*.7z
+*.rar
+*.tar.gz
+
+# ---- Unused assets ----
 static/img/nmtg_logo_color_back.jpg
 
-# OS
+# ---- OS ----
 .DS_Store
 Thumbs.db
+desktop.ini

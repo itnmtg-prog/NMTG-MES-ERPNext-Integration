@@ -39,6 +39,291 @@ def can_see_page5_priority(cursor, role, user_id):
     return can_user_view_field(cursor, role, user_id, PAGE5_PPC, "is_priority")
 
 
+
+# ============================================================
+# PAGE5_PURCHASE_PLANNING_REMARK_V1
+#
+# Purchase Planning Remark -> Data View
+#
+# This is DISPLAY enrichment only.
+# It never changes job_card_items.remarks.
+# ============================================================
+
+def _enrich_page5_purchase_planning_remarks(
+    cursor,
+    rows,
+):
+    if not rows:
+        return
+
+    for row in rows:
+        row["purchase_planning_remark"] = ""
+
+    try:
+        cursor.execute("""
+            SELECT
+                rsi.item_details,
+                rsi.planning_remark
+
+            FROM raw_material_stock_items rsi
+
+            JOIN raw_material_stock_uploads rsu
+              ON rsu.id = rsi.upload_id
+             AND rsu.is_active = 1
+
+            WHERE NULLIF(
+                TRIM(rsi.planning_remark),
+                ''
+            ) IS NOT NULL
+
+            ORDER BY rsi.id
+        """)
+
+        planning_rows = (
+            cursor.fetchall()
+            or []
+        )
+
+    except Exception:
+        # Data View must continue working even if
+        # RM Planning tables are unavailable.
+        return
+
+
+    def material_key(value):
+        return "".join(
+            str(value or "").split()
+        ).casefold()
+
+
+    remark_map = {}
+
+    for item in planning_rows:
+
+        material = str(
+            item.get("item_details")
+            or ""
+        ).strip()
+
+        remark = str(
+            item.get("planning_remark")
+            or ""
+        ).strip()
+
+        key = material_key(
+            material
+        )
+
+        if (
+            not key
+            or not remark
+        ):
+            continue
+
+
+        remarks = remark_map.setdefault(
+            key,
+            []
+        )
+
+        if remark not in remarks:
+            remarks.append(
+                remark
+            )
+
+
+    for row in rows:
+
+        # PAGE5_PURCHASE_REMARK_RAW_MATERIAL_ONLY_V1
+        if (
+            str(row.get("wip_status") or "")
+            .strip()
+            .casefold()
+            != "raw material"
+        ):
+            continue
+
+        material_text = str(
+            row.get("material")
+            or ""
+        ).strip()
+
+        if not material_text:
+            continue
+
+
+        candidates = [
+            material_text
+        ]
+
+        # Data View BOM fallback can contain multiple
+        # materials separated by " / ".
+        if " / " in material_text:
+            candidates.extend(
+                material_text.split(
+                    " / "
+                )
+            )
+
+
+        found = []
+
+        for candidate in candidates:
+
+            key = material_key(
+                candidate
+            )
+
+            for remark in remark_map.get(
+                key,
+                []
+            ):
+
+                if remark not in found:
+                    found.append(
+                        remark
+                    )
+
+
+        row[
+            "purchase_planning_remark"
+        ] = " | ".join(
+            found
+        )
+
+
+
+# ============================================================
+# PAGE5_RM_PURCHASE_COVERED_STATUS_V1
+#
+# Raw Material WIP pill status:
+# Purchase Shortage = 0 -> purchase_shortage_zero = True
+#
+# Uses the authoritative RM Shortage calculation instead
+# of duplicating its business rules here.
+# ============================================================
+
+def _enrich_page5_purchase_shortage_status(
+    rows,
+):
+    if not rows:
+        return
+
+    # Default must always be false.
+    for row in rows:
+        row["purchase_shortage_zero"] = False
+
+
+    # No need to calculate RM purchase status when this
+    # Data View result contains no Raw Material-stage rows.
+    raw_rows = [
+        row
+        for row in rows
+        if str(
+            row.get("wip_status")
+            or ""
+        ).strip().casefold()
+        == "raw material"
+    ]
+
+    if not raw_rows:
+        return
+
+
+    try:
+        # Local import avoids changing module startup order.
+        from routes.raw_material_shortage import (
+            _load_raw_material_shortage,
+        )
+
+        planning_rows = (
+            _load_raw_material_shortage()
+            or []
+        )
+
+    except Exception as exc:
+        print(
+            "[Data View] Purchase shortage status "
+            f"enrichment skipped: {exc}"
+        )
+        return
+
+
+    def material_key(value):
+        return "".join(
+            str(value or "").split()
+        ).casefold()
+
+
+    covered_materials = set()
+
+
+    for planning_row in planning_rows:
+
+        material = str(
+            planning_row.get("material")
+            or ""
+        ).strip()
+
+        if (
+            not material
+            or material.casefold() == "total"
+        ):
+            continue
+
+
+        shortage = planning_row.get(
+            "shortage_qty"
+        )
+
+
+        try:
+            is_zero = (
+                float(shortage or 0)
+                == 0
+            )
+        except Exception:
+            is_zero = False
+
+
+        if is_zero:
+            covered_materials.add(
+                material_key(material)
+            )
+
+
+    for row in raw_rows:
+
+        material_text = str(
+            row.get("material")
+            or ""
+        ).strip()
+
+        if not material_text:
+            continue
+
+
+        candidates = [
+            material_text
+        ]
+
+        # Data View BOM fallback can contain:
+        # Material A / Material B
+        if " / " in material_text:
+            candidates.extend(
+                material_text.split(
+                    " / "
+                )
+            )
+
+
+        row["purchase_shortage_zero"] = any(
+            material_key(candidate)
+            in covered_materials
+            for candidate in candidates
+        )
+
+
 def safe_int(val, default=1):
     try:
         return max(1, int(val))
@@ -158,6 +443,16 @@ def data_job_card_filter_options():
     try:
         column = (request.args.get("column") or "").strip()
         search = (request.args.get("search") or "").strip()
+
+        # PAGE5_COMPLETED_JC_SCOPE_V2
+        jc_view = (request.args.get("jc_view") or "").strip().lower()
+        if jc_view not in ("active", "completed"):
+            jc_view = ""
+
+        # AUTO_OEE_ONLY_FILTER_V1_A
+        auto_oee_only = (
+            request.args.get("auto_oee_only", "").strip() == "1"
+        )
 
         allowed_columns = {
             "is_priority": "CASE WHEN COALESCE(ji.is_priority, 0) = 1 THEN 'Yes' ELSE 'No' END",
@@ -310,9 +605,25 @@ def data_job_card_filter_options():
 
         params = []
         where = ["COALESCE(ji.is_deleted, 0) = 0"]
-        # AUTO_OEE_ONLY_FILTER_V1
+        # AUTO_OEE_ONLY_FILTER_V1_B
         if auto_oee_only:
             where.append("COALESCE(ji.is_auto_oee, 0) = 1")
+
+        # PAGE5_COMPLETED_JC_SCOPE_V2
+        if jc_view == "active":
+            where.append("""
+                NOT (
+                    jc.final_status = 'Completed'
+                    OR LOWER(TRIM(COALESCE(ji.wip_status, ''))) = 'store'
+                )
+            """)
+        elif jc_view == "completed":
+            where.append("""
+                (
+                    jc.final_status = 'Completed'
+                    OR LOWER(TRIM(COALESCE(ji.wip_status, ''))) = 'store'
+                )
+            """)
 
         if search:
             where.append("""
@@ -464,9 +775,24 @@ def data_job_card_filter_options():
             FROM job_cards jc
             JOIN job_card_items ji
                 ON jc.job_card_no = ji.job_card_no
-            LEFT JOIN job_card_process_days pd_current
+            /* PERF_PD_CURRENT_DEDUP_V1
+               job_card_process_days can hold more than one row for the same
+               (job_card_no, process_name). The old LEFT JOIN therefore fanned out,
+               which (a) forced SELECT DISTINCT over ~40 columns including three
+               correlated subqueries, so LIMIT could never short-circuit, and
+               (b) inflated COUNT(*) for pagination. Pre-aggregating once removes
+               both problems. Only is_subcontract and vendor_name are read from
+               this alias anywhere in the file, so nothing else needs to change. */
+            LEFT JOIN (
+                SELECT job_card_no,
+                       LOWER(TRIM(process_name)) AS pname,
+                       MAX(is_subcontract)       AS is_subcontract,
+                       MAX(vendor_name)          AS vendor_name
+                FROM job_card_process_days
+                GROUP BY job_card_no, LOWER(TRIM(process_name))
+            ) pd_current
                 ON pd_current.job_card_no = ji.job_card_no
-               AND LOWER(TRIM(pd_current.process_name)) = LOWER(TRIM(ji.wip_status))
+               AND pd_current.pname = LOWER(TRIM(ji.wip_status))
             WHERE {where_sql}
             ORDER BY 
                 CASE WHEN value = '' THEN 1 ELSE 0 END,
@@ -739,10 +1065,40 @@ def data_job_cards():
         include_dependencies = (
             request.args.get("include_dependencies", "").strip() == "1"
         )
-        # AUTO_OEE_ONLY_FILTER_V1
+        # AUTO_OEE_ONLY_FILTER_V1_C
         auto_oee_only = (
             request.args.get("auto_oee_only", "").strip() == "1"
         )
+
+        # PAGE5_COMPLETED_JC_SCOPE_V2
+        jc_view = (request.args.get("jc_view") or "").strip().lower()
+        if jc_view not in ("active", "completed"):
+            jc_view = ""
+
+        # PAGE5_NUMERIC_SORT_BACKEND_V1
+        # Use the same live Days-in-Stage value for sorting that the table displays.
+        # This expression is only executed when the user explicitly sorts this column.
+        wip_stage_days_sort_expr = """
+            CASE
+                WHEN LOWER(TRIM(ji.wip_status)) = 'raw material'
+                 AND LOWER(TRIM(COALESCE(ji.rm_hold_reason, ''))) = 'shortage'
+                THEN 0
+                ELSE COALESCE(
+                    (
+                        SELECT GREATEST(0, DATEDIFF(CURDATE(), pd_sort.in_time))
+                        FROM job_card_process_days pd_sort
+                        WHERE pd_sort.job_card_no = ji.job_card_no
+                          AND LOWER(TRIM(pd_sort.process_name)) = LOWER(TRIM(ji.wip_status))
+                          AND pd_sort.in_time IS NOT NULL
+                          AND pd_sort.out_time IS NULL
+                          AND COALESCE(pd_sort.is_completed, 0) = 0
+                        LIMIT 1
+                    ),
+                    ji.wip_stage_days,
+                    0
+                )
+            END
+        """
 
         allowed_sorts = {
             "is_priority": "COALESCE(ji.is_priority, 0)",
@@ -772,7 +1128,7 @@ def data_job_cards():
             "actual_qty": "COALESCE(ji.actual_qty, 0)",
             "wip_status": "ji.wip_status",
             "remarks": "ji.remarks",
-            "wip_stage_days": "COALESCE(ji.wip_stage_days, 0)",
+            "wip_stage_days": wip_stage_days_sort_expr,
             "total_days": "COALESCE(ji.total_days, 0)",
             "remaining_days": "DATEDIFF(ji.delivery_date, CURDATE())",
             "days_overdue": """
@@ -816,7 +1172,24 @@ def data_job_cards():
         if not can_see_priority_column and sort_col == "is_priority":
             sort_col = "jc.created_at"
             order_expr = "jc.created_at"
-        priority_order_sql = "COALESCE(ji.is_priority, 0) DESC, "
+
+        numeric_sort_columns = {
+            "so_qty",
+            "actual_qty",
+            "wip_stage_days",
+            "total_days",
+            "remaining_days",
+            "days_overdue",
+        }
+        is_numeric_sort = sort_col in numeric_sort_columns
+
+        # Default view keeps Urgent rows first.
+        # Explicit numeric sorting must be pure numeric ASC/DESC.
+        priority_order_sql = (
+            ""
+            if is_numeric_sort
+            else "COALESCE(ji.is_priority, 0) DESC, "
+        )
 
         if not _PAGE5_SCHEMA_READY:
             ensure_extra_cols(cursor)
@@ -827,9 +1200,27 @@ def data_job_cards():
 
         params = []
         where = ["COALESCE(ji.is_deleted, 0) = 0"]
-        # AUTO_OEE_ONLY_FILTER_V1
+        # AUTO_OEE_ONLY_FILTER_V1_D
         if auto_oee_only:
             where.append("COALESCE(ji.is_auto_oee, 0) = 1")
+
+        # PAGE5_COMPLETED_JC_SCOPE_V2
+        # WHERE-only scope: no extra query and no extra JOIN.
+        if jc_view == "active":
+            where.append("""
+                NOT (
+                    jc.final_status = 'Completed'
+                    OR LOWER(TRIM(COALESCE(ji.wip_status, ''))) = 'store'
+                )
+            """)
+        elif jc_view == "completed":
+            where.append("""
+                (
+                    jc.final_status = 'Completed'
+                    OR LOWER(TRIM(COALESCE(ji.wip_status, ''))) = 'store'
+                )
+            """)
+
         excel_filter_columns = {
             "is_priority": "CASE WHEN COALESCE(ji.is_priority, 0) = 1 THEN 'Yes' ELSE 'No' END",
             "job_card_no": "jc.job_card_no",
@@ -1476,16 +1867,6 @@ def data_job_cards():
         # DEFAULT_ALL_RECORDS_FAST_PATH_START
         # Fast path for normal PPC opening:
         # no date filter, no search, no advanced filters, default sorting.
-        has_excel_filters = (
-            any(
-                request.args.getlist(f"xf_{key}")
-                or request.args.getlist(f"xfn_{key}")
-                for key in excel_filter_columns
-            )
-            or bool(
-                request.args.getlist("xf_waiting_for_jc")
-            )
-        )
         has_color_filters = bool(request.args.getlist("xf_color"))
         has_time_filter = bool(last_audit_time_from or last_audit_time_to)
 
@@ -1494,9 +1875,6 @@ def data_job_cards():
             str(v).strip().lower() == "subcontract" for v in wip_filter_values
         )
 
-        has_vendor_filter = bool(
-            request.args.getlist("xf_vendor_name") or request.args.getlist("xfn_vendor_name")
-        )
 
         # Normal Excel filters like JC No, Material, SO, Customer, Item, etc. can use fast path.
         # Heavy/special filters still use old full logic.
@@ -1512,6 +1890,18 @@ def data_job_cards():
 
         if sort_col in ("", "created_at", "jc.created_at"):
             fast_order_sql = f"{priority_order_sql}jc.created_at DESC"
+        elif is_numeric_sort:
+            # Numeric fields remain numeric in SQL.
+            # Only Remaining Days can genuinely be NULL; keep those rows last.
+            numeric_blank_prefix = (
+                "CASE WHEN ji.delivery_date IS NULL THEN 1 ELSE 0 END ASC, "
+                if sort_col == "remaining_days"
+                else ""
+            )
+            fast_order_sql = (
+                f"{numeric_blank_prefix}{order_expr} {sort_dir}, "
+                "jc.job_card_no ASC, ji.id ASC"
+            )
         else:
             # Filter-menu sorting should be pure A-Z / Z-A.
             # Keep blank values at bottom for both ASC and DESC.
@@ -1522,6 +1912,19 @@ def data_job_cards():
                 END ASC,
                 {order_expr} {sort_dir}
             """
+
+        if is_numeric_sort:
+            numeric_blank_prefix = (
+                "CASE WHEN ji.delivery_date IS NULL THEN 1 ELSE 0 END ASC, "
+                if sort_col == "remaining_days"
+                else ""
+            )
+            full_order_sql = (
+                f"{numeric_blank_prefix}{order_expr} {sort_dir}, "
+                "jc.job_card_no ASC, ji.id ASC"
+            )
+        else:
+            full_order_sql = f"{priority_order_sql}{order_expr} {sort_dir}"
 
         if not has_unsupported_fast_filter and fast_sort_supported:
             cursor.execute(f"""
@@ -1580,6 +1983,7 @@ def data_job_cards():
                     ji.item_name,
                     ji.size,
                     COALESCE(NULLIF(ji.material, ''), '') AS material,
+                    COALESCE(NULLIF(TRIM(ji.cutting_size), ''), '') AS cut_size,
                     ji.so_qty,
                     ji.actual_qty,
                     ji.wip_status,
@@ -1768,6 +2172,15 @@ def data_job_cards():
                     r["last_audit"] = audit_map.get(audit_key)
             # PAGE5_BULK_ENRICH_FAST_PATH_END
 
+            _enrich_page5_purchase_planning_remarks(
+                cursor,
+                rows,
+            )
+
+            _enrich_page5_purchase_shortage_status(
+                rows,
+            )
+
             for r in rows:
                 for f in ("so_date", "job_card_date", "delivery_date"):
                     if r.get(f) and hasattr(r[f], "strftime"):
@@ -1851,9 +2264,24 @@ def data_job_cards():
             SELECT COUNT(*) as total
             FROM job_cards jc
             JOIN job_card_items ji ON jc.job_card_no = ji.job_card_no
-            LEFT JOIN job_card_process_days pd_current
+            /* PERF_PD_CURRENT_DEDUP_V1
+               job_card_process_days can hold more than one row for the same
+               (job_card_no, process_name). The old LEFT JOIN therefore fanned out,
+               which (a) forced SELECT DISTINCT over ~40 columns including three
+               correlated subqueries, so LIMIT could never short-circuit, and
+               (b) inflated COUNT(*) for pagination. Pre-aggregating once removes
+               both problems. Only is_subcontract and vendor_name are read from
+               this alias anywhere in the file, so nothing else needs to change. */
+            LEFT JOIN (
+                SELECT job_card_no,
+                       LOWER(TRIM(process_name)) AS pname,
+                       MAX(is_subcontract)       AS is_subcontract,
+                       MAX(vendor_name)          AS vendor_name
+                FROM job_card_process_days
+                GROUP BY job_card_no, LOWER(TRIM(process_name))
+            ) pd_current
                 ON pd_current.job_card_no = ji.job_card_no
-               AND LOWER(TRIM(pd_current.process_name)) = LOWER(TRIM(ji.wip_status))
+               AND pd_current.pname = LOWER(TRIM(ji.wip_status))
             WHERE {where_sql}
         """, params)
         total = cursor.fetchone()["total"]
@@ -1887,7 +2315,7 @@ def data_job_cards():
         # once per row). next_process is no longer calculated here; it was
         # a minor convenience field not essential to this table view.
         cursor.execute(f"""
-            SELECT DISTINCT ji.id AS item_id,
+            SELECT ji.id AS item_id,
                    jc.job_card_no, jc.so_no, jc.customer_name, jc.work_order_no, ji.is_priority,
                    jc.parent_code, jc.child_code, jc.assembly_name,
                    jc.so_date, jc.job_card_date,
@@ -1909,7 +2337,8 @@ def data_job_cards():
                              AND bl2.is_alternate = 0
                        ),
                        ''
-                   ) AS material, ji.so_qty, ji.actual_qty,
+                   ) AS material,
+                   COALESCE(NULLIF(TRIM(ji.cutting_size), ''), '') AS cut_size, ji.so_qty, ji.actual_qty,
                    ji.wip_status,
                    COALESCE(ji.rm_hold_reason, '') AS rm_hold_reason,
                    ji.total_days,
@@ -1951,15 +2380,40 @@ def data_job_cards():
 ) AS last_audit
             FROM job_cards jc
             JOIN job_card_items ji ON jc.job_card_no = ji.job_card_no
-            LEFT JOIN job_card_process_days pd_current
+            /* PERF_PD_CURRENT_DEDUP_V1
+               job_card_process_days can hold more than one row for the same
+               (job_card_no, process_name). The old LEFT JOIN therefore fanned out,
+               which (a) forced SELECT DISTINCT over ~40 columns including three
+               correlated subqueries, so LIMIT could never short-circuit, and
+               (b) inflated COUNT(*) for pagination. Pre-aggregating once removes
+               both problems. Only is_subcontract and vendor_name are read from
+               this alias anywhere in the file, so nothing else needs to change. */
+            LEFT JOIN (
+                SELECT job_card_no,
+                       LOWER(TRIM(process_name)) AS pname,
+                       MAX(is_subcontract)       AS is_subcontract,
+                       MAX(vendor_name)          AS vendor_name
+                FROM job_card_process_days
+                GROUP BY job_card_no, LOWER(TRIM(process_name))
+            ) pd_current
                 ON pd_current.job_card_no = ji.job_card_no
-               AND LOWER(TRIM(pd_current.process_name)) = LOWER(TRIM(ji.wip_status))
+               AND pd_current.pname = LOWER(TRIM(ji.wip_status))
             WHERE {where_sql}
-            ORDER BY {priority_order_sql}{order_expr} {sort_dir}
+            ORDER BY {full_order_sql}
             LIMIT %s OFFSET %s
         """, params + [per_page, offset])
 
         rows = cursor.fetchall()
+
+        _enrich_page5_purchase_planning_remarks(
+            cursor,
+            rows,
+        )
+
+        _enrich_page5_purchase_shortage_status(
+            rows,
+        )
+
         for r in rows:
             for f in ("so_date", "job_card_date", "delivery_date"):
                 if r.get(f) and hasattr(r[f], "strftime"):
@@ -2106,7 +2560,6 @@ def soft_delete_job_card_item():
         data = request.json or {}
         item_id = data.get("item_id")
         job_card_no = (data.get("job_card_no") or "").strip()
-        item_name = (data.get("item_name") or "").strip()
 
         if not item_id and not job_card_no:
             return jsonify({
@@ -2449,7 +2902,6 @@ def data_process_report():
         delivery_from = request.args.get("delivery_from", "").strip()
         delivery_to = request.args.get("delivery_to",   "").strip()
         overdue = request.args.get("overdue",        "").strip()
-        filter_date = request.args.get("filter_date", "").strip()
 
         if wip_pr:
             where.append("ji.wip_status = %s")
@@ -3523,10 +3975,34 @@ def update_job_card_fields():
     cursor = None
     try:
         role = (session.get("role") or "").strip().lower()
-        if role not in ("admin", "supervisor") and not is_gaurang_special_user():
+        if role not in ("admin", "supervisor", "plant_head") and not is_gaurang_special_user():
             return jsonify({"success": False, "error": "You do not have permission to edit these fields."}), 403
 
         data = request.json or {}
+
+        # PLANT_HEAD_REMARKS_RESTORE_V2
+        # Plant Head can add, update or clear Remarks only.
+        if role == "plant_head":
+            plant_head_allowed_keys = {
+                "job_card_no",
+                "item_id",
+                "original_item_name",
+                "process_name",
+                "current_process",
+                "remarks",
+            }
+
+            forbidden_keys = [
+                key
+                for key in data.keys()
+                if key not in plant_head_allowed_keys
+            ]
+
+            if forbidden_keys:
+                return jsonify({
+                    "success": False,
+                    "error": "Plant Head can edit Remarks only."
+                }), 403
         original_jc_no = (data.get("job_card_no") or "").strip()
         original_item_name = (data.get("original_item_name") or "").strip()
         item_id = data.get("item_id")
@@ -3543,6 +4019,10 @@ def update_job_card_fields():
         seed_default_permissions(cursor)
 
         def field_allowed(field_name):
+            # PLANT_HEAD_REMARKS_RESTORE_V2
+            if role == "plant_head":
+                return field_name == "remarks"
+
             return can_user_edit_field(
                 cursor, role, session.get("user_id"), PAGE5_PPC, field_name
             )
@@ -4011,8 +4491,8 @@ def get_delivery_change_notifications():
     finally:
         if cursor:
             cursor.close()
-    if conn:
-        conn.close()
+        if conn:
+            conn.close()
 
 # ── Dispatch Tracker ──────────────────────────────────────────────────────────
 
@@ -4615,7 +5095,7 @@ def assembly_readiness():
         # Step 2: Get all job cards for these assemblies
         parent_codes = list(set(a["parent_code"] for a in assemblies))
         fmt = ",".join(["%s"] * len(parent_codes))
-        
+
         cursor.execute(f"""
             SELECT
                 jc.parent_code,
@@ -4760,7 +5240,6 @@ def assembly_readiness():
         # Step 4: Build final result
         result = []
         for asm in assemblies:
-            rendered_jcs = set()
             pc = asm["parent_code"]
             so = asm["so_no"] or ""
             cust = asm["customer_name"] or ""
@@ -4857,7 +5336,6 @@ def dispatch_tracker_export_excel():
     from openpyxl import Workbook
     from openpyxl.styles import (
         Font,
-        PatternFill,
         Alignment,
         Border,
         Side,

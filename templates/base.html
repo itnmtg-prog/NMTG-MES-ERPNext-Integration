@@ -128,6 +128,7 @@ Demo 2 ============================================================ #}
     </style>
     {% block extra_head %}{% endblock %}
     <!-- FINAL THEME LAYER - MUST STAY AFTER PAGE CSS -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-grid.css') }}?v={{ version }}">
     <link
       rel="stylesheet"
       href="{{ url_for('static', filename='css/theme.css') }}?v={{ version }}"
@@ -198,7 +199,7 @@ Demo 2 ============================================================ #}
       aria-label="Toggle sidebar"
       onclick="toggleSidebarMobile()"
     >
-      ☰
+      ÃƒÆ’Ã‚Â¢Ãƒâ€¹Ã…â€œÃƒâ€šÃ‚Â°
     </button>
 
     <aside id="main-sidebar" class="main-sidebar">
@@ -298,6 +299,7 @@ Demo 2 ============================================================ #}
 </div>
 
 <div class="sidebar-links">
+<!-- NMTG_PAGE_ACCESS_DEBUG_V1 resolved pages: {{ nmtg_pages|length }} | {{ nmtg_page_keys|sort|join(", ") }} -->
 
   <div class="erp-sidebar-utilities">
 
@@ -350,6 +352,7 @@ Demo 2 ============================================================ #}
     <span class="sidebar-text">Home</span>
   </a>
 
+{% if False %}{# NMTG_SIDEBAR_LEGACY_OFF_V1 #}
         {% if session.get("role") in ["admin", "plant_head"] or is_gaurang_special %}
         <a
         is_gaurang_special %}
@@ -375,6 +378,47 @@ Demo 2 ============================================================ #}
   <i class="fa fa-scissors" aria-hidden="true"></i>
 </span>
 <span class="sidebar-text">Cutting Plan</span>
+        </a>
+        {% endif %}
+
+        <!-- NMTG_DEPARTMENT_PLANNING_SCREEN_PRINT_V1 -->
+<a href="/department-planning"
+   class="sidebar-link {{ 'active' if active_page == 'department_planning' else '' }}"
+   title="Department Planning">
+  <span class="sidebar-icon">
+    <i class="fa fa-calendar-check-o" aria-hidden="true"></i>
+  </span>
+  <span class="sidebar-text">Department Planning</span>
+</a>
+
+<!-- NMTG_DISPATCH_SIDEBAR_UX_V1 -->
+<!-- NMTG_DISPATCH_TWO_SIDEBAR_LINKS_V1 -->
+<a
+    href="/dispatch-planning/records"
+    class="sidebar-link {{ 'active' if request.path in ['/dispatch-planning', '/dispatch-planning/records'] else '' }}"
+    title="Dispatch Planning - All Records"
+>
+    <span class="sidebar-icon">
+        <i class="fa fa-truck" aria-hidden="true"></i>
+    </span>
+    <span class="sidebar-text">Dispatch Planning</span>
+</a>
+<a
+    href="/dispatch-planning/traceability"
+    class="sidebar-link {{ 'active' if request.path == '/dispatch-planning/traceability' else '' }}"
+    title="FG Department Traceability"
+>
+    <span class="sidebar-icon">
+        <i class="fa fa-sitemap" aria-hidden="true"></i>
+    </span>
+    <span class="sidebar-text">Dispatch Traceability</span>
+</a>
+        <!-- SUBCONTRACTING_PLANNING_SIDEBAR_V1 -->
+        {% if session.get("role") in ["admin", "plant_head"] or is_gaurang_special %}
+        <a href="{{ url_for('subcontracting_planning.index') }}"
+           class="sidebar-link {{ 'active' if active_page == 'subcontracting_planning' else '' }}">
+          <span class="sidebar-icon"><i class="fa fa-industry" aria-hidden="true"></i></span>
+          <span class="sidebar-text">Subcontracting Planning</span>
         </a>
         {% endif %}
 
@@ -441,6 +485,18 @@ Demo 2 ============================================================ #}
             <i class="fa fa-bar-chart" aria-hidden="true"></i>
           </span>
           <span class="sidebar-text">OEE Summary</span>
+        </a>
+        {% endif %}
+
+        {% if session.get("user_id")|string == "40" or session.get("role") == "admin" %}
+        <a
+          href="/oee-loss-settlement"
+          class="sidebar-link {{ "active" if active_page == "oee_loss_settlement" else "" }}"
+        >
+          <span class="sidebar-icon">
+            <i class="fa fa-balance-scale" aria-hidden="true"></i>
+          </span>
+          <span class="sidebar-text">Loss Settlement</span>
         </a>
         {% endif %}
 
@@ -523,8 +579,124 @@ Demo 2 ============================================================ #}
             Login Activity
           </span>
         </a>
+        </a>
+{% endif %}{% endif %}{# /NMTG_SIDEBAR_LEGACY_OFF_V1 #}
 
+{# NMTG_SIDEBAR_GROUPS_V1 #}
+{% set nmtg_group_icons = {
+  'Planning': 'fa-calendar-check-o',
+  'Dispatch': 'fa-truck',
+  'Production': 'fa-cogs',
+  'OEE': 'fa-line-chart',
+  'Reports': 'fa-bar-chart',
+  'Setup': 'fa-cog'
+} %}
+{% set nmtg_skip = [] %}
+{% if not (oee_sidebar_access or session.get("role") == "plant_head") %}
+  {% set _ = nmtg_skip.extend(['oee_dashboard','oee_summary','oee_loss_settlement']) %}
+{% endif %}
+{% if not can_tool_uid %}
+  {% set _ = nmtg_skip.append('oee_tool_list') %}
+{% endif %}
+
+{% for grp in nmtg_page_groups %}
+  {% set vis = namespace(n=0, active=false) %}
+  {% for pg in grp.pages %}
+    {% if pg.page_key not in nmtg_skip %}
+      {% set vis.n = vis.n + 1 %}
+      {% if (pg.active_key and active_page == pg.active_key) or (request.path in pg.active_paths) %}
+        {% set vis.active = true %}
+      {% endif %}
+    {% endif %}
+  {% endfor %}
+  {% if vis.n %}
+  <div class="nmtg-sb-group{{ ' is-open has-active' if vis.active else '' }}" data-group="{{ grp.group }}">
+    <button type="button" class="nmtg-sb-head" data-group="{{ grp.group }}">
+      <span class="sidebar-icon"><i class="fa {{ nmtg_group_icons.get(grp.group, 'fa-folder-o') }}" aria-hidden="true"></i></span>
+      <span class="sidebar-text">{{ grp.group }}</span>
+      <i class="fa fa-angle-down nmtg-sb-chev" aria-hidden="true"></i>
+    </button>
+    <div class="nmtg-sb-items">
+      {% for pg in grp.pages %}
+        {% if pg.page_key not in nmtg_skip %}
+        <a href="{{ pg.url }}"
+           class="sidebar-link {{ 'active' if (pg.active_key and active_page == pg.active_key) or (request.path in pg.active_paths) else '' }}"
+           title="{{ pg.label }}"
+           data-page-key="{{ pg.page_key }}">
+          <span class="sidebar-icon"><i class="fa {{ pg.icon }}" aria-hidden="true"></i></span>
+          <span class="sidebar-text">{{ pg.label }}</span>
+        </a>
         {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+{% endfor %}
+
+<style>
+.nmtg-sb-head{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;
+ cursor:pointer;text-align:left;padding:9px 14px;font-family:inherit;font-size:13px;
+ font-weight:600;color:#374151;border-radius:4px;}
+.nmtg-sb-head:hover{background:rgba(30,58,95,.06);color:#0f2a4d;}
+.nmtg-sb-head .sidebar-text{flex:1;}
+.nmtg-sb-chev{transition:transform .15s;font-size:14px;color:#9aa7b4;}
+.nmtg-sb-group.is-open .nmtg-sb-chev{transform:rotate(180deg);}
+.nmtg-sb-items{display:none;margin-left:17px;padding-left:10px;border-left:1px solid #e5e7eb;}
+.nmtg-sb-group.is-open .nmtg-sb-items{display:block;}
+.nmtg-sb-items .sidebar-link{font-size:12.5px;font-weight:500;padding-left:14px;}
+.nmtg-sb-items .sidebar-link .sidebar-icon{display:none;}
+/* NMTG_SIDEBAR_COLLAPSED_V1 */
+body.sidebar-collapsed .nmtg-sb-chev,
+html.sidebar-collapsed-preload .nmtg-sb-chev{display:none;}
+body.sidebar-collapsed .nmtg-sb-items,
+html.sidebar-collapsed-preload .nmtg-sb-items{display:none !important;}
+body.sidebar-collapsed .nmtg-sb-head,
+html.sidebar-collapsed-preload .nmtg-sb-head{justify-content:center;gap:0;padding:9px 0;}
+body.sidebar-collapsed .nmtg-sb-head .sidebar-text,
+html.sidebar-collapsed-preload .nmtg-sb-head .sidebar-text{display:none;}
+/* NMTG_SIDEBAR_ACTIVE_V1 */
+.nmtg-sb-items .sidebar-link.active{background:rgba(30,58,95,.10);color:#0f2a4d;
+ font-weight:700;position:relative;border-radius:4px;}
+.nmtg-sb-items .sidebar-link.active::before{content:'';position:absolute;left:-11px;
+ top:4px;bottom:4px;width:3px;border-radius:2px;background:#1e3a5f;}
+.nmtg-sb-group.has-active > .nmtg-sb-head{color:#0f2a4d;}
+body.sidebar-collapsed .nmtg-sb-group.has-active > .nmtg-sb-head,
+html.sidebar-collapsed-preload .nmtg-sb-group.has-active > .nmtg-sb-head{
+ background:rgba(30,58,95,.12);box-shadow:inset 3px 0 0 #1e3a5f;}
+/* NMTG_SIDEBAR_FLYOUT_V1 */
+body.sidebar-collapsed .nmtg-sb-group{position:relative;}
+body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items{display:block !important;
+ position:absolute;left:100%;top:0;min-width:215px;margin:0 0 0 6px;padding:6px;
+ background:#fff;border:1px solid #e5e7eb;border-left:1px solid #e5e7eb;border-radius:6px;
+ box-shadow:0 10px 26px rgba(15,42,77,.16);z-index:1200;}
+body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-text{display:inline !important;}
+body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-icon{display:inline-flex !important;}
+body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-link{padding:7px 10px;
+ display:flex;align-items:center;gap:9px;white-space:nowrap;}
+body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-link.active::before{left:2px;}
+</style>
+<script>
+(function(){
+  var KEY='jms_sidebar_groups';
+  function state(){try{return JSON.parse(localStorage.getItem(KEY))||{};}catch(e){return {};}}
+  function save(s){try{localStorage.setItem(KEY,JSON.stringify(s));}catch(e){}}
+  document.addEventListener('DOMContentLoaded',function(){
+    var s=state();
+    document.querySelectorAll('.nmtg-sb-group').forEach(function(g){
+      var name=g.getAttribute('data-group');
+      if(s[name]===true){g.classList.add('is-open');}
+      else if(s[name]===false && !g.querySelector('.sidebar-link.active')){g.classList.remove('is-open');}
+    });
+    document.querySelectorAll('.nmtg-sb-head').forEach(function(b){
+      b.addEventListener('click',function(){
+        var g=b.closest('.nmtg-sb-group');
+        g.classList.toggle('is-open');
+        var s2=state(); s2[b.getAttribute('data-group')]=g.classList.contains('is-open'); save(s2);
+      });
+    });
+  });
+})();
+</script>
       </div>
 
       {% if (
@@ -832,6 +1004,40 @@ Demo 2 ============================================================ #}
   </div>
 </div>
 
+<!-- NMTG_UPCOMING_DD_PANEL_V1 -->
+<div id="nmtg-dd-panel-overlay" class="nmtg-dd-panel-overlay" hidden></div>
+<aside id="nmtg-dd-panel"
+       class="nmtg-dd-panel"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="nmtg-dd-panel-title"
+       tabindex="-1"
+       hidden>
+    <div class="nmtg-dd-panel-header">
+        <div>
+            <h2 id="nmtg-dd-panel-title">
+                <i class="fa fa-bell-o" aria-hidden="true"></i>
+                Delivery Notifications
+            </h2>
+            <p>Upcoming delivery date alerts</p>
+        </div>
+        <button type="button"
+                id="nmtg-dd-panel-close"
+                class="nmtg-dd-panel-close"
+                aria-label="Close notifications">
+            <i class="fa fa-times" aria-hidden="true"></i>
+        </button>
+    </div>
+
+    <div class="nmtg-dd-panel-body">
+        <div class="nmtg-dd-empty">
+            <i class="fa fa-calendar-check-o" aria-hidden="true"></i>
+            <h3>Delivery notifications will appear here</h3>
+            <p>Upcoming delivery alerts will be displayed once
+               Dispatch Planning data is connected.</p>
+        </div>
+    </div>
+</aside>
 </body>
 </html>
 

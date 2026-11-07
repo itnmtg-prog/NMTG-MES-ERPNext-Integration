@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}Subcontracting Planning{% endblock %}
+{% block content %}
+<style>
+/* Aligned with NMTG Material Planning / ERP-style data tables. */
+.sc-page{padding:22px;font-family:inherit;color:inherit}
+.sc-title{font-size:26px;font-weight:700;margin:0}
+.sc-sub{color:#64748b;margin:5px 0 18px;font-size:14px}
+.sc-actions{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.sc-excel{display:inline-flex;align-items:center;gap:7px;padding:9px 16px;background:#173f6b;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;white-space:nowrap}
+.sc-excel:hover{color:#fff;text-decoration:none;opacity:.92}
+.sc-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
+.sc-metric{border:1px solid #e2e8f0;border-radius:8px;padding:14px;background:#fff}
+.sc-metric small{color:#64748b;display:block;font-size:12px}.sc-metric strong{font-size:23px;color:#173f6b}
+.sc-tabs{display:flex;gap:8px;border-bottom:1px solid #d9d9d9;margin-bottom:18px;flex-wrap:wrap}
+.sc-tab{background:transparent;border:0;border-bottom:3px solid transparent;padding:11px 18px;font-size:14px;font-weight:600;color:#555;cursor:pointer}
+.sc-tab:hover,.sc-tab.active{color:#173f6b}.sc-tab.active{border-bottom-color:#173f6b}
+.sc-panel{display:none}.sc-panel.active{display:block}
+.sc-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.sc-search{width:355px;max-width:55vw;padding:8px 11px;font-size:13px;border:1px solid #ced4da;border-radius:6px}
+.sc-search:focus{outline:none;border-color:#173f6b}
+.sc-clear{padding:8px 13px;border:1px solid #ced4da;border-radius:6px;background:#fff;cursor:pointer;font-weight:600}
+.sc-note{color:#64748b;font-size:12px;margin-top:12px}
+.sc-table-wrap{background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:auto;max-height:calc(100vh - 320px);min-height:240px;position:relative;width:100%;box-sizing:border-box}
+.sc-table{width:100%;min-width:840px;border-collapse:collapse;table-layout:fixed;margin:0;font-size:13px;line-height:1.4}
+.sc-table th,.sc-table td{box-sizing:border-box;border-bottom:1px solid #e9ecef;border-right:1px solid #f0f0f0;padding:8px 10px;vertical-align:middle;font-size:13px;overflow:hidden;text-overflow:ellipsis}
+.sc-table th:last-child,.sc-table td:last-child{border-right:0}
+.sc-table thead th{position:sticky;top:0;z-index:20;background:#f8f9fa;color:#6c757d;border-bottom:2px solid #dee2e6;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.02em;text-align:left;white-space:normal}
+.sc-table tbody tr:hover{background:#f8fafc}
+.sc-table td:first-child{font-weight:500}
+.sc-num{text-align:right!important;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.sc-total{background:#f9fafb;font-weight:700}
+.sc-table tfoot td{position:sticky;bottom:0;z-index:11;background:#f9fafb;border-top:2px solid #dee2e6}
+.sc-table th.sc-num{text-align:right!important}
+.sc-filter{margin-left:5px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:3px;background:transparent;color:#94a3b8;padding:2px 4px;cursor:pointer;font-size:11px}
+.sc-filter:hover,.sc-filter.active{background:#eff6ff;color:#173f6b;border-color:#93c5fd}
+.sc-filter-menu{position:fixed;z-index:99999;box-sizing:border-box;width:250px;max-width:calc(100vw - 20px);background:#fff;border:1px solid #e2e8f0;box-shadow:0 6px 18px rgba(15,23,42,.15);border-radius:6px;padding:10px;color:#334155;font-size:12px}
+.sc-filter-menu input[type=search]{display:block;width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:4px;margin:8px 0}
+.sc-filter-values{max-height:180px;overflow:auto;border:1px solid #e2e8f0;border-radius:4px;padding:4px}
+.sc-filter-values label{display:flex;align-items:center;gap:7px;padding:3px;cursor:pointer;overflow-wrap:anywhere}
+.sc-filter-actions{display:flex;gap:7px;margin-top:8px}.sc-filter-actions button{flex:1;padding:7px;border:1px solid #cbd5e1;border-radius:4px;background:#f8fafc;cursor:pointer}
+.sc-filter-actions .sc-apply{background:#173f6b;color:#fff;border-color:#173f6b}
+@media(max-width:850px){.sc-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.sc-page{padding:12px}.sc-table-wrap{max-height:70vh}.sc-search{max-width:100%;width:100%}}
+</style>
+<div class="sc-page">
+  <div class="sc-actions">
+    <div><h2 class="sc-title"><i class="fa fa-industry" aria-hidden="true"></i> Subcontracting Planning</h2>
+      <div class="sc-sub">Live WIP | Forging, Rough Turning and Heat Treatment | {{ updated_at }}</div></div>
+    <a class="sc-excel" href="{{ url_for('subcontracting_planning.export_excel') }}"><i class="fa fa-download"></i> Export Excel</a>
+  </div>
+  <div class="sc-metrics">
+    <div class="sc-metric"><small>Vendors</small><strong>{{ grand.vendors }}</strong></div>
+    <div class="sc-metric"><small>Items (Process Workload)</small><strong>{{ '{:,}'.format(grand['items']) }}</strong></div>
+    <div class="sc-metric"><small>Qty (Nos.)</small><strong>{{ '{:,.0f}'.format(grand.qty) }}</strong></div>
+    <div class="sc-metric"><small>Recorded Weight (KG)</small><strong>{{ '{:,.2f}'.format(grand.weight) }}</strong></div>
+  </div>
+  <div class="sc-tabs" role="tablist">
+    <button type="button" class="sc-tab active" data-panel="sc-vendor-total">Vendor Grand Total</button>
+    <button type="button" class="sc-tab" data-panel="sc-process">Process Summary</button>
+    <button type="button" class="sc-tab" data-panel="sc-vendor-process">Vendor Summary</button>
+    <button type="button" class="sc-tab" data-panel="sc-detail">Detailed Planning</button>
+  </div>
+  <div class="sc-tools"><input id="sc-search" class="sc-search" placeholder="Search vendor, process or material..." aria-label="Search report" type="search"><button id="sc-clear" type="button" class="sc-clear">Clear</button><span id="sc-count" class="sc-note"></span></div>
+  <div id="sc-vendor-total" class="sc-panel active"><div class="sc-table-wrap"><table class="sc-table"><thead><tr><th>Vendor / Subcontractor</th><th class="sc-num">Items</th><th class="sc-num">Qty (Nos.)</th><th class="sc-num">Recorded Weight (KG)</th><th class="sc-num">Missing Weight Rows</th></tr></thead><tbody>
+    {% for r in vendor_totals %}<tr><td>{{ r.vendor }}</td><td class="sc-num">{{ r['items'] }}</td><td class="sc-num">{{ '{:,.0f}'.format(r.qty) }}</td><td class="sc-num">{{ '{:,.2f}'.format(r.weight) }}</td><td class="sc-num">{{ r.missing }}</td></tr>{% endfor %}
+  </tbody><tfoot><tr class="sc-total"><td>GRAND TOTAL</td><td class="sc-num">{{ grand['items'] }}</td><td class="sc-num">{{ '{:,.0f}'.format(grand.qty) }}</td><td class="sc-num">{{ '{:,.2f}'.format(grand.weight) }}</td><td class="sc-num">{{ grand.missing }}</td></tr></tfoot></table></div></div>
+  <div id="sc-process" class="sc-panel"><div class="sc-table-wrap"><table class="sc-table"><thead><tr><th>Process</th><th class="sc-num">Vendors</th><th class="sc-num">Items</th><th class="sc-num">Qty (Nos.)</th><th class="sc-num">Recorded Weight (KG)</th><th class="sc-num">Missing Weight Rows</th></tr></thead><tbody>
+    {% for r in processes %}<tr><td>{{ r.process }}</td><td class="sc-num">{{ r.vendors }}</td><td class="sc-num">{{ r['items'] }}</td><td class="sc-num">{{ '{:,.0f}'.format(r.qty) }}</td><td class="sc-num">{{ '{:,.2f}'.format(r.weight) }}</td><td class="sc-num">{{ r.missing }}</td></tr>{% endfor %}
+  </tbody><tfoot><tr class="sc-total"><td>GRAND TOTAL</td><td class="sc-num">{{ grand.vendors }}</td><td class="sc-num">{{ grand['items'] }}</td><td class="sc-num">{{ '{:,.0f}'.format(grand.qty) }}</td><td class="sc-num">{{ '{:,.2f}'.format(grand.weight) }}</td><td class="sc-num">{{ grand.missing }}</td></tr></tfoot></table></div></div>
+  <div id="sc-vendor-process" class="sc-panel"><div class="sc-table-wrap"><table class="sc-table"><thead><tr><th>Vendor / Subcontractor</th><th>Process</th><th class="sc-num">Items</th><th class="sc-num">Qty (Nos.)</th><th class="sc-num">Recorded Weight (KG)</th><th class="sc-num">Missing Weight Rows</th></tr></thead><tbody>
+    {% for r in vendor_process %}<tr><td>{{ r.vendor }}</td><td>{{ r.process }}</td><td class="sc-num">{{ r['items'] }}</td><td class="sc-num">{{ '{:,.0f}'.format(r.qty) }}</td><td class="sc-num">{{ '{:,.2f}'.format(r.weight) }}</td><td class="sc-num">{{ r.missing }}</td></tr>{% endfor %}
+  </tbody></table></div></div>
+  <div id="sc-detail" class="sc-panel"><div class="sc-table-wrap"><table class="sc-table"><thead><tr><th>Process</th><th>Vendor / Subcontractor</th><th>Raw Material</th><th class="sc-num">Items</th><th class="sc-num">Qty (Nos.)</th><th class="sc-num">Weight (KG)</th></tr></thead><tbody>
+    {% for r in rows %}<tr><td>{{ r.process }}</td><td>{{ r.vendor }}</td><td>{{ r.material }}</td><td class="sc-num">{{ r.item_count }}</td><td class="sc-num">{{ '{:,.0f}'.format(r.qty) }}</td><td class="sc-num">{{ '{:,.2f}'.format(r.weight_kg) if r.weight_kg is not none else 'N/A' }}</td></tr>{% endfor %}
+  </tbody></table></div></div>
+  <p class="sc-note">Weight is theoretical for supported round/rod material, density 7850 kg/m3, using actual cutting size without +2 mm. N/A is excluded from the recorded-weight sum; missing-weight row counts are shown to prevent treating partial totals as complete. Items and qty represent current process workload.</p>
+</div>
+<script>
+(function(){'use strict';
+  var tabs=Array.from(document.querySelectorAll('.sc-tab'));
+  var panels=Array.from(document.querySelectorAll('.sc-panel'));
+  var search=document.getElementById('sc-search');
+  var count=document.getElementById('sc-count');
+  var menu=null;
+  var filters=new WeakMap();
+  function rows(table){return Array.from(table.querySelectorAll('tbody tr'));}
+  function getFilters(table){if(!filters.has(table))filters.set(table,new Map());return filters.get(table);}
+  function activeTable(){var p=document.querySelector('.sc-panel.active');return p?p.querySelector('table'):null;}
+  function refresh(){
+    var table=activeTable();if(!table)return;
+    var q=(search.value||'').trim().toLowerCase(),state=getFilters(table),visible=0;
+    rows(table).forEach(function(row){
+      var pass=!q||row.textContent.toLowerCase().includes(q);
+      state.forEach(function(selected,i){
+        if(selected.size&&!selected.has(row.cells[i].textContent.trim()))pass=false;
+      });
+      row.style.display=pass?'':'none';if(pass)visible++;
+    });
+    count.textContent=visible+' matching rows';
+    table.querySelectorAll('.sc-filter').forEach(function(b){b.classList.toggle('active',getFilters(table).has(Number(b.dataset.col)));});
+  }
+  function closeMenu(){if(menu){menu.remove();menu=null;}}
+  function openMenu(table,col,btn){
+    closeMenu();
+    var vals=Array.from(new Set(rows(table).map(function(r){return r.cells[col].textContent.trim();}))).sort(function(a,b){return a.localeCompare(b,undefined,{numeric:true});});
+    var state=getFilters(table),selected=state.has(col)?new Set(state.get(col)):new Set(vals);
+    menu=document.createElement('div');menu.className='sc-filter-menu';
+    var heading=document.createElement('strong');heading.textContent=table.tHead.rows[0].cells[col].textContent.trim();menu.appendChild(heading);
+    var input=document.createElement('input');input.type='search';input.placeholder='Search values...';menu.appendChild(input);
+    var box=document.createElement('div');box.className='sc-filter-values';menu.appendChild(box);
+    function render(){box.replaceChildren();var term=input.value.toLowerCase();vals.forEach(function(v){if(term&&!v.toLowerCase().includes(term))return;
+      var lab=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=selected.has(v);check.addEventListener('change',function(){if(check.checked)selected.add(v);else selected.delete(v);});
+      var txt=document.createElement('span');txt.textContent=v||'(Blank)';lab.append(check,txt);box.appendChild(lab);
+    });}
+    input.addEventListener('input',render);render();
+    var actions=document.createElement('div');actions.className='sc-filter-actions';
+    var reset=document.createElement('button');reset.type='button';reset.textContent='Reset';reset.addEventListener('click',function(){state.delete(col);closeMenu();refresh();});
+    var apply=document.createElement('button');apply.type='button';apply.className='sc-apply';apply.textContent='Apply';apply.addEventListener('click',function(){if(selected.size===vals.length)state.delete(col);else state.set(col,new Set(selected));closeMenu();refresh();});
+    actions.append(reset,apply);menu.appendChild(actions);document.body.appendChild(menu);
+    var rect=btn.getBoundingClientRect();menu.style.left=Math.min(rect.left,window.innerWidth-menu.offsetWidth-12)+'px';
+    menu.style.top=Math.min(rect.bottom+4,window.innerHeight-menu.offsetHeight-12)+'px';input.focus();
+  }
+  document.querySelectorAll('.sc-table').forEach(function(table){
+    Array.from(table.tHead.rows[0].cells).forEach(function(th,col){
+      var btn=document.createElement('button');btn.type='button';btn.className='sc-filter';btn.dataset.col=col;btn.title='Filter column';btn.setAttribute('aria-label','Filter '+th.textContent.trim());
+      var ic=document.createElement('i');ic.className='fa fa-filter';ic.setAttribute('aria-hidden','true');btn.appendChild(ic);
+      btn.addEventListener('click',function(e){e.stopPropagation();if(menu){closeMenu();}else openMenu(table,col,btn);});th.appendChild(btn);
+    });
+  });
+  document.addEventListener('click',function(e){if(menu&&!menu.contains(e.target))closeMenu();});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')closeMenu();});
+  tabs.forEach(function(tab){tab.addEventListener('click',function(){closeMenu();tabs.forEach(function(t){t.classList.toggle('active',t===tab);});panels.forEach(function(p){p.classList.toggle('active',p.id===tab.dataset.panel);});refresh();});});
+  search.addEventListener('input',refresh);
+  document.getElementById('sc-clear').addEventListener('click',function(){search.value='';getFilters(activeTable()).clear();refresh();search.focus();});
+  refresh();
+})();
+</script>
+{% endblock %}

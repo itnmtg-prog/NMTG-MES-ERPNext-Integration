@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set active_page = "oee_machine_summary" %}
+
+{% block title %}
+OEE Summary | NMTG
+{% endblock %}
+
+{% block extra_head %}
+
+<link
+  rel="stylesheet"
+  href="{{ url_for('static', filename='vue/oee-summary/oee-summary.css') }}?v={{ version }}"
+/>
+
+{% endblock %}
+
+
+{% block content %}
+
+<div class="main osv-vue-host">
+  <div id="oee-summary-vue"></div>
+</div>
+
+{% endblock %}
+
+
+{% block extra_scripts %}
+
+<script>
+  window.NMTG_OEE_SUMMARY = {
+    canExport:
+      {{ 'true' if can_export else 'false' }},
+
+    role:
+      {{ (session.get("role") or "") | tojson }},
+
+    zone:
+      {{ (session_zone or "") | tojson }}
+  };
+</script>
+
+<script
+  type="module"
+  src="{{ url_for('static', filename='vue/oee-summary/oee-summary.js') }}?v={{ version }}"
+></script>
+
+{% endblock %}

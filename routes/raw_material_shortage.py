@@ -12,7 +12,11 @@ from openpyxl.styles import Alignment, Font
 import xlrd
 
 from db import get_connection
-from permission_utils import is_gaurang_special_user
+from permission_utils import (
+    is_gaurang_special_user,
+    has_page_access,
+    PAGE_RAW_MATERIAL_PLANNING,
+)
 
 
 raw_material_shortage_bp = Blueprint(
@@ -519,14 +523,33 @@ def _format_purchase_weight_kg(
 
 
 # RAW_MATERIAL_STOCK_UPLOAD_V1
+# ============================================================
+# ERP_QRS_FINAL_STRUCTURE_V2
+#
+# FINAL ERP IMPORT CONTRACT
+#
+# Q = Material / Item Details
+# R = UOM
+# S = Current Stock
+#
+# All other columns are ignored.
+#
+# Repeated rows are valid.
+# Stock is grouped/summed by normalized Material + UOM.
+# ============================================================
+
 def _parse_erp_stock_xls(file_bytes):
+
     if not file_bytes:
-        raise ValueError("Uploaded ERP stock file is empty.")
+        raise ValueError(
+            "Uploaded ERP stock file is empty."
+        )
 
     try:
         workbook = xlrd.open_workbook(
             file_contents=file_bytes
         )
+
     except Exception as exc:
         raise ValueError(
             "Unable to read ERP .xls file."
@@ -539,69 +562,266 @@ def _parse_erp_stock_xls(file_bytes):
 
     sheet = workbook.sheet_by_index(0)
 
-    parsed_rows = []
-    item_codes = set()
-    layout_found = False
+    # --------------------------------------------------------
+    # Excel columns - zero based index
+    #
+    # Q = 16 = Material
+    # R = 17 = UOM
+    # S = 18 = Current Stock
+    # --------------------------------------------------------
 
-    for row_index in range(sheet.nrows):
-        values = sheet.row_values(row_index)
+    MATERIAL_COL = 16
+    UOM_COL = 17
+    STOCK_COL = 18
 
-        if len(values) < 21:
+    grouped = {}
+
+    # ERP_QRS_DUPLICATE_ROW_FIX_V1
+    #
+    # Exact duplicate definition:
+    #
+    # normalized Material
+    # + normalized UOM
+    # + same Current Stock
+    #
+    # Example:
+    #
+    # EN19 ... | mm | 174.46
+    # EN19 ... | mm | 174.46
+    #
+    # contributes only ONCE.
+    #
+    # Same Material + UOM with a DIFFERENT stock value is
+    # still treated as a separate valid contribution.
+    seen_source_rows = set()
+
+    source_row_count = 0
+    accepted_row_count = 0
+    skipped_row_count = 0
+    duplicate_row_count = 0
+
+    for row_index in range(
+        sheet.nrows
+    ):
+
+        values = sheet.row_values(
+            row_index
+        )
+
+        # File row must at least contain column S.
+        if len(values) <= STOCK_COL:
+            skipped_row_count += 1
             continue
 
-        # ERP repeats these labels on every actual data row.
+        material = _clean(
+            values[MATERIAL_COL]
+        )
+
+        uom = _clean(
+            values[UOM_COL]
+        )
+
+        stock_raw = values[
+            STOCK_COL
+        ]
+
+        source_row_count += 1
+
+        # ----------------------------------------------------
+        # Ignore blank/non-data rows.
+        # ----------------------------------------------------
+
+        if not material or not uom:
+            skipped_row_count += 1
+            continue
+
+        material_lower = (
+            material
+            .strip()
+            .lower()
+        )
+
+        uom_lower = (
+            uom
+            .strip()
+            .lower()
+            .replace(".", "")
+        )
+
+        # ----------------------------------------------------
+        # Ignore ERP header rows.
+        # ----------------------------------------------------
+
         if (
-            _clean(values[3]).lower() == "itemcode"
-            and _clean(values[4]).lower() == "item details"
-            and _clean(values[5]).lower() == "uom"
-            and _clean(values[6]).lower() == "current stock"
+            material_lower in (
+                "item details",
+                "item detail",
+                "material",
+                "material description",
+            )
+            and uom_lower in (
+                "uom",
+                "unit",
+                "unit of measure",
+            )
         ):
-            layout_found = True
-
-        item_category = _clean(values[11])
-        item_group = _clean(values[14])
-
-        item_code = _clean(values[15])
-        item_details = _clean(values[16])
-        uom = _clean(values[17])
-
-        current_stock = _decimal_qty(values[18])
-        rate = _decimal_qty(values[19])
-        stock_value = _decimal_qty(values[20])
-
-        if item_category.lower() != "raw materials":
+            skipped_row_count += 1
             continue
 
-        if not item_code or not item_details:
-            continue
+        # ----------------------------------------------------
+        # Current Stock from Column S.
+        # ----------------------------------------------------
 
-        if item_code in item_codes:
-            raise ValueError(
-                f"Duplicate ERP ItemCode found: {item_code}"
+        try:
+            current_stock = Decimal(
+                str(
+                    stock_raw
+                    if stock_raw not in (
+                        None,
+                        "",
+                    )
+                    else 0
+                )
             )
 
-        item_codes.add(item_code)
+        except (
+            InvalidOperation,
+            TypeError,
+            ValueError,
+        ):
+            skipped_row_count += 1
+            continue
 
-        parsed_rows.append({
-            "item_code": item_code,
-            "item_details": item_details,
-            "uom": uom,
-            "current_stock": current_stock,
-            "rate": rate,
-            "stock_value": stock_value,
-            "item_category": item_category,
-            "item_group": item_group,
-        })
-
-    if not layout_found:
-        raise ValueError(
-            "ERP stock layout was not recognized."
+        material_key = (
+            _material_key(
+                material
+            )
         )
+
+        uom_key = (
+            _stock_uom_key(
+                uom
+            )
+        )
+
+        if (
+            not material_key
+            or not uom_key
+        ):
+            skipped_row_count += 1
+            continue
+
+        stock_key = (
+            material_key,
+            uom_key,
+        )
+
+        # ----------------------------------------------------
+        # ERP_QRS_DUPLICATE_ROW_FIX_V1
+        #
+        # Ignore exact duplicate ERP source rows.
+        #
+        # Decimal equality also treats:
+        #
+        #     174.46
+        #     174.460
+        #
+        # as the same numeric stock value.
+        # ----------------------------------------------------
+
+        source_duplicate_key = (
+            material_key,
+            uom_key,
+            current_stock,
+        )
+
+        if source_duplicate_key in seen_source_rows:
+
+            duplicate_row_count += 1
+
+            continue
+
+        seen_source_rows.add(
+            source_duplicate_key
+        )
+
+        # ----------------------------------------------------
+        # FIRST row for Material + UOM.
+        # ----------------------------------------------------
+
+        if stock_key not in grouped:
+
+            display_uom = uom
+
+            if uom_key == "mm":
+                display_uom = "mm"
+
+            elif uom_key == "no":
+                display_uom = "No"
+
+            grouped[
+                stock_key
+            ] = {
+                # Item Code intentionally unused.
+                "item_code": None,
+
+                # Q
+                "item_details": material,
+
+                # R
+                "uom": display_uom,
+
+                # S - accumulated below
+                "current_stock": Decimal("0"),
+
+                # Not part of final ERP import.
+                "rate": None,
+                "stock_value": None,
+
+                # Internal compatibility fields only.
+                "item_category": "Raw Materials",
+                "item_group": "ERP QRS Import",
+            }
+
+        # ----------------------------------------------------
+        # ERP_QRS_DUPLICATE_ROW_FIX_V1
+        #
+        # Every UNIQUE Material + UOM + Stock source row
+        # contributes.
+        #
+        # Exact repeated source rows are skipped above.
+        #
+        # Same Material + UOM with DIFFERENT stock values:
+        #
+        #     current stock += S
+        # ----------------------------------------------------
+
+        grouped[
+            stock_key
+        ]["current_stock"] += (
+            current_stock
+        )
+
+        accepted_row_count += 1
+
+
+    parsed_rows = list(
+        grouped.values()
+    )
 
     if not parsed_rows:
         raise ValueError(
-            "No Raw Materials stock rows were found."
+            "No valid ERP stock data found in columns Q, R and S."
         )
+
+    print(
+        "[ERP QRS IMPORT] "
+        f"RowsRead={source_row_count} "
+        f"RowsAccepted={accepted_row_count} "
+        f"RowsSkipped={skipped_row_count} "
+        f"DuplicatesIgnored={duplicate_row_count} "
+        f"MaterialUOMGroups={len(parsed_rows)}"
+    )
 
     return parsed_rows
 
@@ -689,6 +909,12 @@ def _attach_active_erp_stock_display(rows):
         )
 
 
+        # RM_STAGE_STOCK_SYNC_V1
+        # Calculate consumption after active ERP upload.
+        consumed_requirement = (
+            _get_consumed_material_requirement(cursor)
+        )
+
         stock_by_material = {}
 
         for stock_row in stock_rows:
@@ -755,6 +981,16 @@ def _attach_active_erp_stock_display(rows):
                     ]
                 )
 
+                consumed_qty = consumed_requirement.get(
+                    stock_key,
+                    Decimal("0")
+                )
+
+                stock = stock - consumed_qty
+
+                if stock < Decimal("0"):
+                    stock = Decimal("0")
+
                 row["erp_stock"] = stock
 
                 row["erp_stock_display"] = (
@@ -784,6 +1020,325 @@ def _attach_active_erp_stock_display(rows):
         if conn:
             conn.close()
 
+
+
+
+def _get_consumed_material_requirement(cursor):
+    """
+    Virtual raw-material consumption since the ACTIVE ERP snapshot.
+
+    Normal material:
+        Cutting -> next process = (Cut Size + 2) x Qty consumed
+        next process -> Cutting = 0 consumed (automatically restored)
+
+    Forged/Forging Ring:
+        Raw Material -> first process = Qty consumed (UOM No.)
+        first process -> Raw Material = 0 consumed (automatically restored)
+
+    RM_ERP_STOCK_CONSUMPTION_WINDOW_V1
+    Only movements that happened AFTER the active ERP snapshot was
+    uploaded are counted. The snapshot already accounts for every
+    quantity consumed before it was taken.
+
+    This function ONLY calculates a virtual adjustment. It never
+    updates the ERP stock snapshot.
+    """
+
+    cursor.execute("""
+        SELECT uploaded_at
+        FROM raw_material_stock_uploads
+        WHERE is_active = 1
+        ORDER BY id DESC
+        LIMIT 1
+    """)
+
+    active_snapshot = cursor.fetchone()
+
+    snapshot_at = (
+        active_snapshot.get("uploaded_at")
+        if active_snapshot
+        else None
+    )
+
+    # No active snapshot means there is nothing to adjust against.
+    if not snapshot_at:
+        return {}
+
+    # ------------------------------------------------------------
+    # Stage history for every JC, read ONCE.
+    # ------------------------------------------------------------
+
+    cursor.execute("""
+        SELECT
+            job_card_no,
+            LOWER(TRIM(process_name)) AS process_name,
+            is_completed,
+            out_time
+        FROM job_card_process_days
+        WHERE LOWER(TRIM(process_name))
+              IN ('cutting', 'raw material')
+    """)
+
+    stage_history = {}
+
+    for stage_row in (cursor.fetchall() or []):
+
+        stage_history.setdefault(
+            _clean(stage_row.get("job_card_no")),
+            [],
+        ).append(stage_row)
+
+    cursor.execute("""
+        SELECT
+            ji.job_card_no,
+            ji.material,
+            ji.cutting_size,
+            ji.so_qty,
+            ji.wip_status
+        FROM job_card_items ji
+        WHERE COALESCE(ji.is_deleted, 0) = 0
+    """)
+
+    rows = cursor.fetchall() or []
+    consumed = {}
+
+    for row in rows:
+        material = _clean(row.get("material"))
+        current_wip = _clean(row.get("wip_status")).lower()
+
+        if not material or not current_wip:
+            continue
+
+        processes = stage_history.get(
+            _clean(row.get("job_card_no")),
+            [],
+        )
+
+        forging = _is_forging_ring(material)
+
+        # --------------------------------------------------------
+        # IMPORTANT REVERSAL RULE
+        # --------------------------------------------------------
+        # Consumption is derived from the CURRENT stage, so a JC
+        # sent back to Cutting / Raw Material stops being counted
+        # on the next page load and the stock restores itself.
+        # --------------------------------------------------------
+        if forging:
+            consume = current_wip != "raw material"
+            boundary = "raw material"
+
+        else:
+            cutting_done = any(
+                _clean(p.get("process_name")) == "cutting"
+                and str(p.get("is_completed") or "").strip().lower()
+                    in ("1", "true", "yes")
+                for p in processes
+            )
+
+            consume = (
+                cutting_done
+                and current_wip not in (
+                    "raw material",
+                    "cutting",
+                )
+            )
+
+            boundary = "cutting"
+
+        if not consume:
+            continue
+
+        # --------------------------------------------------------
+        # RM_ERP_STOCK_CONSUMPTION_WINDOW_V1
+        # Count the movement only when the JC left the boundary
+        # stage AFTER the active ERP snapshot was uploaded.
+        # --------------------------------------------------------
+        crossing_times = [
+            p.get("out_time")
+            for p in processes
+            if _clean(p.get("process_name")) == boundary
+            and p.get("out_time") is not None
+        ]
+
+        if not crossing_times:
+            continue
+
+        if max(crossing_times) <= snapshot_at:
+            continue
+
+        key = (
+            _material_key(material),
+            "no" if forging else "mm",
+        )
+
+        qty = _decimal_qty(row.get("so_qty"))
+
+        consumed.setdefault(
+            key,
+            Decimal("0"),
+        )
+
+        if forging:
+            # Forged/Forging Ring: Qty only. No Cut Size and no +2.
+            consumed[key] += qty
+            continue
+
+        cut = _number_from_cut_size(
+            row.get("cutting_size")
+        )
+
+        if cut is not None:
+            consumed[key] += (
+                cut + Decimal("2")
+            ) * qty
+
+    return consumed
+
+# ============================================================
+# RM_ERP_STOCK_EDIT_LATEST_UI_V1
+# Latest manual ERP Stock edit for Purchase Planning.
+# ============================================================
+
+def _load_latest_erp_stock_edits():
+
+    conn = None
+    cursor = None
+    result = {}
+
+    try:
+
+        conn = get_connection()
+
+        cursor = conn.cursor(
+            dictionary=True
+        )
+
+        cursor.execute("""
+            SELECT
+                l.material,
+                l.uom,
+                l.old_stock,
+                l.new_stock,
+                l.change_qty,
+                l.edited_by_name,
+                l.edited_at
+            FROM raw_material_stock_edit_log l
+
+            INNER JOIN (
+                SELECT
+                    LOWER(
+                        REGEXP_REPLACE(
+                            TRIM(material),
+                            '[[:space:]]+',
+                            ''
+                        )
+                    ) AS material_key,
+
+                    LOWER(
+                        REPLACE(
+                            REPLACE(
+                                TRIM(uom),
+                                '.',
+                                ''
+                            ),
+                            ' ',
+                            ''
+                        )
+                    ) AS uom_key,
+
+                    MAX(id) AS latest_id
+
+                FROM raw_material_stock_edit_log
+
+                WHERE upload_id = (
+                    SELECT id
+                    FROM raw_material_stock_uploads
+                    WHERE is_active = 1
+                    ORDER BY id DESC
+                    LIMIT 1
+                )
+
+                GROUP BY
+                    LOWER(
+                        REGEXP_REPLACE(
+                            TRIM(material),
+                            '[[:space:]]+',
+                            ''
+                        )
+                    ),
+
+                    LOWER(
+                        REPLACE(
+                            REPLACE(
+                                TRIM(uom),
+                                '.',
+                                ''
+                            ),
+                            ' ',
+                            ''
+                        )
+                    )
+            ) latest
+              ON latest.latest_id = l.id
+        """)
+
+        for edit in (
+            cursor.fetchall()
+            or []
+        ):
+
+            key = (
+                _material_key(
+                    edit.get("material")
+                ),
+                _stock_uom_key(
+                    edit.get("uom")
+                ),
+            )
+
+            edited_at = edit.get(
+                "edited_at"
+            )
+
+            result[key] = {
+                "old_stock": edit.get(
+                    "old_stock"
+                ),
+
+                "new_stock": edit.get(
+                    "new_stock"
+                ),
+
+                "change_qty": edit.get(
+                    "change_qty"
+                ),
+
+                "edited_by_name": _clean(
+                    edit.get(
+                        "edited_by_name"
+                    )
+                ),
+
+                "edited_at": edited_at,
+
+                "edited_at_display": (
+                    edited_at.strftime(
+                        "%d-%m-%y %I:%M %p"
+                    )
+                    if edited_at
+                    else ""
+                ),
+            }
+
+    finally:
+
+        if cursor:
+            cursor.close()
+
+        if conn:
+            conn.close()
+
+    return result
 
 
 def _load_raw_material_shortage(cutting_rows=None):
@@ -825,14 +1380,13 @@ def _load_raw_material_shortage(cutting_rows=None):
             FROM job_card_items ji
 
             JOIN job_cards jc
-                ON BINARY jc.job_card_no
-                 = BINARY ji.job_card_no
+                ON jc.job_card_no
+                 = ji.job_card_no
 
             JOIN job_card_process_days jpd
-                ON BINARY jpd.job_card_no
-                 = BINARY ji.job_card_no
-               AND LOWER(TRIM(jpd.process_name))
-                   = 'raw material'
+                ON jpd.job_card_no
+                 = ji.job_card_no
+               AND jpd.process_name = 'Raw Material'
                AND jpd.in_time IS NOT NULL
                AND jpd.out_time IS NULL
                AND COALESCE(jpd.is_completed, 0) = 0
@@ -885,6 +1439,22 @@ def _load_raw_material_shortage(cutting_rows=None):
         """)
 
         active_stock_rows = cursor.fetchall() or []
+
+        consumed_requirement = (
+            _get_consumed_material_requirement(
+                cursor
+            )
+        )
+
+        # RM_RECEIPT_STATUS_V1 - status is independent of ERP stock.
+        cursor.execute("""
+            SELECT material_key, uom_key, is_received
+            FROM raw_material_receipt_status
+        """)
+        receipt_status_by_key = {
+            (r["material_key"], r["uom_key"]): bool(r["is_received"])
+            for r in (cursor.fetchall() or [])
+        }
 
         # RM_PLANNING_INLINE_EDIT_V1
         stock_by_material = {}
@@ -1191,19 +1761,34 @@ def _load_raw_material_shortage(cutting_rows=None):
             )
 
         # ========================================================
-        # RM_PURCHASE_STAGE_ONLY_V1
+        # RM_PURCHASE_CONSUMPTION_BOUNDARY_V2
         #
-        # Purchase shortage counts ONLY current
-        # Raw Material-stage JCs.
+        # Purchase Planning includes CURRENT:
+        #
+        #   1. Raw Material-stage requirement
+        #   2. Cutting-stage requirement
         #
         # Raw Material -> Cutting:
-        # JC disappears from purchase requirement.
+        #       NO material consumption.
         #
-        # Cutting is calculated separately in the
-        # Cutting Pending tab.
+        # Cutting -> Next Process:
+        #       material is consumed.
         #
-        # If moved back to Raw Material,
-        # its RM requirement automatically returns.
+        # Current Cutting-stage RM Requirement:
+        #
+        #       Cutting Required + (2 mm x Qty)
+        #
+        # where:
+        #
+        #       Cutting Required = Cut Size x Qty
+        #
+        # Therefore:
+        #
+        #       RM Requirement = (Cut Size + 2) x Qty
+        #
+        # Once JC moves beyond Cutting, it is no longer present
+        # in cutting_rows, so this requirement automatically
+        # reduces by the consumed quantity.
         # ========================================================
 
         for rm_row in grouped.values():
@@ -1216,11 +1801,146 @@ def _load_raw_material_shortage(cutting_rows=None):
                 or Decimal("0")
             )
 
-            rm_row["cutting_required_qty"] = (
-                Decimal("0")
+            rm_row["cutting_required_qty"] = Decimal("0")
+            rm_row["cutting_item_count"] = 0
+
+
+        # --------------------------------------------------------
+        # Merge current Cutting-stage JCs into RM requirement.
+        # --------------------------------------------------------
+
+        for cutting_row in (cutting_rows or []):
+
+            # _load_cutting_pending() contains a TOTAL row.
+            # Never treat TOTAL as a material.
+            if cutting_row.get("is_total"):
+                continue
+
+            material = _clean(
+                cutting_row.get("material")
             )
 
-            rm_row["cutting_item_count"] = 0
+            if not material:
+                continue
+
+            uom_key = _stock_uom_key(
+                cutting_row.get("uom")
+            )
+
+            # Normal Cutting material is dimensional material.
+            if (
+                uom_key != "mm"
+                or _is_forging_ring(material)
+            ):
+                continue
+
+            cutting_required = _decimal_qty(
+                cutting_row.get(
+                    "cutting_required"
+                )
+            )
+
+            cutting_qty = _decimal_qty(
+                cutting_row.get(
+                    "input_qty"
+                )
+            )
+
+            # Cutting Required = Cut Size x Qty
+            #
+            # RM Requirement:
+            #     (Cut Size + 2) x Qty
+            #
+            # therefore:
+            #     Cutting Required + (2 x Qty)
+            cutting_rm_requirement = (
+                cutting_required
+                + (
+                    Decimal("2")
+                    * cutting_qty
+                )
+            )
+
+            key = _material_key(material)
+
+            if key not in grouped:
+
+                grouped[key] = {
+                    "material": material,
+                    "uom": "mm",
+                    "shortage_qty": Decimal("0"),
+                    "input_qty": Decimal("0"),
+                    "so_job_cards": set(),
+                    "advance_job_cards": set(),
+                    "item_names": set(),
+                    "days_in_stage": int(
+                        cutting_row.get(
+                            "days_in_stage"
+                        )
+                        or 0
+                    ),
+                    "rm_required_qty": Decimal("0"),
+                    "cutting_required_qty": Decimal("0"),
+                    "cutting_item_count": 0,
+                }
+
+            # Main Purchase Planning RM Requirement
+            grouped[key]["shortage_qty"] += (
+                cutting_rm_requirement
+            )
+
+            grouped[key]["rm_required_qty"] += (
+                cutting_rm_requirement
+            )
+
+            grouped[key]["cutting_required_qty"] += (
+                cutting_required
+            )
+
+            grouped[key]["input_qty"] += (
+                cutting_qty
+            )
+
+            grouped[key]["cutting_item_count"] += int(
+                cutting_row.get(
+                    "item_count",
+                    0,
+                )
+                or 0
+            )
+
+            grouped[key]["so_job_cards"].update(
+                cutting_row.get(
+                    "so_job_cards",
+                    set(),
+                )
+                or set()
+            )
+
+            grouped[key]["advance_job_cards"].update(
+                cutting_row.get(
+                    "advance_job_cards",
+                    set(),
+                )
+                or set()
+            )
+
+            grouped[key]["days_in_stage"] = max(
+                int(
+                    grouped[key].get(
+                        "days_in_stage",
+                        0,
+                    )
+                    or 0
+                ),
+                int(
+                    cutting_row.get(
+                        "days_in_stage",
+                        0,
+                    )
+                    or 0
+                ),
+            )
 
 
         rows = list(grouped.values())
@@ -1282,16 +2002,42 @@ def _load_raw_material_shortage(cutting_rows=None):
                 ),
             )
 
+            row["material_received"] = receipt_status_by_key.get(
+                stock_key, False
+            )
+
             stock_bucket = stock_by_material.get(
                 stock_key
             )
 
             if stock_bucket:
 
-                erp_stock = (
+                # ----------------------------------------------------
+                # ERP SNAPSHOT vs VIRTUAL ERP STOCK
+                # ----------------------------------------------------
+                # base_erp_stock is the uploaded/manual ERP snapshot.
+                # adjusted_erp_stock is display/planning stock only.
+                # The database snapshot is NEVER changed by this logic.
+                # ----------------------------------------------------
+                base_erp_stock = (
                     stock_bucket.get("stock")
                     or Decimal("0")
                 )
+
+                consumed_qty = (
+                    consumed_requirement.get(
+                        stock_key,
+                        Decimal("0"),
+                    )
+                    or Decimal("0")
+                )
+
+                adjusted_erp_stock = (
+                    base_erp_stock - consumed_qty
+                )
+
+                if adjusted_erp_stock < Decimal("0"):
+                    adjusted_erp_stock = Decimal("0")
 
                 matched_rows = (
                     stock_bucket.get("rows")
@@ -1304,12 +2050,34 @@ def _load_raw_material_shortage(cutting_rows=None):
                 )
 
                 row["stock_matched"] = True
-                row["erp_stock"] = erp_stock
+
+                # RM_ERP_STOCK_VIRTUAL_CONSUMPTION_V1
+                #
+                # ERP Stock shows the active snapshot LESS material
+                # consumed since that snapshot was uploaded.
+                #
+                # JC leaves Cutting        -> stock reduces
+                # JC returns to Cutting    -> stock restores
+                #
+                # Consumption is recalculated from the CURRENT stage
+                # on every page load, so the restore is automatic.
+                #
+                # Clamped at 0. Stock never displays negative.
+                #
+                # erp_stock_base stays the true snapshot value because
+                # the inline editor and the edit audit log write
+                # against the snapshot, not against this adjusted view.
+                row["erp_stock_base"] = base_erp_stock
+                row["erp_stock"] = adjusted_erp_stock
 
                 row["erp_stock_display"] = (
                     _format_shortage_qty(
-                        erp_stock
+                        adjusted_erp_stock
                     )
+                )
+
+                row["erp_stock_consumed_qty"] = (
+                    consumed_qty
                 )
 
                 row["stock_match_count"] = len(
@@ -1334,8 +2102,13 @@ def _load_raw_material_shortage(cutting_rows=None):
                     else ""
                 )
 
+                # RM_ERP_STOCK_VIRTUAL_CONSUMPTION_V1
+                #
+                # RM Requirement falls when a JC leaves Cutting.
+                # ERP Stock falls by the same quantity.
+                # Purchase Shortage therefore stays unchanged.
                 final_shortage = (
-                    required_qty - erp_stock
+                    required_qty - adjusted_erp_stock
                 )
 
                 if final_shortage < Decimal("0"):
@@ -1351,10 +2124,12 @@ def _load_raw_material_shortage(cutting_rows=None):
                 # directly from Material Planning.
                 row["stock_matched"] = False
                 row["erp_stock"] = None
+                row["erp_stock_base"] = None
                 row["erp_stock_display"] = (
                     "Not Matched"
                 )
 
+                row["erp_stock_consumed_qty"] = Decimal("0")
                 row["stock_match_count"] = 0
                 row["stock_editable"] = True
                 row["stock_item_id"] = None
@@ -1364,9 +2139,13 @@ def _load_raw_material_shortage(cutting_rows=None):
                     required_qty
                 )
 
+            # PURCHASE_SHORTAGE_DISPLAY_FIX_V1
             row["shortage_display"] = (
                 _format_shortage_qty(
-                    row["shortage_qty"]
+                    row.get(
+                        "shortage_qty",
+                        Decimal("0"),
+                    )
                 )
             )
 
@@ -1560,7 +2339,9 @@ def _load_raw_material_shortage(cutting_rows=None):
             "required_qty": None,
             "required_display": "",
             "erp_stock": None,
+            "erp_stock_base": None,
             "erp_stock_display": "",
+            "erp_stock_consumed_qty": Decimal("0"),
             "stock_matched": False,
             "stock_match_count": 0,
             "stock_editable": False,
@@ -1602,6 +2383,46 @@ def _load_raw_material_shortage(cutting_rows=None):
             f"Materials={len(rows)} "
             f"Time={elapsed:.3f}s"
         )
+
+        # ====================================================
+        # RM_ERP_STOCK_EDIT_ATTACH_UI_V1
+        #
+        # Attach latest manual ERP Stock edit to each
+        # Purchase Planning material row.
+        # ====================================================
+
+        latest_stock_edits = (
+            _load_latest_erp_stock_edits()
+        )
+
+        for planning_row in rows:
+
+            if planning_row.get("is_total"):
+
+                planning_row[
+                    "erp_stock_edit"
+                ] = None
+
+                continue
+
+            edit_key = (
+                _material_key(
+                    planning_row.get(
+                        "material"
+                    )
+                ),
+                _stock_uom_key(
+                    planning_row.get(
+                        "uom"
+                    )
+                ),
+            )
+
+            planning_row[
+                "erp_stock_edit"
+            ] = latest_stock_edits.get(
+                edit_key
+            )
 
         return rows
 
@@ -1667,16 +2488,12 @@ def _load_cutting_pending():
             FROM job_card_items ji
 
             JOIN job_cards jc
-              ON BINARY jc.job_card_no
-               = BINARY ji.job_card_no
+              ON jc.job_card_no = ji.job_card_no
 
             JOIN job_card_process_days jpd
-              ON BINARY jpd.job_card_no
-               = BINARY ji.job_card_no
+              ON jpd.job_card_no = ji.job_card_no
 
-             AND LOWER(
-                    TRIM(jpd.process_name)
-                 ) = 'cutting'
+             AND jpd.process_name = 'Cutting'
 
              AND jpd.in_time IS NOT NULL
              AND jpd.out_time IS NULL
@@ -2170,6 +2987,439 @@ def _load_cutting_pending():
 
 
 # ============================================================
+# RM_STAGE_PENDING_LOADER_V1
+#
+# Raw Material Planning tab.
+#
+# Raw Material stage ONLY. Cutting-stage material is not
+# merged here; that merge belongs to Purchase Planning.
+#
+# Items counts job card item ROWS, matching Data View and
+# Analytics, instead of distinct item names.
+# ============================================================
+
+def _load_rm_stage_pending():
+    started = time.perf_counter()
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT
+                ji.job_card_no,
+                ji.item_name AS item_name,
+                NULLIF(TRIM(jc.so_no), '') AS so_no,
+                jc.child_code,
+                ji.so_qty AS qty,
+                NULLIF(TRIM(ji.material), '') AS jc_material,
+                NULLIF(TRIM(ji.cutting_size), '') AS jc_cut_size,
+
+                GREATEST(
+                    DATEDIFF(
+                        CURDATE(),
+                        DATE(MAX(jpd.in_time))
+                    ),
+                    0
+                ) AS days_in_stage
+
+            FROM job_card_items ji
+
+            JOIN job_cards jc
+                ON jc.job_card_no = ji.job_card_no
+
+            JOIN job_card_process_days jpd
+                ON jpd.job_card_no = ji.job_card_no
+               AND jpd.process_name = 'Raw Material'
+               AND jpd.in_time IS NOT NULL
+               AND jpd.out_time IS NULL
+               AND COALESCE(jpd.is_completed, 0) = 0
+
+            WHERE COALESCE(ji.is_deleted, 0) = 0
+              AND LOWER(TRIM(ji.wip_status))
+                  = 'raw material'
+              AND ji.job_card_no <> '0000112671'
+
+            GROUP BY
+                ji.id,
+                ji.job_card_no,
+                ji.item_name,
+                jc.child_code,
+                jc.so_no,
+                ji.so_qty,
+                ji.material,
+                ji.cutting_size
+        """)
+
+        pending_rows = cursor.fetchall() or []
+
+        if not pending_rows:
+            return []
+
+        fallback_codes = []
+
+        for row in pending_rows:
+            if (
+                not _clean(row.get("jc_material"))
+                or not _clean(row.get("jc_cut_size"))
+            ):
+                child_code = _clean(
+                    row.get("child_code")
+                )
+
+                if child_code:
+                    fallback_codes.append(child_code)
+
+        fallback_codes = list(
+            dict.fromkeys(fallback_codes)
+        )
+
+        bom_by_parent = {}
+
+        if fallback_codes:
+            placeholders = ",".join(
+                ["%s"] * len(fallback_codes)
+            )
+
+            cursor.execute(
+                f"""
+                SELECT
+                    bl.id,
+                    bl.parent_code,
+                    bl.child_code,
+                    NULLIF(
+                        TRIM(bl.cutting_size),
+                        ''
+                    ) AS cutting_size,
+                    NULLIF(
+                        TRIM(i.item_description),
+                        ''
+                    ) AS material
+
+                FROM bom_links bl
+
+                LEFT JOIN items i
+                    ON BINARY i.item_code
+                     = BINARY bl.child_code
+
+                WHERE bl.make_buy = 'I'
+                  AND COALESCE(bl.is_alternate, 0) = 0
+                  AND BINARY bl.parent_code IN (
+                      {placeholders}
+                  )
+
+                ORDER BY
+                    bl.parent_code,
+                    bl.id
+                """,
+                tuple(fallback_codes),
+            )
+
+            for bom in cursor.fetchall() or []:
+                bom_by_parent.setdefault(
+                    _clean(bom.get("parent_code")),
+                    [],
+                ).append(bom)
+
+        grouped = {}
+        skipped_rows = 0
+
+        for row in pending_rows:
+
+            candidates = bom_by_parent.get(
+                _clean(row.get("child_code")),
+                [],
+            )
+
+            effective_material = _clean(
+                row.get("jc_material")
+            )
+
+            if not effective_material:
+                for candidate in candidates:
+                    material = _clean(
+                        candidate.get("material")
+                    )
+
+                    if material:
+                        effective_material = material
+                        break
+
+            if not effective_material:
+                skipped_rows += 1
+                continue
+
+            effective_cut_size = _clean(
+                row.get("jc_cut_size")
+            )
+
+            if (
+                not effective_cut_size
+                and not _is_forging_ring(
+                    effective_material
+                )
+            ):
+                material_match_key = _material_key(
+                    effective_material
+                )
+
+                for candidate in candidates:
+                    candidate_cut = _clean(
+                        candidate.get("cutting_size")
+                    )
+
+                    if (
+                        candidate_cut
+                        and _material_key(
+                            _clean(
+                                candidate.get("material")
+                            )
+                        ) == material_match_key
+                    ):
+                        effective_cut_size = candidate_cut
+                        break
+
+                if not effective_cut_size:
+                    for candidate in candidates:
+                        candidate_cut = _clean(
+                            candidate.get("cutting_size")
+                        )
+
+                        if candidate_cut:
+                            effective_cut_size = candidate_cut
+                            break
+
+            qty = _decimal_qty(row.get("qty"))
+
+            if _is_forging_ring(effective_material):
+                required_qty = qty
+                uom = "No"
+
+            else:
+                cut_size = _number_from_cut_size(
+                    effective_cut_size
+                )
+
+                if cut_size is None:
+                    skipped_rows += 1
+                    continue
+
+                required_qty = (
+                    cut_size + Decimal("2")
+                ) * qty
+
+                uom = "mm"
+
+            key = _material_key(effective_material)
+
+            days = int(
+                row.get("days_in_stage") or 0
+            )
+
+            if key not in grouped:
+                grouped[key] = {
+                    "material": effective_material,
+                    "uom": uom,
+                    "required_qty": Decimal("0"),
+                    "input_qty": Decimal("0"),
+                    "so_job_cards": set(),
+                    "advance_job_cards": set(),
+                    "item_count": 0,
+                    "days_in_stage": days,
+                }
+
+            grouped[key]["required_qty"] += required_qty
+            grouped[key]["input_qty"] += qty
+
+            # RM_STAGE_PENDING_LOADER_V1
+            # One job card item row = one item.
+            grouped[key]["item_count"] += 1
+
+            job_card_no = _clean(
+                row.get("job_card_no")
+            )
+
+            if job_card_no:
+                if _clean(row.get("so_no")):
+                    grouped[key]["so_job_cards"].add(
+                        job_card_no
+                    )
+                else:
+                    grouped[key]["advance_job_cards"].add(
+                        job_card_no
+                    )
+
+            grouped[key]["days_in_stage"] = max(
+                grouped[key]["days_in_stage"],
+                days,
+            )
+
+        rows = list(grouped.values())
+
+        rows.sort(
+            key=lambda row: (
+                -row["days_in_stage"],
+                row["material"].lower(),
+            )
+        )
+
+        total_so_job_cards = set()
+        total_advance_job_cards = set()
+
+        for row in rows:
+
+            row["required_display"] = (
+                _format_shortage_qty(
+                    row.get("required_qty", 0)
+                )
+            )
+
+            row["input_qty_display"] = (
+                _format_shortage_qty(
+                    row.get("input_qty", 0)
+                )
+            )
+
+            row["item_count_display"] = str(
+                int(row.get("item_count", 0) or 0)
+            )
+
+            so_count = len(
+                row.get("so_job_cards", set())
+            )
+
+            advance_count = len(
+                row.get("advance_job_cards", set())
+            )
+
+            if so_count > 0 and advance_count > 0:
+                row["jc_plan_display"] = (
+                    f"{so_count} SO / Advance Plan"
+                )
+            elif so_count > 0:
+                row["jc_plan_display"] = f"{so_count} SO"
+            elif advance_count > 0:
+                row["jc_plan_display"] = "Advance Plan"
+            else:
+                row["jc_plan_display"] = ""
+
+            total_so_job_cards.update(
+                row.get("so_job_cards", set())
+            )
+
+            total_advance_job_cards.update(
+                row.get("advance_job_cards", set())
+            )
+
+        if rows:
+
+            total_qty = sum(
+                (row.get("input_qty") or Decimal("0"))
+                for row in rows
+            )
+
+            total_items = sum(
+                int(row.get("item_count") or 0)
+                for row in rows
+            )
+
+            total_days = max(
+                int(row.get("days_in_stage") or 0)
+                for row in rows
+            )
+
+            total_by_uom = {}
+
+            for row in rows:
+                row_uom = row.get("uom") or ""
+
+                total_by_uom.setdefault(
+                    row_uom,
+                    Decimal("0"),
+                )
+
+                total_by_uom[row_uom] += (
+                    row.get("required_qty")
+                    or Decimal("0")
+                )
+
+            if len(total_by_uom) == 1:
+                total_uom, total_required = next(
+                    iter(total_by_uom.items())
+                )
+
+                total_required_display = (
+                    _format_shortage_qty(
+                        total_required
+                    )
+                )
+            else:
+                total_uom = ""
+                total_required = None
+                total_required_display = ""
+
+            total_so_count = len(total_so_job_cards)
+            total_advance_count = len(
+                total_advance_job_cards
+            )
+
+            if (
+                total_so_count > 0
+                and total_advance_count > 0
+            ):
+                total_jc_plan_display = (
+                    f"{total_so_count} SO / Advance Plan"
+                )
+            elif total_so_count > 0:
+                total_jc_plan_display = (
+                    f"{total_so_count} SO"
+                )
+            elif total_advance_count > 0:
+                total_jc_plan_display = "Advance Plan"
+            else:
+                total_jc_plan_display = ""
+
+            rows.insert(0, {
+                "material": "TOTAL",
+                "uom": total_uom,
+                "required_qty": total_required,
+                "required_display": total_required_display,
+                "input_qty": total_qty,
+                "input_qty_display": (
+                    _format_shortage_qty(total_qty)
+                ),
+                "item_count": total_items,
+                "item_count_display": str(total_items),
+                "jc_plan_display": total_jc_plan_display,
+                "days_in_stage": total_days,
+                "is_total": True,
+            })
+
+        elapsed = time.perf_counter() - started
+
+        print(
+            "[RM Stage Pending] "
+            f"Pending={len(pending_rows)} "
+            f"Skipped={skipped_rows} "
+            f"BOMCodes={len(fallback_codes)} "
+            f"Materials={len(rows)} "
+            f"Time={elapsed:.3f}s"
+        )
+
+        return rows
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if conn:
+            conn.close()
+
+
+# ============================================================
 # RM_CLEAR_ACTIVE_ERP_STOCK_V1
 # ============================================================
 
@@ -2234,24 +3484,12 @@ def clear_stock():
             )
 
 
-        if (
-            _clean(
-                active_upload.get(
-                    "original_filename"
-                )
-            )
-            == "ERP Stock Cleared"
-        ):
-
-            return redirect(
-                url_for(
-                    "raw_material_shortage.index",
-                    stock_clear="success",
-                    stock_clear_message=(
-                        "ERP Stock is already clear."
-                    ),
-                )
-            )
+        # RM_CLEAR_ERP_STOCK_REPEATABLE_V1
+        # An already-cleared snapshot can be cleared again.
+        # Re-clearing writes a fresh active snapshot, which detaches
+        # every earlier ERP Stock edit-log row from the active upload,
+        # so the ERP Stock Edit column resets to "-" on screen.
+        # The edit-log rows themselves are kept as audit history.
 
 
         old_upload_id = (
@@ -2501,9 +3739,17 @@ def upload_stock():
         # Manual stock itself is NOT carried forward.
         # ========================================================
 
+        # ========================================================
+        # ERP_QRS_REMARK_MATCH_V2
+        #
+        # ItemCode is not part of the ERP import contract.
+        # Remarks are preserved strictly by:
+        #
+        #       Material + UOM
+        # ========================================================
+
         cursor.execute("""
             SELECT
-                s.item_code,
                 s.item_details,
                 s.uom,
                 s.planning_remark
@@ -2522,19 +3768,13 @@ def upload_stock():
             or []
         )
 
-        remark_by_code = {}
         remark_by_key = {}
 
         for (
-            previous_code,
             previous_details,
             previous_uom,
             previous_remark,
         ) in previous_remark_rows:
-
-            previous_code = _clean(
-                previous_code
-            )
 
             previous_remark = _clean(
                 previous_remark
@@ -2550,15 +3790,8 @@ def upload_stock():
             )
 
             if (
-                previous_code
-                and previous_remark
-            ):
-                remark_by_code[
-                    previous_code
-                ] = previous_remark
-
-            if (
                 previous_key[0]
+                and previous_key[1]
                 and previous_remark
             ):
                 remark_by_key[
@@ -2607,15 +3840,21 @@ def upload_stock():
             )
         """
 
+        # ========================================================
+        # ERP_QRS_INSERT_V2
+        #
+        # One stored row per Material + UOM.
+        #
+        # item_code = NULL
+        #
+        # current_stock already contains the SUM of every valid
+        # source S value for that Material + UOM.
+        # ========================================================
+
         insert_rows = []
-        new_codes = set()
         new_keys = set()
 
         for row in stock_rows:
-
-            item_code = _clean(
-                row["item_code"]
-            )
 
             stock_key = (
                 _material_key(
@@ -2626,41 +3865,33 @@ def upload_stock():
                 ),
             )
 
-            planning_remark = None
-
-            if item_code:
-                planning_remark = (
-                    remark_by_code.get(
-                        item_code
-                    )
+            planning_remark = (
+                remark_by_key.get(
+                    stock_key
                 )
-
-            if not planning_remark:
-                planning_remark = (
-                    remark_by_key.get(
-                        stock_key
-                    )
-                )
+            )
 
             insert_rows.append(
                 (
                     upload_id,
-                    item_code,
+
+                    # ItemCode intentionally unused.
+                    None,
+
                     row["item_details"],
                     row["uom"],
                     row["current_stock"],
-                    row["rate"],
-                    row["stock_value"],
-                    row["item_category"],
-                    row["item_group"],
+
+                    # Rate / Stock Value not imported.
+                    None,
+                    None,
+
+                    "Raw Materials",
+                    "ERP QRS Import",
+
                     planning_remark,
                 )
             )
-
-            if item_code:
-                new_codes.add(
-                    item_code
-                )
 
             new_keys.add(
                 stock_key
@@ -2686,15 +3917,10 @@ def upload_stock():
         carried_keys = set()
 
         for (
-            previous_code,
             previous_details,
             previous_uom,
             previous_remark,
         ) in previous_remark_rows:
-
-            previous_code = _clean(
-                previous_code
-            )
 
             previous_details = _clean(
                 previous_details
@@ -2717,12 +3943,9 @@ def upload_stock():
                 ),
             )
 
+            # ERP_QRS_MATCH_BY_KEY_V2
             matched_new_snapshot = (
-                (
-                    previous_code
-                    and previous_code in new_codes
-                )
-                or previous_key in new_keys
+                previous_key in new_keys
             )
 
             if (
@@ -2813,6 +4036,71 @@ def upload_stock():
     )
 
 
+# RM_RECEIPT_STATUS_V1
+# Status is NOT ERP inventory receipt. No stock/shortage updates.
+@raw_material_shortage_bp.route(
+    "/raw-material-shortage/receipt-status", methods=["POST"]
+)
+def update_material_receipt_status():
+    from flask import jsonify
+    from permission_utils import has_page_access
+
+    if not session.get("user_id"):
+        return jsonify(success=False, error="Login required"), 401
+
+    role = _clean(session.get("role")).lower()
+    if role not in ("admin", "purchase") and not is_gaurang_special_user():
+        return jsonify(success=False, error="Permission denied"), 403
+
+    payload = request.get_json(silent=True) or {}
+    material = _clean(payload.get("material"))
+    uom = _clean(payload.get("uom"))
+    received = payload.get("received")
+    token = _clean(payload.get("csrf_token"))
+    if token != session.get("rm_receipt_csrf") or not token:
+        return jsonify(success=False, error="Invalid session token"), 403
+    if not material or not uom or len(material) > 2000 or len(uom) > 64 or type(received) is not bool:
+        return jsonify(success=False, error="Invalid material, UOM or status"), 400
+
+    key = _material_key(material)
+    uom_key = _stock_uom_key(uom)
+    if not key or not uom_key or len(key) > 512:
+        return jsonify(success=False, error="Invalid material identity"), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        if not has_page_access(cursor, session.get("role"), session.get("user_id"), PAGE_RAW_MATERIAL_PLANNING):
+            return jsonify(success=False, error="Page access denied"), 403
+        cursor.execute("""
+            INSERT INTO raw_material_receipt_status
+                (material_key, uom_key, material_display, uom_display,
+                 is_received, updated_by_user_id, updated_by_name, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+            ON DUPLICATE KEY UPDATE
+                material_display = VALUES(material_display),
+                uom_display = VALUES(uom_display),
+                is_received = VALUES(is_received),
+                updated_by_user_id = VALUES(updated_by_user_id),
+                updated_by_name = VALUES(updated_by_name),
+                updated_at = NOW()
+        """, (key, uom_key, material, uom, 1 if received else 0,
+              session.get("user_id"), _clean(session.get("username") or session.get("full_name"))))
+        conn.commit()
+        return jsonify(success=True, received=received)
+    except Exception:
+        if conn:
+            conn.rollback()
+        return jsonify(success=False, error="Unable to save receipt status"), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
 # ============================================================
 # RM_PLANNING_INLINE_EDIT_V1
 # Editable ERP Stock + persistent Material Planning Remark
@@ -2833,7 +4121,7 @@ def update_planning_row():
     )
 
     if (
-        role not in ("admin", "plant_head")
+        role not in ("admin", "plant_head", "purchase")
         and not is_gaurang_special
     ):
         return redirect(
@@ -2946,7 +4234,8 @@ def update_planning_row():
             SELECT
                 id,
                 item_details,
-                uom
+                uom,
+                current_stock
             FROM raw_material_stock_items
             WHERE upload_id = %s
         """, (upload_id,))
@@ -2999,6 +4288,11 @@ def update_planning_row():
                 matches[0]["id"]
             )
 
+            # RM_ERP_STOCK_EDIT_AUDIT_V1
+            old_stock = _decimal_qty(
+                matches[0].get("current_stock")
+            )
+
             cursor.execute("""
                 UPDATE raw_material_stock_items
                 SET
@@ -3023,6 +4317,57 @@ def update_planning_row():
                 raise RuntimeError(
                     "ERP stock row was not updated."
                 )
+
+            # ====================================================
+            # RM_ERP_STOCK_EDIT_AUDIT_V1
+            #
+            # Log only genuine manual STOCK changes.
+            # Remark-only saves or same-value saves are not logged.
+            # ====================================================
+            if new_stock != old_stock:
+
+                edited_by_name = _clean(
+                    session.get("username")
+                    or session.get("full_name")
+                    or "System"
+                )
+
+                cursor.execute("""
+                    INSERT INTO raw_material_stock_edit_log (
+                        upload_id,
+                        stock_item_id,
+                        material,
+                        uom,
+                        old_stock,
+                        new_stock,
+                        change_qty,
+                        edited_by_user_id,
+                        edited_by_name,
+                        edited_at
+                    )
+                    VALUES (
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        NOW()
+                    )
+                """, (
+                    upload_id,
+                    stock_item_id,
+                    material,
+                    uom,
+                    old_stock,
+                    new_stock,
+                    new_stock - old_stock,
+                    session.get("user_id"),
+                    edited_by_name,
+                ))
 
         else:
 
@@ -3058,6 +4403,54 @@ def update_planning_row():
                 new_stock,
                 remark_value,
             ))
+
+            stock_item_id = cursor.lastrowid
+
+            # RM_ERP_STOCK_EDIT_AUDIT_NEW_ROW_V1
+            if new_stock != Decimal("0"):
+
+                edited_by_name = _clean(
+                    session.get("username")
+                    or session.get("full_name")
+                    or "System"
+                )
+
+                cursor.execute("""
+                    INSERT INTO raw_material_stock_edit_log (
+                        upload_id,
+                        stock_item_id,
+                        material,
+                        uom,
+                        old_stock,
+                        new_stock,
+                        change_qty,
+                        edited_by_user_id,
+                        edited_by_name,
+                        edited_at
+                    )
+                    VALUES (
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        NOW()
+                    )
+                """, (
+                    upload_id,
+                    stock_item_id,
+                    material,
+                    uom,
+                    Decimal("0"),
+                    new_stock,
+                    new_stock,
+                    session.get("user_id"),
+                    edited_by_name,
+                ))
 
             # Keep displayed snapshot row count accurate.
             cursor.execute("""
@@ -3106,11 +4499,14 @@ def update_planning_row():
         )
     )
 
-# RAW_MATERIAL_SHORTAGE_EXCEL_V1
+# ============================================================
+# PURCHASE_PLANNING_EXCEL_CURRENT_STRUCTURE_V2
+# ============================================================
 @raw_material_shortage_bp.route(
     "/raw-material-shortage/export-excel"
 )
 def export_excel():
+
     role = _clean(
         session.get("role")
     ).lower()
@@ -3120,150 +4516,435 @@ def export_excel():
     )
 
     if (
-        role not in ("admin", "plant_head")
+        role not in ("admin", "plant_head", "purchase")
         and not is_gaurang_special
     ):
         return redirect(
-            url_for("pages.index")
+            url_for(
+                "pages.index"
+            )
         )
 
-    shortage_rows = (
-        _load_raw_material_shortage()
+
+    # --------------------------------------------------------
+    # IMPORTANT:
+    #
+    # The live Purchase Planning page first loads Cutting
+    # Pending and then passes those live rows into
+    # _load_raw_material_shortage().
+    #
+    # Excel must use EXACTLY the same calculation.
+    # --------------------------------------------------------
+
+    cutting_rows = (
+        _load_cutting_pending()
     )
 
-    shortage_date = date.today().strftime(
-        "%d.%m.%y"
+    shortage_rows = (
+        _load_raw_material_shortage(
+            cutting_rows=cutting_rows
+        )
     )
+
+
+    report_date = (
+        date.today().strftime(
+            "%d.%m.%y"
+        )
+    )
+
 
     wb = Workbook()
+
     ws = wb.active
-    ws.title = "Raw Material Shortage"
+
+    ws.title = (
+        "Purchase Planning"
+    )
+
+
+    # --------------------------------------------------------
+    # CURRENT PURCHASE PLANNING STRUCTURE
+    # --------------------------------------------------------
 
     headers = [
-        "Raw Material-Pending",
+        "Sr.",
+        "Raw Material",
+        "Days",
         "UOM",
-        # RAW_MATERIAL_SHORTAGE_COLUMN_ORDER_V2
-        f"Shortage {shortage_date}",
-        "Items",
-        "Qty (Nos.)",
-        "JC Plan",
-        "Days in Stage",
+        "RM Requirement",
+        "ERP Stock",
+        f"Purchase Shortage {report_date}",
+        "Purchase Weight (Kg)",
+        "Remark",
+        "Material Received",
     ]
 
-    ws.append(headers)
+    ws.append(
+        headers
+    )
+
+
+    # --------------------------------------------------------
+    # Header formatting
+    # --------------------------------------------------------
 
     for cell in ws[1]:
-        cell.font = Font(bold=True)
+
+        cell.font = Font(
+            bold=True
+        )
+
         cell.alignment = Alignment(
+            horizontal="center",
+            vertical="center",
+            wrap_text=True,
+        )
+
+
+    # --------------------------------------------------------
+    # Excel numeric helper
+    # --------------------------------------------------------
+
+    def excel_number(value):
+
+        if value is None:
+            return ""
+
+        try:
+
+            number = Decimal(
+                str(value)
+            )
+
+            if (
+                number
+                == number.to_integral()
+            ):
+                return int(
+                    number
+                )
+
+            return float(
+                number
+            )
+
+        except Exception:
+
+            return value
+
+
+    # --------------------------------------------------------
+    # Data rows
+    # --------------------------------------------------------
+
+    serial_no = 0
+
+
+    for row in shortage_rows:
+
+        is_total = bool(
+            row.get(
+                "is_total"
+            )
+        )
+
+
+        if is_total:
+
+            sr_value = ""
+
+            days_value = ""
+
+        else:
+
+            serial_no += 1
+
+            sr_value = (
+                serial_no
+            )
+
+            days_value = int(
+                row.get(
+                    "days_in_stage"
+                )
+                or 0
+            )
+
+
+        # ----------------------------------------------------
+        # RM Requirement
+        # Same field shown by Purchase Planning.
+        # ----------------------------------------------------
+
+        rm_requirement = (
+            ""
+            if is_total
+            else excel_number(
+                row.get(
+                    "required_qty"
+                )
+            )
+        )
+
+
+        # ----------------------------------------------------
+        # ERP Stock
+        #
+        # Export DISPLAY/CURRENT ERP stock, not base editable
+        # ERP snapshot.
+        #
+        # This means shop-floor virtual consumption is visible
+        # exactly like the current Purchase Planning screen.
+        # ----------------------------------------------------
+
+        if is_total:
+
+            erp_stock = ""
+
+        elif (
+            row.get(
+                "erp_stock"
+            )
+            is None
+        ):
+
+            erp_stock = (
+                "Not Matched"
+            )
+
+        else:
+
+            erp_stock = (
+                excel_number(
+                    row.get(
+                        "erp_stock"
+                    )
+                )
+            )
+
+
+        # ----------------------------------------------------
+        # Purchase Shortage
+        # ----------------------------------------------------
+
+        purchase_shortage = (
+            excel_number(
+                row.get(
+                    "shortage_qty"
+                )
+            )
+            if row.get(
+                "shortage_qty"
+            )
+            is not None
+            else ""
+        )
+
+
+        # ----------------------------------------------------
+        # Purchase Weight
+        # ----------------------------------------------------
+
+        purchase_weight = (
+            row.get(
+                "purchase_weight_kg"
+            )
+        )
+
+        if purchase_weight is None:
+
+            purchase_weight_excel = (
+                row.get(
+                    "purchase_weight_display"
+                )
+                or "-"
+            )
+
+        else:
+
+            purchase_weight_excel = (
+                excel_number(
+                    purchase_weight
+                )
+            )
+
+
+        # ----------------------------------------------------
+        # Remark
+        # ----------------------------------------------------
+
+        planning_remark = (
+            ""
+            if is_total
+            else (
+                row.get(
+                    "planning_remark"
+                )
+                or ""
+            )
+        )
+
+
+        ws.append([
+            sr_value,
+            row.get(
+                "material"
+            ) or "",
+            days_value,
+            row.get(
+                "uom"
+            ) or "",
+            rm_requirement,
+            erp_stock,
+            purchase_shortage,
+            purchase_weight_excel,
+            planning_remark,
+            "Received" if row.get("material_received") else "Pending" if not is_total else "",
+        ])
+
+
+    # --------------------------------------------------------
+    # DATA FORMATTING
+    # --------------------------------------------------------
+
+    for excel_row in ws.iter_rows(
+        min_row=2,
+        max_col=9,
+    ):
+
+        # Sr.
+        excel_row[0].alignment = Alignment(
             horizontal="center",
             vertical="center",
         )
 
-    for row in shortage_rows:
-        is_total = bool(row.get("is_total"))
-
-        shortage_qty = row.get("shortage_qty")
-        input_qty = row.get("input_qty") or 0
-
-        if is_total and shortage_qty is None:
-            shortage_excel = row.get("shortage_display") or ""
-        else:
-            try:
-                shortage_excel = float(
-                    shortage_qty or 0
-                )
-                if shortage_excel.is_integer():
-                    shortage_excel = int(
-                        shortage_excel
-                    )
-            except Exception:
-                shortage_excel = row.get("shortage_display") or 0
-
-        try:
-            input_qty_excel = float(input_qty)
-            if input_qty_excel.is_integer():
-                input_qty_excel = int(
-                    input_qty_excel
-                )
-        except Exception:
-            input_qty_excel = 0
-
-        ws.append([
-            row.get("material") or "",
-            row.get("uom") or "",
-            shortage_excel,
-            row.get("item_count", 0),
-            input_qty_excel,
-            row.get("jc_plan_display") or "",
-            (
-                ""
-                if is_total
-                else int(
-                    row.get("days_in_stage")
-                    or 0
-                )
-            ),
-        ])
-
-    for row in ws.iter_rows(
-        min_row=2,
-        max_col=7,
-    ):
-        row[1].alignment = Alignment(
-            horizontal="center"
-        )
-
-        # Shortage
-        row[2].alignment = Alignment(
-            horizontal="right"
-        )
-        row[2].number_format = '#,##0.##'
-
-        # Items
-        row[3].alignment = Alignment(
-            horizontal="center"
-        )
-
-        # Qty
-        row[4].alignment = Alignment(
-            horizontal="right"
-        )
-        row[4].number_format = '#,##0.##'
-
-        # JC Plan
-        row[5].alignment = Alignment(
-            horizontal="center"
+        # Raw Material
+        excel_row[1].alignment = Alignment(
+            horizontal="left",
+            vertical="center",
+            wrap_text=True,
         )
 
         # Days
-        row[6].alignment = Alignment(
-            horizontal="center"
+        excel_row[2].alignment = Alignment(
+            horizontal="center",
+            vertical="center",
         )
 
+        # UOM
+        excel_row[3].alignment = Alignment(
+            horizontal="center",
+            vertical="center",
+        )
+
+        # RM Requirement
+        excel_row[4].alignment = Alignment(
+            horizontal="right",
+            vertical="center",
+        )
+
+        excel_row[4].number_format = (
+            '#,##0.####'
+        )
+
+        # ERP Stock
+        excel_row[5].alignment = Alignment(
+            horizontal="right",
+            vertical="center",
+        )
+
+        excel_row[5].number_format = (
+            '#,##0.####'
+        )
+
+        # Purchase Shortage
+        excel_row[6].alignment = Alignment(
+            horizontal="right",
+            vertical="center",
+        )
+
+        excel_row[6].number_format = (
+            '#,##0.####'
+        )
+
+        # Purchase Weight
+        excel_row[7].alignment = Alignment(
+            horizontal="right",
+            vertical="center",
+        )
+
+        excel_row[7].number_format = (
+            '#,##0.00'
+        )
+
+        # Remark
+        excel_row[8].alignment = Alignment(
+            horizontal="left",
+            vertical="center",
+            wrap_text=True,
+        )
+
+
+    # --------------------------------------------------------
+    # TOTAL row
+    #
+    # shortage_rows has TOTAL as first row.
+    # --------------------------------------------------------
+
     if shortage_rows:
+
         for cell in ws[2]:
-            cell.font = Font(bold=True)
 
-    ws.freeze_panes = "A3"
-    ws.auto_filter.ref = ws.dimensions
+            cell.font = Font(
+                bold=True
+            )
 
-    ws.column_dimensions["A"].width = 48
-    ws.column_dimensions["B"].width = 12
-    ws.column_dimensions["C"].width = 20
-    ws.column_dimensions["D"].width = 12
-    ws.column_dimensions["E"].width = 14
-    ws.column_dimensions["F"].width = 28
-    ws.column_dimensions["G"].width = 18
+
+    # --------------------------------------------------------
+    # Excel usability
+    # --------------------------------------------------------
+
+    ws.freeze_panes = (
+        "A3"
+    )
+
+    ws.auto_filter.ref = (
+        ws.dimensions
+    )
+
+
+    # Current-screen style widths
+    ws.column_dimensions["A"].width = 8
+    ws.column_dimensions["B"].width = 45
+    ws.column_dimensions["C"].width = 10
+    ws.column_dimensions["D"].width = 10
+    ws.column_dimensions["E"].width = 20
+    ws.column_dimensions["F"].width = 18
+    ws.column_dimensions["G"].width = 22
+    ws.column_dimensions["H"].width = 22
+    ws.column_dimensions["I"].width = 40
+
 
     output = BytesIO()
-    wb.save(output)
-    output.seek(0)
+
+    wb.save(
+        output
+    )
+
+    output.seek(
+        0
+    )
+
 
     filename = (
-        "Raw_Material_Shortage_"
-        + date.today().strftime("%Y-%m-%d")
+        "Purchase_Planning_"
+        + date.today().strftime(
+            "%Y-%m-%d"
+        )
         + ".xlsx"
     )
+
 
     return send_file(
         output,
@@ -3274,6 +4955,7 @@ def export_excel():
             "officedocument.spreadsheetml.sheet"
         ),
     )
+
 
 
 # CUTTING_PENDING_EXCEL_EXPORT_V1
@@ -3291,7 +4973,7 @@ def export_cutting_pending_excel():
     )
 
     if (
-        role not in ("admin", "plant_head")
+        role not in ("admin", "plant_head", "purchase")
         and not is_gaurang_special
     ):
         return redirect(
@@ -3473,6 +5155,34 @@ def export_cutting_pending_excel():
     "/raw-material-shortage"
 )
 def index():
+
+    # RM_MATERIAL_PLANNING_PAGE_ACCESS_V1
+    # Page access is allocated from:
+    # User Management -> Rights Allocation -> System Page Access.
+    conn_access = None
+    cursor_access = None
+
+    try:
+        conn_access = get_connection()
+        cursor_access = conn_access.cursor()
+
+        if not has_page_access(
+            cursor_access,
+            session.get("role"),
+            session.get("user_id"),
+            PAGE_RAW_MATERIAL_PLANNING,
+        ):
+            return redirect(
+                url_for("pages.index")
+            )
+
+    finally:
+        if cursor_access:
+            cursor_access.close()
+
+        if conn_access:
+            conn_access.close()
+
     role = _clean(
         session.get("role")
     ).lower()
@@ -3481,13 +5191,10 @@ def index():
         is_gaurang_special_user()
     )
 
-    if (
-        role not in ("admin", "plant_head")
-        and not is_gaurang_special
-    ):
-        return redirect(
-            url_for("pages.index")
-        )
+
+    # RM_MATERIAL_PLANNING_OLD_ROLE_GATE_REMOVED_V1
+    # Page entry is controlled by has_page_access() above.
+    # Existing action-level restrictions remain unchanged.
 
     # RM_CUTTING_COMBINED_REQUIREMENT_V1
     # Load Cutting once and use the same live rows for
@@ -3509,15 +5216,35 @@ def index():
         )
     )
 
+    # RM_STAGE_PENDING_LOADER_V1
+    # Raw Material Planning tab shows Raw Material stage only.
+    # Purchase Planning keeps the combined RM + Cutting set.
+    rm_stage_rows = (
+        _load_rm_stage_pending()
+    )
+
+    _attach_active_erp_stock_display(
+        rm_stage_rows
+    )
+
     active_stock_upload = (
         _load_active_stock_upload()
     )
+
+    # CSRF token for receipt status updates.
+    import secrets
+    if not session.get("rm_receipt_csrf"):
+        session["rm_receipt_csrf"] = secrets.token_urlsafe(32)
 
     return render_template(
         "raw_material_shortage.html",
         active_page="raw_material_shortage",
         is_gaurang_special=is_gaurang_special,
         shortage_rows=shortage_rows,
+
+        # RM_STAGE_PENDING_LOADER_V1
+        rm_stage_rows=rm_stage_rows,
+
         cutting_rows=cutting_rows,
         cutting_date=date.today().strftime(
             "%d.%m.%y"
@@ -3552,3 +5279,4 @@ def index():
             "%d.%m.%y"
         ),
     )
+

@@ -1,4 +1,4 @@
-﻿import json
+import json
 import math
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -3576,16 +3576,23 @@ def api_oee_dashboard_production_v1():
             where.append("machine_name = %s"); params.append(f_mach)
         if f_op:
             where.append("operator_name = %s"); params.append(f_op)
+        # OEE_MACHINE_PERF_V1 shift filter
+        f_shift = (request.args.get("shift") or "").strip()
+        if f_shift:
+            where.append("TRIM(shift_name) = %s"); params.append(f_shift)
         w = " AND ".join(where)
 
         cur.execute(
             "SELECT id, entry_date, shift_name, machine_name, operator_name, job_card_no, "
+            "start_time, end_time, "
             "COALESCE(zone,'') AS zone, "
             "COALESCE(planned_minutes,0)      AS planned_min, "
             "COALESCE(utilization_minutes,0)  AS util_min, "
             "COALESCE(run_minutes,0)          AS run_min, "
             "COALESCE(ok_qty,0)               AS ok_qty, "
             "COALESCE(rejected_qty,0)         AS reject_qty, "
+            "COALESCE(hold_qty,0)             AS hold_qty, "
+            "machine_id, COALESCE(machine_no,'') AS machine_no, "
             "COALESCE(ar_loss_minutes,0)      AS ar_min, "
             "COALESCE(pr_loss_minutes,0)      AS pr_min, "
             "COALESCE(detailed_ar_ratio,0)    AS a_ratio, "
@@ -3659,11 +3666,66 @@ def api_oee_dashboard_production_v1():
         trend = []
         for dt in sorted(by_date.keys()):
             arr = by_date[dt]; k = len(arr)
+            # OEE_DAYWISE_V1  per-day totals for the day-wise table
             trend.append({"date": dt,
                           "a":   round(sum(r["a"]   for r in arr)/k, 1),
                           "p":   round(sum(r["p"]   for r in arr)/k, 1),
                           "q":   round(sum(r["q"]   for r in arr)/k, 1),
-                          "oee": round(sum(r["oee"] for r in arr)/k, 1)})
+                          "oee": round(sum(r["oee"] for r in arr)/k, 1),
+                          "sessions":    k,
+                          "machines":    len({r["machine"] for r in arr}),
+                          "planned_min": round(sum(r["planned"] for r in arr), 1),
+                          "util_min":    round(sum(r["util"]    for r in arr), 1),
+                          "run_min":     round(sum(r["run"]     for r in arr), 1),
+                          "loss_min":    round(sum(r["ar_min"] + r["pr_min"] for r in arr), 1),
+                          "ok_qty":      int(sum(r["ok"]  for r in arr)),
+                          "rej_qty":     int(sum(r["rej"] for r in arr))})
+
+        # OEE_DAYWISE_MACHINE_V1  per machine, per day, per shift
+        md_map = defaultdict(lambda: {"planned": 0.0, "util": 0.0, "run": 0.0,
+                                      "ok": 0, "rej": 0, "ar_min": 0.0,
+                                      "pr_min": 0.0, "mno": "", "mname": ""})
+        for e in entries:
+            k = (str(e["entry_date"]), e["shift_name"], e["machine_name"], e["job_card_no"] or "")
+            s = md_map[k]
+            s["planned"] += float(e["planned_min"])
+            s["util"]    += float(e["util_min"])
+            s["run"]     += float(e["run_min"])
+            s["ok"]      += int(e["ok_qty"])
+            s["rej"]     += int(e["reject_qty"])
+            s["ar_min"]  += float(e["ar_min"])
+            s["pr_min"]  += float(e["pr_min"])
+            if not s["mno"]:
+                s["mno"] = e["machine_no"] or ""
+            if not s["mname"]:
+                s["mname"] = e["machine_name"] or ""
+        md_rows = defaultdict(list)
+        for (dt, sh, mc, jc), s in md_map.items():
+            a2, p2, q2, o2 = _oee(s["planned"], s["util"], s["run"], s["ok"], s["rej"])
+            md_rows[(s["mno"] or s["mname"] or mc, dt, (sh or "-"))].append(
+                {"a": a2, "p": p2, "q": q2, "oee": o2,
+                 "planned": s["planned"], "util": s["util"], "run": s["run"],
+                 "ok": s["ok"], "rej": s["rej"],
+                 "loss": s["ar_min"] + s["pr_min"]})
+        machine_daywise = {}
+        for key in sorted(md_rows.keys()):
+            mno, dt, sh = key
+            arr = md_rows[key]
+            kk = len(arr)
+            machine_daywise.setdefault(mno, []).append({
+                "date": dt,
+                "shift": sh,
+                "sessions": kk,
+                "a":   round(sum(r["a"]   for r in arr)/kk, 1),
+                "p":   round(sum(r["p"]   for r in arr)/kk, 1),
+                "q":   round(sum(r["q"]   for r in arr)/kk, 1),
+                "oee": round(sum(r["oee"] for r in arr)/kk, 1),
+                "planned_min": round(sum(r["planned"] for r in arr), 1),
+                "util_min":    round(sum(r["util"]    for r in arr), 1),
+                "run_min":     round(sum(r["run"]     for r in arr), 1),
+                "loss_min":    round(sum(r["loss"]    for r in arr), 1),
+                "ok_qty":      int(sum(r["ok"]  for r in arr)),
+                "rej_qty":     int(sum(r["rej"] for r in arr))})
 
         # Machine ranking
         by_mc = defaultdict(list)
@@ -3694,15 +3756,17 @@ def api_oee_dashboard_production_v1():
                         for op, arr in by_op.items()], key=lambda r: -r["avg_oee"])[:10]
 
         # Zone comparison
+        # OEE_ZONE_LOOKUP_FAST_V1  was O(sessions x entries)
+        _zone_by_key = {}
+        for e in entries:
+            _zk = (str(e["entry_date"]), e["shift_name"],
+                   e["machine_name"], e["job_card_no"] or "")
+            if _zk not in _zone_by_key:
+                _zone_by_key[_zk] = e["zone"] or "-"
         by_zn = defaultdict(list)
         for x in sessions:
-            # find zone via any matching entry
-            zn = ""
-            for e in entries:
-                if (str(e["entry_date"]) == x["date"] and e["shift_name"] == x["shift"]
-                    and e["machine_name"] == x["machine"] and (e["job_card_no"] or "") == x["jc"]):
-                    zn = e["zone"] or "-"
-                    break
+            zn = _zone_by_key.get(
+                (x["date"], x["shift"], x["machine"], x["jc"]), "")
             by_zn[zn or "-"].append(x)
         zrank = []
         for zn, arr in by_zn.items():
@@ -3711,6 +3775,87 @@ def api_oee_dashboard_production_v1():
                           "avg_oee": round(sum(r["oee"] for r in arr)/k, 1) if k else 0.0,
                           "loss_min": round(sum(r["ar_min"] + r["pr_min"] for r in arr), 1)})
         zrank.sort(key=lambda r: -r["avg_oee"])
+
+        # --------------------------------------------------------
+        # OEE_OP_PERFORMANCE_V1
+        # Operator Performance - entries, time used, jobs detail
+        # --------------------------------------------------------
+        op_perf_map = defaultdict(lambda: {"entries": 0, "time_used": 0.0,
+                                           "ok": 0, "rej": 0, "jobs": []})
+        total_planned = sum(float(e["planned_min"]) for e in entries)
+        total_used = sum(float(e["util_min"]) for e in entries)
+
+        def _tmin(v):
+            if v is None:
+                return None
+            if hasattr(v, "total_seconds"):
+                return int(v.total_seconds()) // 60
+            s = str(v).strip()
+            if not s:
+                return None
+            try:
+                p = s.split(":")
+                return int(p[0]) * 60 + int(p[1])
+            except Exception:
+                return None
+
+        def _hhmm(m):
+            if m is None:
+                return ""
+            return "%02d:%02d" % ((m // 60) % 24, m % 60)
+
+        for e in entries:
+            op = e["operator_name"] or "Unknown"
+            d = op_perf_map[op]
+            d["entries"] += 1
+            d["time_used"] += float(e["util_min"])
+            d["ok"] += int(e["ok_qty"])
+            d["rej"] += int(e["reject_qty"])
+            _sm = _tmin(e.get("start_time"))
+            _em = _tmin(e.get("end_time"))
+            if _sm is not None and _em is not None and _em < _sm:
+                _em += 1440
+            _ja, _jp, _jq, _jo = _oee(float(e["planned_min"]),
+                                      float(e["util_min"]),
+                                      float(e["run_min"]),
+                                      int(e["ok_qty"]),
+                                      int(e["reject_qty"]))
+            d["jobs"].append({
+                "jc": e["job_card_no"] or "",
+                "machine": e["machine_name"] or "",
+                "shift": e["shift_name"] or "",
+                "date": str(e["entry_date"]),
+                "time_min": round(float(e["util_min"]), 1),
+                "run_min": round(float(e["run_min"]), 1),
+                "ok_qty": int(e["ok_qty"]),
+                "rej_qty": int(e["reject_qty"]),
+                "oee": round(_jo, 1),
+                "start": _hhmm(_sm),
+                "end": _hhmm(_em),
+                "start_min": _sm,
+                "end_min": _em,
+            })
+        op_perf_list = sorted([
+            {
+                "operator": op,
+                "entries": d["entries"],
+                "time_used_min": round(d["time_used"], 1),
+                "pct_of_planned": round(
+                    (d["time_used"] / total_planned * 100)
+                    if total_planned > 0 else 0, 1),
+                "ok_qty": d["ok"],
+                "reject_qty": d["rej"],
+                "jobs": sorted(d["jobs"],
+                               key=lambda j: j["date"], reverse=True),
+            }
+            for op, d in op_perf_map.items()
+        ], key=lambda r: -r["time_used_min"])
+        op_performance = {
+            "planned_minutes": round(total_planned, 1),
+            "used_minutes": round(total_used, 1),
+            "remaining_minutes": round(max(total_planned - total_used, 0), 1),
+            "operators": op_perf_list,
+        }
 
         # Loss category totals from ar_loss_minutes and pr_loss_minutes columns
         loss_cat = {"AR": round(sum(x["ar_min"] for x in sessions), 1),
@@ -3739,6 +3884,389 @@ def api_oee_dashboard_production_v1():
                           "total_min": round(v["total_min"], 1)}
                          for k, v in pareto_map.items()], key=lambda r: -r["total_min"])[:10]
 
+        # ------------------------------------------------------
+        # OEE_MACHINE_PERF_BUILD_V1
+        #
+        # Machine-first operator performance.
+        #
+        # Ratios come from summed minutes and quantities, never
+        # from averaging per-entry ratios, so a two-minute entry
+        # cannot weigh as much as a six-hour one.
+        # ------------------------------------------------------
+        cur.execute(
+            "SELECT machine_no, machine_name, machine_category, zone "
+            "FROM oee_machines WHERE COALESCE(is_active,1) = 1 "
+            "ORDER BY machine_no"
+        )
+        all_machines = cur.fetchall() or []
+
+        def _mkey(row):
+            return (
+                row.get("machine_no")
+                or row.get("machine_name")
+                or "-"
+            )
+
+        loss_by_machine = defaultdict(lambda: defaultdict(float))
+        entry_machine = {}
+
+        for e in entries:
+            entry_machine[e["id"]] = _mkey(e)
+
+        if entry_ids:
+            cur.execute(
+                "SELECT oee_entry_id, "
+                "COALESCE(loss_code_snapshot,'') AS code, "
+                "COALESCE(loss_name_snapshot,'') AS name, "
+                "COALESCE(loss_minutes,0) AS mins "
+                "FROM oee_entry_losses "
+                "WHERE oee_entry_id IN (" + in_clause + ")",
+                tuple(entry_ids)
+            )
+            for l in (cur.fetchall() or []):
+                mk = entry_machine.get(l["oee_entry_id"])
+                if not mk:
+                    continue
+                if float(l["mins"] or 0) <= 0:
+                    continue
+                label = (
+                    str(l["code"] or "").strip()
+                    + " "
+                    + str(l["name"] or "").strip()
+                ).strip()
+                loss_by_machine[mk][label] += float(l["mins"])
+
+        mp_map = defaultdict(lambda: defaultdict(
+            lambda: {"jobs": set(), "entries": 0, "planned": 0.0,
+                     "util": 0.0, "run": 0.0,
+                     "ok": 0, "rej": 0, "hold": 0}
+        ))
+
+        # OEE_MACHINE_PERF_STINTS_V1
+        # operator x shift on each machine, for the stacked bar
+        mp_stint = defaultdict(lambda: defaultdict(
+            lambda: {"jobs": set(), "entries": 0, "planned": 0.0,
+                     "util": 0.0, "run": 0.0,
+                     "ok": 0, "rej": 0}
+        ))
+
+        for e in entries:
+            mk = _mkey(e)
+            op = e.get("operator_name") or "Unknown"
+            d = mp_map[mk][op]
+            d["entries"] += 1
+            if e.get("job_card_no"):
+                d["jobs"].add(e["job_card_no"])
+            d["planned"] += float(e["planned_min"])
+            d["util"] += float(e["util_min"])
+            d["run"] += float(e["run_min"])
+            d["ok"] += int(e["ok_qty"])
+            d["rej"] += int(e["reject_qty"])
+            d["hold"] += int(e.get("hold_qty") or 0)
+
+            # OEE_MACHINE_PERF_STINTS_V1
+            sk = (op, str(e.get("shift_name") or "").strip() or "-")
+            s = mp_stint[mk][sk]
+            s["entries"] += 1
+            if e.get("job_card_no"):
+                s["jobs"].add(e["job_card_no"])
+            s["planned"] += float(e["planned_min"])
+            s["util"] += float(e["util_min"])
+            s["run"] += float(e["run_min"])
+            s["ok"] += int(e["ok_qty"])
+            s["rej"] += int(e["reject_qty"])
+
+            # OEE_SHIFT_STINT_LOSSES_V1
+            # Read-only reporting values. No formula changes.
+            s["ar_loss_min"] = s.get("ar_loss_min", 0.0) + float(e["ar_min"])
+            s["pr_loss_min"] = s.get("pr_loss_min", 0.0) + float(e["pr_min"])
+
+        def _rates(p, u, r, ok, rj):
+            a = (u / p * 100.0) if p > 0 else 0.0
+            pf = (r / u * 100.0) if u > 0 else 0.0
+            q = (ok / (ok + rj) * 100.0) if (ok + rj) > 0 else 0.0
+            a = min(a, 100.0)
+            pf = min(pf, 100.0)
+            return a, pf, q, a * pf * q / 10000.0
+
+        def _machine_row(key, meta):
+            ops = mp_map.get(key, {})
+            op_rows = []
+            tp = tu = tr = 0.0
+            tok = trj = thold = 0
+            tjobs = set()
+
+            for op, d in ops.items():
+                a, pf, q, o = _rates(
+                    d["planned"], d["util"], d["run"],
+                    d["ok"], d["rej"]
+                )
+                op_rows.append({
+                    "operator": op,
+                    "entries": d["entries"],
+                    "jobs": len(d["jobs"]),
+                    "planned_min": round(d["planned"], 1),
+                    "time_min": round(d["util"], 1),
+                    "run_min": round(d["run"], 1),
+                    "ok_qty": d["ok"],
+                    "reject_qty": d["rej"],
+                    "rework_qty": d["hold"],
+                    "a": round(a, 1),
+                    "p": round(pf, 1),
+                    "q": round(q, 1),
+                    "oee": round(o, 1),
+                })
+                tp += d["planned"]
+                tu += d["util"]
+                tr += d["run"]
+                tok += d["ok"]
+                trj += d["rej"]
+                thold += d["hold"]
+                tjobs |= d["jobs"]
+
+            op_rows.sort(key=lambda r: -r["time_min"])
+
+            # OEE_MACHINE_PERF_STINTS_V1
+            stint_rows = []
+
+            for (sop, ssh), sd in mp_stint.get(key, {}).items():
+                sa, sp, sq, so = _rates(
+                    sd["planned"], sd["util"], sd["run"],
+                    sd["ok"], sd["rej"]
+                )
+                stint_rows.append({
+                    "operator": sop,
+                    "shift": ssh,
+                    "entries": sd["entries"],
+                    "jobs": len(sd["jobs"]),
+                    "time_min": round(sd["util"], 1),
+                    "run_min": round(sd["run"], 1),
+                    # OEE_SHIFT_STINT_LOSS_PAYLOAD_V1
+                    "ar_loss_min": round(sd.get("ar_loss_min", 0.0), 1),
+                    "pr_loss_min": round(sd.get("pr_loss_min", 0.0), 1),
+                    "ok_qty": sd["ok"],
+                    "reject_qty": sd["rej"],
+                    "oee": round(so, 1),
+                })
+
+            stint_rows.sort(
+                key=lambda r: (r["shift"], -r["time_min"])
+            )
+
+            a, pf, q, o = _rates(tp, tu, tr, tok, trj)
+
+            losses = sorted(
+                [
+                    {"label": k, "minutes": round(v, 1)}
+                    for k, v in loss_by_machine.get(key, {}).items()
+                ],
+                key=lambda r: -r["minutes"]
+            )[:5]
+
+            return {
+                "machine_no": meta.get("machine_no") or key,
+                "machine_name": meta.get("machine_name") or "",
+                "machine_category": meta.get("machine_category") or "",
+                "zone": meta.get("zone") or "",
+                "operators": op_rows,
+                "stints": stint_rows,
+                "operator_count": len(op_rows),
+                "jobs": len(tjobs),
+                "entries": sum(r["entries"] for r in op_rows),
+                "planned_min": round(tp, 1),
+                "time_min": round(tu, 1),
+                "run_min": round(tr, 1),
+                "ok_qty": tok,
+                "reject_qty": trj,
+                "rework_qty": thold,
+                "a": round(a, 1),
+                "p": round(pf, 1),
+                "q": round(q, 1),
+                "oee": round(o, 1),
+                "top_losses": losses,
+                "idle": (len(op_rows) == 0),
+            }
+
+        # OEE_HEATMAP_ZONE_MASTER_FILTER_V1
+        # Zone membership comes from the active machine master.
+        # Preserve idle machines that belong to the selected zone.
+        machine_rows = []
+        seen_keys = set()
+
+        for m in all_machines:
+            if f_zone and str(m.get("zone") or "").strip() != f_zone:
+                continue
+
+            key = _mkey(m)
+            seen_keys.add(key)
+            machine_rows.append(_machine_row(key, m))
+
+        # Unmapped entry machines are included only for All Zones.
+        # A zone-specific view must use verified master membership.
+        if not f_zone:
+            for key in mp_map.keys():
+                if key in seen_keys:
+                    continue
+                machine_rows.append(_machine_row(key, {"machine_no": key}))
+
+        _tp = sum(r["planned_min"] for r in machine_rows)
+        _tu = sum(r["time_min"] for r in machine_rows)
+        _tr = sum(r["run_min"] for r in machine_rows)
+        _tok = sum(r["ok_qty"] for r in machine_rows)
+        _trj = sum(r["reject_qty"] for r in machine_rows)
+
+        _ta, _tpf, _tq, _toee = _rates(_tp, _tu, _tr, _tok, _trj)
+
+        machine_performance = {
+            "machines": machine_rows,
+            "totals": {
+                "machines": len(machine_rows),
+                "active_machines": sum(
+                    1 for r in machine_rows if not r["idle"]
+                ),
+                "operators": len({
+                    o["operator"]
+                    for r in machine_rows
+                    for o in r["operators"]
+                }),
+                "jobs": sum(r["jobs"] for r in machine_rows),
+                "entries": sum(r["entries"] for r in machine_rows),
+                "planned_min": round(_tp, 1),
+                "time_min": round(_tu, 1),
+                "run_min": round(_tr, 1),
+                "ok_qty": _tok,
+                "reject_qty": _trj,
+                "rework_qty": sum(
+                    r["rework_qty"] for r in machine_rows
+                ),
+                "a": round(_ta, 1),
+                "p": round(_tpf, 1),
+                "q": round(_tq, 1),
+                "oee": round(_toee, 1),
+            },
+        }
+
+        # ------------------------------------------------------
+        # OEE_PERF_CHARTS_V1
+        # Operator, machine and day series for the chart tab.
+        # Ratios are computed from summed minutes and quantities.
+        # ------------------------------------------------------
+        SETUP_CODES = ("A7",)
+
+        op_agg = defaultdict(lambda: {
+            "planned": 0.0, "util": 0.0, "run": 0.0,
+            "ok": 0, "rej": 0, "jobs": set(), "entries": 0
+        })
+
+        day_agg = defaultdict(lambda: {
+            "planned": 0.0, "util": 0.0, "run": 0.0,
+            "ok": 0, "rej": 0
+        })
+
+        entry_op = {}
+
+        for e in entries:
+            op = e.get("operator_name") or "Unknown"
+            entry_op[e["id"]] = op
+
+            d = op_agg[op]
+            d["entries"] += 1
+            if e.get("job_card_no"):
+                d["jobs"].add(e["job_card_no"])
+            d["planned"] += float(e["planned_min"])
+            d["util"] += float(e["util_min"])
+            d["run"] += float(e["run_min"])
+            d["ok"] += int(e["ok_qty"])
+            d["rej"] += int(e["reject_qty"])
+
+            dk = str(e["entry_date"])
+            dd = day_agg[dk]
+            dd["planned"] += float(e["planned_min"])
+            dd["util"] += float(e["util_min"])
+            dd["run"] += float(e["run_min"])
+            dd["ok"] += int(e["ok_qty"])
+            dd["rej"] += int(e["reject_qty"])
+
+        setup_by_op = defaultdict(lambda: {"count": 0, "mins": 0.0})
+
+        if entry_ids:
+            cur.execute(
+                "SELECT oee_entry_id, "
+                "UPPER(TRIM(COALESCE(loss_code_snapshot,''))) AS code, "
+                "COALESCE(loss_minutes,0) AS mins "
+                "FROM oee_entry_losses "
+                "WHERE oee_entry_id IN (" + in_clause + ")",
+                tuple(entry_ids)
+            )
+            for l in (cur.fetchall() or []):
+                if l["code"] not in SETUP_CODES:
+                    continue
+                if float(l["mins"] or 0) <= 0:
+                    continue
+                op = entry_op.get(l["oee_entry_id"])
+                if not op:
+                    continue
+                setup_by_op[op]["count"] += 1
+                setup_by_op[op]["mins"] += float(l["mins"])
+
+        op_chart = []
+
+        for op, d in op_agg.items():
+            a_, p_, q_, o_ = _rates(
+                d["planned"], d["util"], d["run"], d["ok"], d["rej"]
+            )
+            su = setup_by_op.get(op, {"count": 0, "mins": 0.0})
+            op_chart.append({
+                "operator": op,
+                "entries": d["entries"],
+                "jobs": len(d["jobs"]),
+                "time_min": round(d["util"], 1),
+                "run_min": round(d["run"], 1),
+                "ok_qty": d["ok"],
+                "reject_qty": d["rej"],
+                "a": round(a_, 1), "p": round(p_, 1),
+                "q": round(q_, 1), "oee": round(o_, 1),
+                "setup_count": su["count"],
+                "setup_min": round(su["mins"], 1),
+                "setup_avg_min": (
+                    round(su["mins"] / su["count"], 1)
+                    if su["count"] else 0.0
+                ),
+            })
+
+        op_chart.sort(key=lambda r: -r["oee"])
+
+        day_chart = []
+
+        for dk in sorted(day_agg.keys()):
+            d = day_agg[dk]
+            a_, p_, q_, o_ = _rates(
+                d["planned"], d["util"], d["run"], d["ok"], d["rej"]
+            )
+            day_chart.append({
+                "date": dk,
+                "a": round(a_, 1), "p": round(p_, 1),
+                "q": round(q_, 1), "oee": round(o_, 1),
+                "ok_qty": d["ok"],
+                "time_min": round(d["util"], 1),
+            })
+
+        perf_charts = {
+            "setup_codes": list(SETUP_CODES),
+            "machines": [
+                {
+                    "machine": r["machine_no"],
+                    "oee": r["oee"], "a": r["a"],
+                    "p": r["p"], "q": r["q"],
+                    "time_min": r["time_min"],
+                    "ok_qty": r["ok_qty"],
+                }
+                for r in machine_rows if not r["idle"]
+            ],
+            "operators": op_chart,
+            "days": day_chart,
+        }
+
         cur.close(); conn.close()
 
         return jsonify({
@@ -3747,12 +4275,16 @@ def api_oee_dashboard_production_v1():
             "filter_options": {"zones": zones, "machines": machines, "operators": operators},
             "kpis": kpis,
             "oee_trend": trend,
+            "machine_daywise": machine_daywise,
             "loss_category": loss_cat,
             "machine_ranking": mrank,
             "shift_comparison": srank,
             "loss_pareto": pareto,
             "operator_ranking": orank,
             "zone_comparison": zrank,
+            "operator_performance": op_performance,
+            "machine_performance": machine_performance,
+            "perf_charts": perf_charts,
         })
     except Exception as ex:
         return jsonify({"success": False, "error": str(ex)}), 500

@@ -496,6 +496,10 @@ def redirect_by_role(role):
     if role == "operator":
         return redirect(url_for("pages.welcome"))
 
+    # NMTG_AUTH_UNKNOWN_ROLE_LOOP_FIX_V1
+    # An authenticated unknown role must never redirect
+    # to /login while its session remains authenticated.
+    session.clear()
     return redirect(url_for("auth.login"))
 
 

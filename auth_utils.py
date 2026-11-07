@@ -123,16 +123,3 @@ def current_access(page_name):
 
     role = session.get("role")
     return PAGE_ACCESS.get(page_name, {}).get(role)
-
-
-def allowed_pages(role):
-    pages = {
-        page_name: access
-        for page_name, role_access in PAGE_ACCESS.items()
-        for role_name, access in role_access.items()
-        if role_name == role
-    }
-    if is_gaurang_special_user():
-        pages = {k: v for k, v in pages.items() if k not in GAURANG_EXCLUDED_PAGES}
-        pages.update({page_name: "full" for page_name in GAURANG_OPERATIONAL_PAGES})
-    return pages

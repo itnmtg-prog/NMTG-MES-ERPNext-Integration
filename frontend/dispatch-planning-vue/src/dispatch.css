@@ -1,0 +1,511 @@
+*{box-sizing:border-box}body{margin:0}.dispatch-shell{display:flex;min-height:100vh;background:#f7f8fa}.dispatch-sidebar{width:69px;flex:0 0 69px;background:#fff;border-right:1px solid #e3e8ee;display:flex;flex-direction:column;align-items:center;padding:16px 8px;gap:17px;position:sticky;top:0;height:100vh;z-index:15}.dispatch-sidebar.expanded{width:180px;flex-basis:180px}.side-square{border:0;background:transparent;width:38px;height:38px;display:flex;align-items:center;justify-content:center;color:#64748b;border-radius:8px;cursor:pointer;text-decoration:none;font-size:18px}.side-square.selected{background:#0985e9;color:#fff}.side-square.selected-alt{color:#0985e9;background:#edf7ff}.side-square:hover:not(.selected){background:#edf7ff}.side-line{width:30px;border-top:1px solid #e3e8ee}.side-expanded-label{font-size:12px;font-weight:600;color:#475569}.dispatch-main{min-width:0;flex:1;min-height:100vh}.dispatch-main-tabs{margin-bottom:12px}.dispatch-v2-toolbar{gap:10px;flex-wrap:wrap}.dispatch-v2-toolbar .dvv-search-wrap{flex:1;min-width:230px}.dispatch-v2-toolbar .dvv-toolbar-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.period-select{display:flex;align-items:center;border:1px solid #dce3ea;border-radius:6px;overflow:hidden;background:#fff}.period-select button{padding:7px 9px;border:0;background:transparent;font-size:11px;color:#536271;cursor:pointer}.period-select button.active{background:#eaf5ff;color:#0874c9;font-weight:700}.dispatch-date{display:flex;align-items:center;gap:6px;font-size:11px;color:#64748b;white-space:nowrap}.dispatch-date input{border:1px solid #dce3ea;border-radius:5px;padding:6px;font-size:11px;background:#fff;color:#283548}.dispatch-alert{display:flex;gap:8px;align-items:center;border:1px solid #bfe7d0;background:#effbf4;color:#185c37;padding:9px 12px;margin:0 0 10px;font-size:12px;border-radius:6px}.dispatch-alert.error{background:#fff4f4;color:#b42318;border-color:#ffdddd}.dispatch-v2-scroll{max-height:calc(100vh - 300px);min-height:220px}.dispatch-v2-table{min-width:1780px}.dispatch-v2-table th{height:37px}.dispatch-v2-table td{vertical-align:middle}.dispatch-v2-table .muted-sort{color:#a5b0bc;margin-left:5px;font-size:9px}.dispatch-filter-row th{height:29px;padding:4px 6px;background:#f7f9fb}.dispatch-filter-row input{width:100%;background:#fff;border:1px solid #dce3ea;border-radius:4px;height:23px;padding:2px 6px;font-size:10px}.dispatch-editor{display:flex;gap:5px;align-items:center}.dispatch-editor textarea{width:145px;max-width:155px;min-width:85px;resize:vertical;background:#fff;border:1px solid #dce3ea;border-radius:4px;color:#253243;font:11px inherit;padding:5px}.dispatch-editor textarea:disabled{background:#f6f8fa;color:#687789}.dispatch-editor button{border:1px solid #bcdcf6;border-radius:4px;padding:6px;background:#edf7ff;color:#0874c9;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap}.dispatch-editor button:disabled{opacity:.55}.dispatch-empty{padding:25px!important;text-align:center;color:#8291a0}.dispatch-number{text-align:right}.columns-wrap{position:relative}.columns-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:#fff;box-shadow:0 8px 25px #0002;border:1px solid #dce3ea;border-radius:6px;padding:10px;min-width:170px;max-height:310px;overflow:auto}.columns-menu label{display:block;font-size:12px;padding:5px;white-space:nowrap}.columns-menu input{accent-color:#0985e9}.dispatch-main .dvv-header{margin-bottom:12px}@media(max-width:850px){.dispatch-sidebar{width:50px;flex-basis:50px}.dispatch-main{padding:16px 12px}.dispatch-v2-toolbar .dvv-search-wrap{min-width:100%}.dvv-header{flex-wrap:wrap}}
+
+/* NMTG_DISPATCH_TYPOGRAPHY_V3_START */
+
+/* Same font family used by the original Data View Vue UI. */
+
+
+.dispatch-shell,
+.dispatch-shell button,
+.dispatch-shell input,
+.dispatch-shell textarea,
+.dispatch-shell select {
+    font-family: "NMTG IBM Plex Sans", "IBM Plex Sans",
+                 "Segoe UI", Arial, sans-serif !important;
+}
+
+/* Overall text contrast and readability */
+.dispatch-main {
+    font-size: 13px;
+    font-weight: 400;
+    color: #283542;
+}
+
+.dispatch-main .dvv-header p {
+    font-size: 13px;
+    font-weight: 400;
+    color: #526476;
+}
+
+.dispatch-main .dvv-breadcrumb {
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.dispatch-main .dvv-title-row h1 {
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+}
+
+/* Primary navigation tabs */
+.dispatch-main .dvv-tabs button {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.dispatch-main .dvv-tabs button.active {
+    font-weight: 700;
+}
+
+/* Search and toolbar controls */
+.dispatch-main .dvv-toolbar,
+.dispatch-main .dvv-toolbar button,
+.dispatch-main .dvv-toolbar input {
+    font-size: 12.5px;
+}
+
+.dispatch-main .period-select button {
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.dispatch-main .period-select button.active {
+    font-weight: 700;
+}
+
+.dispatch-main .dispatch-date {
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.dispatch-main .dispatch-date input {
+    font-size: 12px;
+}
+
+/* Table record count and column information */
+.dispatch-main .dvv-table-info {
+    font-size: 12px;
+}
+
+.dispatch-main .dvv-table-info strong {
+    font-size: 13px;
+    font-weight: 700;
+    color: #253343;
+}
+
+.dispatch-main .dvv-table-info-right,
+.dispatch-main .dvv-table-info span {
+    font-size: 11px;
+    color: #617286;
+}
+
+/* Main table typography */
+.dispatch-main .dvv-table {
+    font-size: 12.5px;
+}
+
+.dispatch-main .dvv-table thead th {
+    font-size: 12px;
+    font-weight: 650;
+    color: #36485a;
+}
+
+.dispatch-main .dvv-table .dvv-th-sort {
+    font-size: 12px;
+    font-weight: 650;
+    color: #36485a;
+}
+
+.dispatch-main .dvv-table tbody td {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #344356;
+    line-height: 1.45;
+}
+
+/* Header filter input */
+.dispatch-main .dispatch-filter-row input {
+    font-size: 11.5px;
+    font-weight: 400;
+    color: #344356;
+}
+
+.dispatch-main .dispatch-filter-row input::placeholder,
+.dispatch-main .dvv-search::placeholder {
+    color: #8694a4;
+    opacity: 1;
+}
+
+/* Approval remarks and save buttons */
+.dispatch-main .dispatch-editor textarea {
+    font-family: "NMTG IBM Plex Sans", "IBM Plex Sans",
+                 "Segoe UI", Arial, sans-serif !important;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.4;
+}
+
+.dispatch-main .dispatch-editor button {
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.dispatch-main .dispatch-empty {
+    font-size: 12.5px;
+    font-weight: 400;
+}
+
+/* Sidebar */
+.dispatch-sidebar .side-expanded-label {
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+/* NMTG_DISPATCH_TYPOGRAPHY_V3_END */
+
+/* NMTG_DISPATCH_REAL_FONT_V4_START */
+
+.dispatch-shell,
+.dispatch-shell *,
+.dispatch-shell button,
+.dispatch-shell input,
+.dispatch-shell select,
+.dispatch-shell textarea {
+    font-family: "IBM Plex Sans", sans-serif !important;
+}
+
+.dispatch-main .dvv-table tbody td {
+    font-size: 12.5px !important;
+    font-weight: 500 !important;
+}
+
+.dispatch-main .dvv-table thead th,
+.dispatch-main .dvv-table thead button {
+    font-size: 12px !important;
+    font-weight: 600 !important;
+}
+
+.dispatch-main .dispatch-editor textarea {
+    font-size: 12px !important;
+    font-weight: 400 !important;
+}
+
+/* NMTG_DISPATCH_REAL_FONT_V4_END */
+
+/* NMTG_DISPATCH_ICON_RESTORE_V5_START */
+
+/* Restore Font Awesome icon families */
+.dispatch-shell .fa,
+.dispatch-shell .fas,
+.dispatch-shell .fa-solid,
+.dispatch-shell .fa::before,
+.dispatch-shell .fas::before,
+.dispatch-shell .fa-solid::before {
+    font-family: "Font Awesome 6 Free",
+                 "Font Awesome 5 Free",
+                 FontAwesome !important;
+    font-weight: 900 !important;
+    font-style: normal !important;
+}
+
+/* Regular icons */
+.dispatch-shell .far,
+.dispatch-shell .fa-regular,
+.dispatch-shell .far::before,
+.dispatch-shell .fa-regular::before {
+    font-family: "Font Awesome 6 Free",
+                 "Font Awesome 5 Free" !important;
+    font-weight: 400 !important;
+}
+
+/* Brand icons */
+.dispatch-shell .fab,
+.dispatch-shell .fa-brands,
+.dispatch-shell .fab::before,
+.dispatch-shell .fa-brands::before {
+    font-family: "Font Awesome 6 Brands",
+                 "Font Awesome 5 Brands" !important;
+    font-weight: 400 !important;
+}
+
+/* NMTG_DISPATCH_ICON_RESTORE_V5_END */
+
+/* NMTG_DISPATCH_PRIMEICONS_V6_START */
+
+/* PrimeVue / PrimeIcons must retain their own icon font. */
+.dispatch-shell .pi,
+.dispatch-shell .pi::before,
+.dispatch-shell .p-button-icon,
+.dispatch-shell .p-button-icon::before {
+    font-family: "primeicons" !important;
+    font-style: normal !important;
+    font-weight: normal !important;
+    speak: none;
+}
+
+/* Keep icon size consistent with Data View. */
+.dispatch-shell .pi {
+    font-size: 14px;
+    line-height: 1;
+}
+
+/* NMTG_DISPATCH_PRIMEICONS_V6_END */
+
+/* NMTG_DISPATCH_DRAWER_V1 */
+.dispatch-qty-hold {
+  color: #7b8794;
+  font-weight: 600;
+  font-size: 12px;
+}
+.dispatch-assembly-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.dispatch-view-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #eef6ff;
+  border: 1px solid #c9e0fb;
+  color: #0867b4;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.dispatch-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 30, 49, .35);
+  z-index: 2000;
+  display: flex;
+  justify-content: flex-end;
+}
+.dispatch-detail-drawer {
+  width: min(740px, 94vw);
+  height: 100vh;
+  background: #fff;
+  box-shadow: -12px 0 35px rgba(0,0,0,.16);
+  display: flex;
+  flex-direction: column;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  color: #27374a;
+}
+.dispatch-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 19px 22px;
+  border-bottom: 1px solid #dbe4ed;
+}
+.dispatch-drawer-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0878d1;
+  letter-spacing: .6px;
+}
+.dispatch-drawer-header h2 {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+.dispatch-drawer-close {
+  background: transparent;
+  border: 1px solid #d7e0ea;
+  border-radius: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.dispatch-drawer-content {
+  overflow-y: auto;
+  padding: 18px 22px 35px;
+  font-size: 13px;
+}
+.dispatch-drawer-section {
+  margin-bottom: 20px;
+  border: 1px solid #e0e7ef;
+  border-radius: 8px;
+  padding: 14px;
+}
+.dispatch-drawer-section h3 {
+  font-size: 14px;
+  color: #173f65;
+  margin: 0 0 12px;
+  font-weight: 700;
+}
+.dispatch-drawer-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.dispatch-drawer-facts .wide {
+  grid-column: 1 / -1;
+}
+.dispatch-drawer-facts label {
+  display: block;
+  font-size: 11px;
+  color: #728095;
+  margin-bottom: 4px;
+}
+.dispatch-drawer-facts strong {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.dispatch-drawer-hint,
+.dispatch-drawer-empty {
+  font-size: 12px;
+  color: #6e7d8d;
+}
+.dispatch-component-card {
+  border: 1px solid #e1e9f2;
+  padding: 10px;
+  border-radius: 6px;
+  margin-top: 9px;
+}
+.dispatch-component-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+.dispatch-component-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 11.5px;
+  color: #63758a;
+  margin-top: 7px;
+}
+.dispatch-status-done {
+  color: #16803f;
+  font-weight: 700;
+}
+.dispatch-status-wip {
+  color: #aa7014;
+  font-weight: 700;
+}
+.dispatch-history-item {
+  border-left: 3px solid #c7dff7;
+  padding: 7px 10px;
+  margin: 8px 0;
+  background: #f8fbff;
+  font-size: 12px;
+}
+.dispatch-history-item div,
+.dispatch-history-item small {
+  display: block;
+  margin-top: 4px;
+  color: #657487;
+}
+.dispatch-approval-summary {
+  border-bottom: 1px solid #edf1f5;
+  padding: 8px 0;
+}
+.dispatch-approval-summary p {
+  margin: 5px 0;
+  white-space: pre-wrap;
+}
+.dispatch-approval-summary small {
+  color: #6c7b89;
+}
+.dispatch-drawer-error {
+  color: #b42318;
+}
+@media (max-width: 600px) {
+  .dispatch-drawer-facts {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* NMTG_DISPATCH_COMPACT_V1_START */
+
+/* Compact table typography and alignment */
+.dispatch-main .dvv-table th,
+.dispatch-main .dvv-table td {
+    text-align: center !important;
+    vertical-align: middle !important;
+}
+
+.dispatch-main .dvv-table thead th {
+    padding: 9px 7px !important;
+    font-size: 12px !important;
+    font-weight: 650 !important;
+    white-space: nowrap;
+}
+
+.dispatch-main .dvv-table tbody td {
+    padding: 6px 7px !important;
+    font-size: 12px !important;
+    font-weight: 500 !important;
+    line-height: 1.3 !important;
+    height: 45px;
+}
+
+/* Prevent long values from increasing row height */
+.dispatch-main .dvv-table tbody td:not(:has(textarea)) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Center sorting labels */
+.dispatch-main .dvv-table .dvv-th-sort {
+    display: flex;
+    justify-content: center !important;
+    align-items: center !important;
+    gap: 5px;
+}
+
+/* Header filter alignment */
+.dispatch-main .dispatch-filter-row th,
+.dispatch-main .dispatch-filter-row td {
+    text-align: center !important;
+    padding: 4px 6px !important;
+}
+
+.dispatch-main .dispatch-filter-row input {
+    width: 100%;
+    max-width: 100%;
+    text-align: center !important;
+    font-size: 11px !important;
+}
+
+/* Compact approval controls */
+.dispatch-main .dispatch-editor {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+}
+
+.dispatch-main .dispatch-editor textarea {
+    min-height: 29px !important;
+    height: 29px !important;
+    max-height: 55px;
+    padding: 5px 7px !important;
+    font-size: 11.5px !important;
+    line-height: 1.3 !important;
+    resize: vertical;
+}
+
+.dispatch-main .dispatch-editor button {
+    padding: 5px 7px !important;
+    font-size: 11px !important;
+    white-space: nowrap;
+}
+
+/* Center the Qty On Hold placeholder */
+.dispatch-main .dispatch-qty-hold {
+    display: inline-block;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+/* Slight visual emphasis on SO and WO numbers */
+.dispatch-main .dvv-table tbody td:nth-child(2),
+.dispatch-main .dvv-table tbody td:nth-child(3) {
+    font-weight: 600 !important;
+}
+
+/* Keep icons using their PrimeIcons font */
+.dispatch-shell .pi,
+.dispatch-shell .pi::before {
+    font-family: "primeicons" !important;
+}
+
+/* NMTG_DISPATCH_COMPACT_V1_END */

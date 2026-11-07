@@ -74,8 +74,17 @@ title %}User Management | NMTG{% endblock %} {% block extra_head %}
           <select id="u-role">
             <option value="">-- Select Role --</option>
             <option value="admin">Admin</option>
+            <option value="plant_head">Plant Head</option>
             <option value="supervisor">Supervisor</option>
             <option value="operator">Operator</option>
+            <option value="purchase">Purchase</option>
+            <option value="ppc">PPC</option>
+            <option value="quality">Quality</option>
+            <option value="assembly">Assembly</option>
+            <option value="packaging">Packaging</option>
+            <option value="store">Store</option>
+            <option value="sales">Sales</option>
+            <option value="dispatch">Dispatch</option>
           </select>
         </div>
       </div>
@@ -166,6 +175,15 @@ title %}User Management | NMTG{% endblock %} {% block extra_head %}
           >
             Operator
           </button>
+          <button class="role-pill supervisor" id="role-pill-plant_head" onclick="selectRolePill('plant_head')">Plant Head</button>
+          <button class="role-pill supervisor" id="role-pill-purchase" onclick="selectRolePill('purchase')">Purchase</button>
+          <button class="role-pill supervisor" id="role-pill-ppc" onclick="selectRolePill('ppc')">PPC</button>
+          <button class="role-pill supervisor" id="role-pill-quality" onclick="selectRolePill('quality')">Quality</button>
+          <button class="role-pill supervisor" id="role-pill-assembly" onclick="selectRolePill('assembly')">Assembly</button>
+          <button class="role-pill supervisor" id="role-pill-packaging" onclick="selectRolePill('packaging')">Packaging</button>
+          <button class="role-pill supervisor" id="role-pill-store" onclick="selectRolePill('store')">Store</button>
+          <button class="role-pill supervisor" id="role-pill-sales" onclick="selectRolePill('sales')">Sales</button>
+          <button class="role-pill supervisor" id="role-pill-dispatch" onclick="selectRolePill('dispatch')">Dispatch</button>
         </div>
         <div class="section-block-footer">
           <button class="btn-cancel" onclick="hideEditRole()">Cancel</button>

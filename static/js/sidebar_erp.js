@@ -1,4 +1,4 @@
-﻿(function () {
+(function () {
     "use strict";
 
     const STORAGE_KEY = "jms_sidebar_collapsed";
@@ -1421,4 +1421,715 @@
     window.syncJmsThemeIcon =
         syncThemeIcon;
 
+})();
+
+
+// NMTG_UPCOMING_DD_PANEL_V1
+(function () {
+    "use strict";
+
+    function initializeUpcomingDdPanel() {
+        const trigger = document.getElementById(
+            "erp-sidebar-notification-btn"
+        );
+        const panel = document.getElementById("nmtg-dd-panel");
+        const overlay = document.getElementById(
+            "nmtg-dd-panel-overlay"
+        );
+        const closeButton = document.getElementById(
+            "nmtg-dd-panel-close"
+        );
+
+        if (!trigger || !panel || !overlay || !closeButton) {
+            return;
+        }
+
+        let previousFocus = null;
+
+        trigger.setAttribute("aria-haspopup", "dialog");
+        trigger.setAttribute("aria-controls", "nmtg-dd-panel");
+        trigger.setAttribute("aria-expanded", "false");
+        trigger.title = "Delivery Notifications";
+
+        function closePanel() {
+            if (panel.hidden) return;
+
+            panel.hidden = true;
+            overlay.hidden = true;
+            document.body.classList.remove("nmtg-dd-panel-open");
+            trigger.setAttribute("aria-expanded", "false");
+
+            if (previousFocus && previousFocus.isConnected) {
+                previousFocus.focus();
+            }
+        }
+
+        function openPanel() {
+            if (!panel.hidden) return;
+
+            previousFocus = document.activeElement;
+            panel.hidden = false;
+            overlay.hidden = false;
+            document.body.classList.add("nmtg-dd-panel-open");
+            trigger.setAttribute("aria-expanded", "true");
+            closeButton.focus();
+        }
+
+        trigger.addEventListener("click", function () {
+            if (panel.hidden) {
+                openPanel();
+            } else {
+                closePanel();
+            }
+        });
+
+        closeButton.addEventListener("click", closePanel);
+        overlay.addEventListener("click", closePanel);
+
+        document.addEventListener("keydown", function (event) {
+            if (panel.hidden) return;
+
+            if (event.key === "Escape") {
+                event.preventDefault();
+                closePanel();
+            }
+
+            if (event.key === "Tab") {
+                const focusable = Array.from(
+                    panel.querySelectorAll(
+                        'button:not([disabled]), a[href], ' +
+                        'input:not([disabled]), [tabindex="0"]'
+                    )
+                ).filter(function (el) {
+                    return el.getClientRects().length > 0;
+                });
+
+                if (!focusable.length) {
+                    event.preventDefault();
+                    panel.focus();
+                    return;
+                }
+
+                const first = focusable[0];
+                const last = focusable[focusable.length - 1];
+
+                if (event.shiftKey &&
+                    document.activeElement === first) {
+                    event.preventDefault();
+                    last.focus();
+                } else if (!event.shiftKey &&
+                    document.activeElement === last) {
+                    event.preventDefault();
+                    first.focus();
+                }
+            }
+        });
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener(
+            "DOMContentLoaded",
+            initializeUpcomingDdPanel
+        );
+    } else {
+        initializeUpcomingDdPanel();
+    }
+})();
+
+// NMTG_DD_ERP_STYLE_V3
+(function () {
+    "use strict";
+
+    const endpoint = "/api/dispatch-planning/upcoming-deliveries";
+
+    function node(tag, className, text) {
+        const e = document.createElement(tag);
+        if (className) e.className = className;
+        if (text !== undefined) e.textContent = String(text);
+        return e;
+    }
+
+    function formatDate(iso) {
+        const p = String(iso || "").split("-");
+        return p.length === 3
+            ? p[2] + "/" + p[1] + "/" + p[0]
+            : String(iso || "-");
+    }
+
+    function targetUrl(item) {
+        const q = new URLSearchParams({
+            item_id: String(item.item_id),
+            date: String(item.delivery_date),
+            production_status: String(item.production_status || "")
+        });
+        return "/dispatch-planning?" + q.toString();
+    }
+
+    function urgencyText(days) {
+        if (days === 0) return "Due Today";
+        if (days < 0) return Math.abs(days) + " Days Overdue";
+        return days === 1 ? "1 Day Left" : days + " Days Left";
+    }
+
+    function createNotification(item, conflict) {
+        const link = node(
+            "a",
+            "nmtg-dd-v3-item" + (item.is_read ? " is-read" : " is-unread")
+        );
+        link.href = targetUrl(item);
+        link.title = "Open FG record in Dispatch Planning";
+
+        const avatar = node("span", "nmtg-dd-v3-avatar");
+        avatar.setAttribute("aria-hidden", "true");
+
+        const icon = node("i", "fa fa-cube");
+        avatar.appendChild(icon);
+        link.appendChild(avatar);
+
+        if (!item.is_read) {
+            const unreadDot = node("span", "nmtg-dd-v4-unread-dot");
+            unreadDot.setAttribute("aria-label", "Unread");
+            link.appendChild(unreadDot);
+        }
+
+        const content = node("div", "nmtg-dd-v3-content");
+        const product = node(
+            "div",
+            "nmtg-dd-v3-product",
+            item.assembly_name || "Unnamed Assembly"
+        );
+        content.appendChild(product);
+
+        const customer = node(
+            "div",
+            "nmtg-dd-v3-customer",
+            item.customer_name || "-"
+        );
+        content.appendChild(customer);
+
+        const details = node("div", "nmtg-dd-v3-details");
+        details.appendChild(
+            node("span", "", "SO: " + (item.so_no || "-"))
+        );
+        details.appendChild(
+            node("span", "", "WO: " + (item.work_order_no || "-"))
+        );
+        content.appendChild(details);
+
+        const bottom = node("div", "nmtg-dd-v3-bottom");
+        const days = Number(item.days_remaining);
+
+        const urgency = node(
+            "span",
+            "nmtg-dd-v3-urgency" +
+                (days === 0 ? " due" : ""),
+            conflict ? "Verify Delivery Date" : urgencyText(days)
+        );
+
+        if (conflict) urgency.classList.add("conflict");
+
+        bottom.appendChild(urgency);
+        bottom.appendChild(
+            node("span", "nmtg-dd-v3-date", formatDate(item.delivery_date))
+        );
+
+        content.appendChild(bottom);
+        link.appendChild(content);
+
+        // NMTG_DD_READ_ACTIONS_V1
+        link.addEventListener("click", async function (event) {
+            if (
+                event.defaultPrevented ||
+                event.button !== 0 ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                event.altKey
+            ) {
+                return;
+            }
+
+            event.preventDefault();
+
+            if (link.dataset.navigating === "1") return;
+            link.dataset.navigating = "1";
+
+            try {
+                const response = await fetch(
+                    "/api/dispatch-planning/notifications/mark-read",
+                    {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            notification_key: item.notification_key
+                        })
+                    }
+                );
+
+                const result = await response.json();
+
+                if (!response.ok || !result.success) {
+                    throw Error(result.error || "Mark Read failed");
+                }
+            } catch (error) {
+                console.error(
+                    "[DD Notifications] Mark Read failed:",
+                    error
+                );
+                // Navigation remains available even if read update fails.
+            }
+
+            window.location.assign(link.href);
+        });
+
+        return link;
+    }
+
+
+    // NMTG_HISTORICAL_REVIEW_UI_V1
+    function createHistoricalReview(item) {
+        const link = node("a", "nmtg-dd-v3-item is-read");
+        link.href = targetUrl(item);
+        link.title = "Review historical delivery in Dispatch Planning";
+        link.style.borderLeft = "3px solid #d97706";
+
+        const avatar = node("span", "nmtg-dd-v3-avatar");
+        avatar.appendChild(node("i", "fa fa-history"));
+        link.appendChild(avatar);
+
+        const content = node("div", "nmtg-dd-v3-content");
+        content.appendChild(node(
+            "div", "nmtg-dd-v3-product",
+            item.assembly_name || "Unnamed Assembly"
+        ));
+        content.appendChild(node(
+            "div", "nmtg-dd-v3-customer",
+            item.customer_name || "-"
+        ));
+
+        const details = node("div", "nmtg-dd-v3-details");
+        details.appendChild(node(
+            "span", "", "SO: " + (item.so_no || "-")
+        ));
+        details.appendChild(node(
+            "span", "", "WO: " + (item.work_order_no || "-")
+        ));
+        content.appendChild(details);
+
+        const bottom = node("div", "nmtg-dd-v3-bottom");
+        const urgency = node(
+            "span", "nmtg-dd-v3-urgency",
+            String(item.overdue_days || 0) + " Days Overdue"
+        );
+        urgency.style.color = "#b91c1c";
+        bottom.appendChild(urgency);
+        bottom.appendChild(node(
+            "span", "nmtg-dd-v3-date",
+            formatDate(item.delivery_date)
+        ));
+        content.appendChild(bottom);
+
+        const state = item.dispatch_state === "PARTIAL_REVIEW_REQUIRED"
+            ? "Partial Dispatch - Review Required"
+            : "Dispatch Unverified - Review Required";
+
+        const status = node("div", "", state);
+        status.style.cssText =
+            "font-size:11px;color:#92400e;margin-top:6px";
+        content.appendChild(status);
+
+        if (item.date_conflict) {
+            const warning = node(
+                "div", "", "Delivery Date Conflict - Verify"
+            );
+            warning.style.cssText =
+                "font-size:11px;color:#b91c1c;margin-top:4px";
+            content.appendChild(warning);
+        }
+
+        link.appendChild(content);
+        return link;
+    }
+
+    function initialize() {
+        const trigger = document.getElementById(
+            "erp-sidebar-notification-btn"
+        );
+        const panel = document.getElementById("nmtg-dd-panel");
+        const body = panel &&
+            panel.querySelector(".nmtg-dd-panel-body");
+
+        if (!trigger || !panel || !body) return;
+
+        const title = document.getElementById("nmtg-dd-panel-title");
+        if (title) title.textContent = "Notifications";
+
+        const subtitle = panel.querySelector(
+            ".nmtg-dd-panel-header p"
+        );
+        if (subtitle) subtitle.hidden = true;
+
+        let sequence = 0;
+        let records = [];
+        let conflicts = [];
+        let historicalReview = [];
+
+        const panelHeader = panel.querySelector(
+            ".nmtg-dd-panel-header"
+        );
+        const closeButton = document.getElementById(
+            "nmtg-dd-panel-close"
+        );
+
+        const markAllButton = node(
+            "button",
+            "nmtg-dd-mark-all-read"
+        );
+        markAllButton.type = "button";
+        markAllButton.title = "Mark all notifications as read";
+        markAllButton.setAttribute(
+            "aria-label",
+            "Mark all notifications as read"
+        );
+
+        const markAllIcon = node("i", "fa fa-check-double");
+        // Font Awesome 4.7 uses fa-check for this action.
+        markAllIcon.className = "fa fa-check";
+        markAllIcon.setAttribute("aria-hidden", "true");
+        markAllButton.appendChild(markAllIcon);
+
+        if (panelHeader && closeButton) {
+            panelHeader.insertBefore(markAllButton, closeButton);
+        }
+        // NMTG_DD_READ_UI_V4
+        let activeTab = "all";
+        const badge = document.getElementById("erp-notification-count");
+
+        function updateBadge(count) {
+            if (!badge) return;
+            const value = Math.max(0, Number(count) || 0);
+            badge.textContent = value > 99 ? "99+" : String(value);
+            badge.hidden = value === 0;
+        }
+
+        const wrapper = node("div", "nmtg-dd-v3-wrapper");
+
+        const tabs = node("div", "nmtg-dd-v3-tabs");
+
+        const all = node("button", "active", "All");
+        all.type = "button";
+        all.setAttribute("aria-pressed", "true");
+
+        const unread = node("button", "", "Unread");
+        unread.type = "button";
+        unread.disabled = false;
+        unread.title = "Show unread delivery notifications";
+
+        tabs.appendChild(all);
+        tabs.appendChild(unread);
+
+        const reviewTab = node("button", "", "Review (0)");
+        reviewTab.type = "button";
+        reviewTab.title = "Historical overdue deliveries requiring review";
+        tabs.appendChild(reviewTab);
+        wrapper.appendChild(tabs);
+
+        const searchBox = node("div", "nmtg-dd-v3-search");
+        const searchIcon = node("i", "fa fa-search");
+        searchIcon.setAttribute("aria-hidden", "true");
+        searchBox.appendChild(searchIcon);
+
+        const search = node("input");
+        search.type = "search";
+        search.placeholder = "Search SO No. / Customer Name";
+        search.setAttribute(
+            "aria-label", "Search delivery notifications"
+        );
+
+        searchBox.appendChild(search);
+        wrapper.appendChild(searchBox);
+
+        const count = node("div", "nmtg-dd-v3-count");
+        wrapper.appendChild(count);
+
+        const list = node("div", "nmtg-dd-v3-list");
+        wrapper.appendChild(list);
+
+        body.replaceChildren(wrapper);
+
+        function render() {
+            const q = search.value.trim().toLowerCase();
+
+            const matches = function (item) {
+                return !q || [
+                    item.so_no,
+                    item.customer_name
+                ].some(function (value) {
+                    return String(value || "")
+                        .toLowerCase().includes(q);
+                });
+            };
+
+            if (activeTab === "review") {
+                const visibleReview = historicalReview.filter(matches);
+                count.textContent = visibleReview.length +
+                    " Historical Records - Dispatch Review Required";
+
+                const fragment = document.createDocumentFragment();
+
+                if (!visibleReview.length) {
+                    fragment.appendChild(node(
+                        "div", "nmtg-dd-v3-empty",
+                        q ? "No historical records match your search."
+                          : "No historical deliveries require review."
+                    ));
+                }
+
+                visibleReview.forEach(function (item) {
+                    fragment.appendChild(createHistoricalReview(item));
+                });
+
+                list.replaceChildren(fragment);
+                return;
+            }
+
+            const visible = records.filter(function (item) {
+                return matches(item) &&
+                    (activeTab === "all" || !item.is_read);
+            });
+            const review = conflicts.filter(function (item) {
+                return matches(item) &&
+                    (activeTab === "all" || !item.is_read);
+            });
+            const total = visible.length + review.length;
+
+            count.textContent = total + (
+                total === 1 ? " Notification" : " Notifications"
+            );
+
+            const fragment = document.createDocumentFragment();
+
+            if (!total) {
+                fragment.appendChild(
+                    node(
+                        "div",
+                        "nmtg-dd-v3-empty",
+                        q
+                            ? "No notifications match your search."
+                            : "No upcoming delivery notifications."
+                    )
+                );
+            }
+
+            visible.forEach(function (item) {
+                fragment.appendChild(
+                    createNotification(item, false)
+                );
+            });
+
+            if (review.length) {
+                fragment.appendChild(
+                    node(
+                        "div",
+                        "nmtg-dd-v3-section",
+                        "Delivery Dates Need Verification"
+                    )
+                );
+
+                review.forEach(function (item) {
+                    fragment.appendChild(
+                        createNotification(item, true)
+                    );
+                });
+            }
+
+            list.replaceChildren(fragment);
+        }
+
+        search.addEventListener("input", render);
+
+        markAllButton.addEventListener("click", async function () {
+            if (markAllButton.disabled) return;
+
+            markAllButton.disabled = true;
+
+            try {
+                const response = await fetch(
+                    "/api/dispatch-planning/notifications/mark-all-read",
+                    {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: "{}"
+                    }
+                );
+
+                const result = await response.json();
+
+                if (!response.ok || !result.success) {
+                    throw Error(result.error || "Mark All failed");
+                }
+
+                await load();
+
+                if (
+                    window.ERP &&
+                    typeof window.ERP.toast === "function"
+                ) {
+                    window.ERP.toast(
+                        "Delivery notifications marked as read",
+                        "success"
+                    );
+                }
+            } catch (error) {
+                console.error(
+                    "[DD Notifications] Mark All failed:",
+                    error
+                );
+
+                if (
+                    window.ERP &&
+                    typeof window.ERP.toast === "function"
+                ) {
+                    window.ERP.toast(
+                        "Could not mark notifications as read",
+                        "error"
+                    );
+                }
+            } finally {
+                markAllButton.disabled = false;
+            }
+        });
+
+        function selectTab(value) {
+            activeTab = value;
+            all.classList.toggle("active", value === "all");
+            unread.classList.toggle("active", value === "unread");
+            reviewTab.classList.toggle("active", value === "review");
+            all.setAttribute("aria-pressed", String(value === "all"));
+            unread.setAttribute("aria-pressed", String(value === "unread"));
+            reviewTab.setAttribute("aria-pressed", String(value === "review"));
+            render();
+        }
+
+        all.addEventListener("click", function () {
+            selectTab("all");
+        });
+
+        unread.addEventListener("click", function () {
+            selectTab("unread");
+        });
+
+        reviewTab.addEventListener("click", function () {
+            selectTab("review");
+        });
+
+        async function load() {
+            const id = ++sequence;
+            count.textContent = "Loading notifications...";
+            list.replaceChildren();
+
+            try {
+                const response = await fetch(endpoint, {
+                    credentials: "same-origin",
+                    cache: "no-store"
+                });
+
+                if (!response.ok) {
+                    throw Error("HTTP " + response.status);
+                }
+
+                const data = await response.json();
+
+                if (!data.success) {
+                    throw Error(
+                        data.error || "Could not load notifications"
+                    );
+                }
+
+                if (id !== sequence) return;
+
+                records = Array.isArray(data.records)
+                    ? data.records : [];
+
+                conflicts = Array.isArray(data.date_conflicts)
+                    ? data.date_conflicts : [];
+
+                historicalReview = Array.isArray(data.historical_review)
+                    ? data.historical_review : [];
+
+                reviewTab.textContent =
+                    "Review (" + historicalReview.length + ")";
+
+                updateBadge(data.unread_count);
+
+                records.sort(function (a, b) {
+                    const difference =
+                        Number(a.days_remaining) -
+                        Number(b.days_remaining);
+
+                    return difference ||
+                        String(a.so_no || "").localeCompare(
+                            String(b.so_no || "")
+                        );
+                });
+
+                render();
+            } catch (error) {
+                if (id !== sequence) return;
+
+                count.textContent = "Notifications unavailable";
+                list.replaceChildren(
+                    node("div", "nmtg-dd-v3-empty", error.message)
+                );
+            }
+        }
+
+        // This listener runs after the existing V1 panel
+        // open/close listener on the same trigger.
+        trigger.addEventListener("click", function () {
+            if (!panel.hidden) {
+                load();
+            } else {
+                ++sequence;
+            }
+        });
+
+                // Initial refresh updates the badge without opening the drawer.
+        load();
+
+        const close = document.getElementById(
+            "nmtg-dd-panel-close"
+        );
+        const overlay = document.getElementById(
+            "nmtg-dd-panel-overlay"
+        );
+
+        if (close) {
+            close.addEventListener("click", function () {
+                ++sequence;
+            });
+        }
+
+        if (overlay) {
+            overlay.addEventListener("click", function () {
+                ++sequence;
+            });
+        }
+
+        document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape") ++sequence;
+        });
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initialize);
+    } else {
+        initialize();
+    }
 })();

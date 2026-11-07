@@ -1,11 +1,41 @@
 import json
 
-from flask import Blueprint, Response, request, session
+from flask import Blueprint, Response, request, session, render_template
 
 from db import get_connection
 
 
 oee_bp = Blueprint("oee", __name__)
+
+
+# FASTAPI_CTX_BRIDGE_V1
+# Input side of the framework boundary. Under Flask these read
+# flask.session, request.args and the request JSON. Under FastAPI the
+# router sets jms_oee_ctx first and every view below works unchanged.
+import contextvars
+
+jms_oee_ctx = contextvars.ContextVar("jms_oee_ctx", default=None)
+
+
+def _sess():
+    ctx = jms_oee_ctx.get()
+    if ctx is not None:
+        return ctx[0]
+    return session
+
+
+def _args():
+    ctx = jms_oee_ctx.get()
+    if ctx is not None:
+        return ctx[1]
+    return request.args
+
+
+def _body():
+    ctx = jms_oee_ctx.get()
+    if ctx is not None:
+        return ctx[2] or {}
+    return request.get_json(silent=True) or {}
 
 
 def _utf8_jsonify(data):
@@ -23,8 +53,8 @@ def oee_master_data():
     cursor = None
 
     try:
-        role = (session.get("role") or "").strip().lower()
-        user_id = session.get("user_id")
+        role = (_sess().get("role") or "").strip().lower()
+        user_id = _sess().get("user_id")
 
         if role not in ("operator", "supervisor", "admin", "plant_head"):
             return _utf8_jsonify({
@@ -63,8 +93,8 @@ def oee_master_data():
         )
         loss_types = cursor.fetchall()
 
-        username = (session.get("username") or "").strip()
-        full_name = (session.get("full_name") or "").strip()
+        username = (_sess().get("username") or "").strip()
+        full_name = (_sess().get("full_name") or "").strip()
         display_name = full_name or username or f"User {user_id}"
 
         return _utf8_jsonify({
@@ -105,8 +135,8 @@ def oee_job_context(job_card_no):
     cursor = None
 
     try:
-        role = (session.get("role") or "").strip().lower()
-        user_id = session.get("user_id")
+        role = (_sess().get("role") or "").strip().lower()
+        user_id = _sess().get("user_id")
 
         if role not in ("operator", "supervisor", "admin", "plant_head"):
             return _utf8_jsonify({
@@ -179,8 +209,8 @@ def oee_job_context(job_card_no):
                 for r in cursor.fetchall()
             ]
 
-        username = (session.get("username") or "").strip()
-        full_name = (session.get("full_name") or "").strip()
+        username = (_sess().get("username") or "").strip()
+        full_name = (_sess().get("full_name") or "").strip()
 
         return _utf8_jsonify({
             "success": True,
@@ -239,17 +269,16 @@ def _oee_results_json_safe(value):
 @oee_bp.route("/api/oee/results", methods=["GET"])
 def oee_results():
     from datetime import datetime
-    from flask import request
 
     conn = None
     cursor = None
 
     try:
         role = (
-            session.get("role") or ""
+            _sess().get("role") or ""
         ).strip().lower()
 
-        user_id = session.get("user_id")
+        user_id = _sess().get("user_id")
 
         if role not in (
             "admin",
@@ -418,37 +447,37 @@ def oee_results():
         params = list(base_params)
 
         from_date = (
-            request.args.get(
+            _args().get(
                 "from_date", ""
             ).strip()
         )
 
         to_date = (
-            request.args.get(
+            _args().get(
                 "to_date", ""
             ).strip()
         )
 
         machine_id = (
-            request.args.get(
+            _args().get(
                 "machine_id", ""
             ).strip()
         )
 
         process_name = (
-            request.args.get(
+            _args().get(
                 "process_name", ""
             ).strip()
         )
 
         operator_filter = (
-            request.args.get(
+            _args().get(
                 "operator_user_id", ""
             ).strip()
         )
 
         search = (
-            request.args.get(
+            _args().get(
                 "search", ""
             ).strip()
         )
@@ -563,7 +592,7 @@ def oee_results():
         try:
             page = max(
                 int(
-                    request.args.get(
+                    _args().get(
                         "page", 1
                     )
                 ),
@@ -574,7 +603,7 @@ def oee_results():
 
         try:
             per_page = int(
-                request.args.get(
+                _args().get(
                     "per_page", 50
                 )
             )
@@ -591,26 +620,8 @@ def oee_results():
         ) * per_page
 
         # ----------------------------------
-        # Count
-        # ----------------------------------
-        cursor.execute(
-            "SELECT COUNT(*) AS total "
-            "FROM oee_entries oe "
-            f"WHERE {where_sql}",
-            tuple(params),
-        )
-
-        total = int(
-            (
-                cursor.fetchone()
-                or {}
-            ).get("total")
-            or 0
-        )
-
-        # ----------------------------------
-        # Stored OEE summary
-        # No recalculation.
+        # Stored OEE summary and row count in one query.
+        # No recalculation of persisted OEE ratios.
         # ----------------------------------
         cursor.execute(
             "SELECT "
@@ -634,6 +645,7 @@ def oee_results():
             cursor.fetchone()
             or {}
         )
+        total = int(summary.get("entry_count") or 0)
 
         # ----------------------------------
         # OEE rows
@@ -761,8 +773,7 @@ def oee_results():
 # ============================================================
 @oee_bp.route("/api/oee/item-lookup", methods=["GET"])
 def oee_item_lookup():
-    from flask import request
-    item_code = (request.args.get("item_code") or "").strip()
+    item_code = (_args().get("item_code") or "").strip()
     if not item_code:
         return _utf8_jsonify({"found": False, "error": "item_code required"}), 400
 
@@ -834,161 +845,14 @@ def oee_item_lookup():
 # ============================================================
 @oee_bp.route("/api/oee/auto-jc/create", methods=["POST"])
 def oee_auto_jc_create():
-    from flask import request
-    payload = request.get_json(silent=True) or {}
+    # OEE_LEGACY_AUTO_JC_DISABLED_V1
+    # Historical records are preserved.
+    return _utf8_jsonify({
+        "success": False,
+        "error": "Automatic Job Card creation is discontinued. Use the approved External OEE upload workflow.",
+        "code": "AUTO_JC_DISABLED"
+    }), 410
 
-    raw_jc = str(payload.get("job_card_no") or "").strip()
-    item_code = str(payload.get("item_code") or "").strip()
-    item_description = str(payload.get("item_description") or "").strip()
-    material = str(payload.get("material") or "").strip()
-    size = str(payload.get("size") or "").strip()
-    qty = int(payload.get("qty") or 0)
-    current_process = str(payload.get("current_process") or "").strip()
-    processes = payload.get("processes") or []
-    is_manual = bool(payload.get("is_manual"))
-    zone = str(payload.get("zone") or "").strip()
-    operator = str(payload.get("operator_username") or session.get("username") or "").strip()
-
-    # ---- Validate ----
-    if not raw_jc:
-        return _utf8_jsonify({"success": False, "error": "job_card_no required"}), 400
-    if not item_description:
-        return _utf8_jsonify({"success": False, "error": "item_description required"}), 400
-    if qty <= 0:
-        return _utf8_jsonify({"success": False, "error": "qty must be > 0"}), 400
-    if not isinstance(processes, list) or not processes:
-        return _utf8_jsonify({"success": False, "error": "processes required"}), 400
-    if not current_process or current_process not in processes:
-        return _utf8_jsonify({"success": False, "error": "current_process must be in processes"}), 400
-
-    # ---- Pad JC to 10 digits ----
-    digits = "".join(c for c in raw_jc if c.isdigit())
-    if not digits:
-        return _utf8_jsonify({"success": False, "error": "job_card_no must contain digits"}), 400
-    jc_no = digits.zfill(10)
-
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    try:
-        # ---- Duplicate check ----
-        cursor.execute("SELECT job_card_no FROM job_cards WHERE job_card_no=%s LIMIT 1", (jc_no,))
-        if cursor.fetchone():
-            return _utf8_jsonify({
-                "success": False,
-                "error": f"Job Card {jc_no} already exists. Use normal OEE entry.",
-                "existing": True,
-                "job_card_no": jc_no,
-            }), 409
-
-        # ---- Insert job_cards (parent) ----
-        cursor.execute(
-            """
-            INSERT INTO job_cards
-                (job_card_no, so_no, customer_name, work_order_no,
-                 parent_code, child_code, so_date, job_card_date,
-                 work_order_date, wo_delivery_date, so_delivery_date,
-                 assembly_name, final_status, erp_status)
-            VALUES (%s, %s, %s, %s, %s, %s, NULL, CURDATE(),
-                    NULL, NULL, NULL, %s, 'Pending', 'Open')
-            """,
-            (jc_no, "MANUAL_OEE", "MANUAL_OEE", "MANUAL_OEE",
-             item_code or None, item_code or None, item_description),
-        )
-
-        # ---- Build remarks with auto-completed preceding stages ----
-        _current_idx_for_remarks = processes.index(current_process)
-        _preceding_for_remarks = processes[:_current_idx_for_remarks]
-        if _preceding_for_remarks:
-            _auto_remarks = "AUTO_OEE | Prev auto-completed: " + ", ".join(_preceding_for_remarks)
-        else:
-            _auto_remarks = "AUTO_OEE | No preceding stages"
-
-        # ---- Insert job_card_items ----
-        cursor.execute(
-            """
-            INSERT INTO job_card_items
-                (job_card_no, item_name, material, size,
-                 so_qty, actual_qty, wip_status, is_auto_oee,
-                 delivery_date, remarks, hold_qty, pending_qty)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 1, NULL, %s, 0, 0)
-            """,
-            (jc_no, item_description, material, size,
-             qty, qty, current_process, _auto_remarks),
-        )
-
-        # ---- Insert process chain ----
-        current_idx = processes.index(current_process)
-        for i, pname in enumerate(processes):
-            if i < current_idx:
-                # Preceding — chain-complete
-                cursor.execute(
-                    """
-                    INSERT INTO job_card_process_days
-                        (job_card_no, process_name, days, is_completed,
-                         in_time, out_time, end_date)
-                    VALUES (%s, %s, 0, 1,
-                            DATE_SUB(NOW(), INTERVAL 1 DAY),
-                            DATE_SUB(NOW(), INTERVAL 1 HOUR),
-                            CURDATE())
-                    """,
-                    (jc_no, pname),
-                )
-            elif i == current_idx:
-                # Current process — in progress
-                cursor.execute(
-                    """
-                    INSERT INTO job_card_process_days
-                        (job_card_no, process_name, days, is_completed, in_time)
-                    VALUES (%s, %s, 0, 0, NOW())
-                    """,
-                    (jc_no, pname),
-                )
-            else:
-                # Upcoming — untouched
-                cursor.execute(
-                    """
-                    INSERT INTO job_card_process_days
-                        (job_card_no, process_name, days, is_completed)
-                    VALUES (%s, %s, 0, 0)
-                    """,
-                    (jc_no, pname),
-                )
-
-        # ---- Audit trail ----
-        cursor.execute(
-            """
-            INSERT INTO audit_trail
-                (job_card_no, item_name, old_stage, new_stage, changed_by, changed_at)
-            VALUES (%s, %s, %s, %s, %s, NOW())
-            """,
-            (jc_no, item_description, "", current_process, operator or "system"),
-        )
-
-        # ---- Review queue for manual entries ----
-        if is_manual:
-            cursor.execute(
-                """
-                INSERT INTO oee_review_queue
-                    (job_card_no, item_code, manual_item_name,
-                     manual_processes, zone, created_by, status)
-                VALUES (%s, %s, %s, %s, %s, %s, 'pending')
-                """,
-                (jc_no, item_code or None, item_description,
-                 json.dumps(processes), zone or None, operator or None),
-            )
-
-        conn.commit()
-        return _utf8_jsonify({
-            "success": True,
-            "job_card_no": jc_no,
-            "message": f"Auto-JC {jc_no} created" + (" (pending review)" if is_manual else ""),
-        })
-    except Exception as e:
-        conn.rollback()
-        return _utf8_jsonify({"success": False, "error": str(e)}), 500
-    finally:
-        cursor.close()
-        conn.close()
 
 
 # ============================================================
@@ -1013,22 +877,34 @@ def _oee_entry_hours_since(created_at):
         return 99999.0
 
 
-def _oee_entry_can_edit_for(role_str, session_user_id, operator_user_id, created_at):
+def _oee_entry_can_edit_for(role_str, operator_user_id, created_at):
+    # OEE_ENTRY_ROLE_GATES_V2
+    # Edit: plant head any entry, or the owning operator within 24h.
+    # Supervisor and admin no longer edit.
     role = str(role_str or "").strip().lower()
-    if role in ("supervisor", "admin", "plant_head"):
+    if role in ("plant_head", "admin"):
         return True
     if role == "operator":
-        try:
-            if session_user_id and operator_user_id and int(session_user_id) == int(operator_user_id):
-                return _oee_entry_hours_since(created_at) < 24.0
-        except (TypeError, ValueError):
-            return False
+        # OEE_ENTRY_OPERATOR_IDENTITY_V1
+        # Zone logins are shared, so session_user_id is the
+        # workstation account, not the human. Ownership is proved
+        # by the name/code selected at save time, checked in
+        # oee_entry_update. Here only the 24h window applies.
+        return _oee_entry_hours_since(created_at) < 24.0
     return False
 
 
 def _oee_entry_can_delete_for(role_str):
+    # OEE_ENTRY_ROLE_GATES_V2 - delete is plant head only.
     role = str(role_str or "").strip().lower()
-    return role in ("supervisor", "admin")
+    return role in ("plant_head", "admin")
+
+
+def _oee_entry_can_view_audit_for(role_str):
+    # OEE_ENTRY_ROLE_GATES_V2 - change log is admin only.
+    # Deliberately independent of the delete gate.
+    role = str(role_str or "").strip().lower()
+    return role == "admin"
 
 
 def _oee_fmt_time_val(v):
@@ -1049,8 +925,7 @@ def _oee_fmt_dt_val(v):
 @oee_bp.route("/api/oee/entry/<int:entry_id>", methods=["GET"])
 def oee_entry_get(entry_id):
     """Fetch an OEE entry with its losses. Includes can_edit / can_delete."""
-    role = str(session.get("role") or "").strip().lower()
-    user_id = session.get("user_id")
+    role = str(_sess().get("role") or "").strip().lower()
 
     if role not in ("operator", "supervisor", "admin", "plant_head"):
         return _utf8_jsonify({"success": False, "error": "OEE access denied."}), 403
@@ -1090,7 +965,7 @@ def oee_entry_get(entry_id):
             except (TypeError, ValueError):
                 lo["loss_minutes"] = 0.0
 
-        can_edit = _oee_entry_can_edit_for(role, user_id, entry.get("operator_user_id"), entry.get("created_at"))
+        can_edit = _oee_entry_can_edit_for(role, entry.get("operator_user_id"), entry.get("created_at"))
         can_delete = _oee_entry_can_delete_for(role)
 
         return _utf8_jsonify({
@@ -1113,14 +988,14 @@ def oee_entry_update():
     from routes.oee_calculations import calculate_confirmed_excel_fields
     from routes.oee_persistence import get_oee_formula_profile
 
-    role = str(session.get("role") or "").strip().lower()
-    user_id = session.get("user_id")
-    user_name = session.get("full_name") or session.get("username") or ""
+    role = str(_sess().get("role") or "").strip().lower()
+    user_id = _sess().get("user_id")
+    user_name = _sess().get("full_name") or _sess().get("username") or ""
 
     if role not in ("operator", "supervisor", "admin", "plant_head"):
         return _utf8_jsonify({"success": False, "error": "OEE access denied."}), 403
 
-    payload = request.get_json(silent=True) or {}
+    payload = _body()
     entry_id = payload.get("entry_id")
     if not entry_id:
         return _utf8_jsonify({"success": False, "error": "entry_id required."}), 400
@@ -1135,16 +1010,1028 @@ def oee_entry_update():
         if str(existing.get("record_status") or "").lower() != "active":
             return _utf8_jsonify({"success": False, "error": "OEE entry is not active."}), 410
 
-        if not _oee_entry_can_edit_for(role, user_id, existing.get("operator_user_id"), existing.get("created_at")):
+        if not _oee_entry_can_edit_for(role, existing.get("operator_user_id"), existing.get("created_at")):
             return _utf8_jsonify({
                 "success": False,
                 "error": "Not authorized. Operators can only edit their own entries within 24 hours."
             }), 403
 
+        # OEE_ENTRY_OPERATOR_IDENTITY_V1
+        # An operator editing within 24h must identify himself by
+        # name or code, because the zone login is shared. The value
+        # must match the operator recorded on this entry.
+        if role == "operator":
+            claimed = str(payload.get("editor_operator") or "").strip()
+
+            if not claimed:
+                return _utf8_jsonify({
+                    "success": False,
+                    "error": (
+                        "Select your name or enter your operator "
+                        "code to edit this entry."
+                    )
+                }), 400
+
+            entry_keys = []
+            for _k in ("operator_master_id",
+                       "operator_employee_no",
+                       "operator_name"):
+                _v = existing.get(_k)
+                if _v is not None and str(_v).strip():
+                    entry_keys.append(str(_v).strip().lower())
+
+            if claimed.lower() not in entry_keys:
+                return _utf8_jsonify({
+                    "success": False,
+                    "error": "This entry belongs to a different operator."
+                }), 403
+
+            # Audit should name the human, not the zone login.
+            _op_name = str(existing.get("operator_name") or "").strip()
+            if _op_name:
+                user_name = _op_name + " (operator)"
+
+        # OEE_ACTIVITY_EDIT_BACKEND_V1_START
+        activity_type = str(
+            existing.get("activity_type")
+            or ""
+        ).strip().upper()
+
+        if activity_type in (
+            "TOOL_ROOM",
+            "DEVELOPMENT",
+            "MACHINE_LOSS",
+        ):
+            entry_state = str(
+                existing.get("entry_state")
+                or ""
+            ).strip().upper()
+
+            if entry_state != "COMPLETED":
+                return _utf8_jsonify({
+                    "success": False,
+                    "error": (
+                        "Only completed activities can be edited "
+                        "from OEE Summary."
+                    )
+                }), 409
+
+            # OEE_ACTIVITY_IDENTITY_EDIT_V6
+            activity_fields = [
+                "entry_date",
+                "shift_name",
+                "machine_id",
+                "operator_master_id",
+                "item_name",
+                "process_name",
+                "start_time",
+                "end_time",
+                "remarks",
+            ]
+
+            activity_merged = dict(existing)
+
+            for field in activity_fields:
+                if field in payload:
+                    activity_merged[field] = payload[field]
+
+            # Machine identity is resolved from the machine master.
+            if "machine_id" in payload:
+                try:
+                    activity_machine_id = int(
+                        payload.get("machine_id")
+                        or 0
+                    )
+                except (TypeError, ValueError):
+                    activity_machine_id = 0
+
+                if activity_machine_id <= 0:
+                    return _utf8_jsonify({
+                        "success": False,
+                        "error": "Valid machine is required."
+                    }), 400
+
+                cursor.execute(
+                    """
+                    SELECT
+                        id,
+                        machine_no,
+                        machine_name,
+                        machine_category,
+                        zone
+                    FROM oee_machines
+                    WHERE id = %s
+                      AND is_active = 1
+                    LIMIT 1
+                    """,
+                    (activity_machine_id,)
+                )
+
+                activity_machine = cursor.fetchone()
+
+                if not activity_machine:
+                    return _utf8_jsonify({
+                        "success": False,
+                        "error": (
+                            "Selected machine is not active "
+                            "or does not exist."
+                        )
+                    }), 400
+
+                activity_merged["machine_id"] = (
+                    activity_machine["id"]
+                )
+                activity_merged["machine_no"] = (
+                    activity_machine.get("machine_no")
+                )
+                activity_merged["machine_name"] = (
+                    activity_machine.get("machine_name")
+                )
+                activity_merged["machine_category"] = (
+                    activity_machine.get(
+                        "machine_category"
+                    )
+                )
+                activity_merged["zone"] = (
+                    activity_machine.get("zone")
+                )
+
+            # OEE_ACTIVITY_OPERATOR_RESOLVE_V6
+            if "operator_master_id" in payload:
+                try:
+                    activity_operator_master_id = int(
+                        payload.get("operator_master_id")
+                        or 0
+                    )
+                except (TypeError, ValueError):
+                    activity_operator_master_id = 0
+
+                if activity_operator_master_id <= 0:
+                    return _utf8_jsonify({
+                        "success": False,
+                        "error": "Valid operator is required."
+                    }), 400
+
+                cursor.execute(
+                    """
+                    SELECT
+                        id,
+                        employee_no,
+                        operator_name
+                    FROM oee_operator_master
+                    WHERE id = %s
+                      AND is_active = 1
+                    LIMIT 1
+                    """,
+                    (activity_operator_master_id,)
+                )
+
+                activity_operator = cursor.fetchone()
+
+                if not activity_operator:
+                    return _utf8_jsonify({
+                        "success": False,
+                        "error": (
+                            "Selected operator is not active "
+                            "or does not exist."
+                        )
+                    }), 400
+
+                activity_merged["operator_master_id"] = (
+                    activity_operator["id"]
+                )
+                activity_merged["operator_employee_no"] = (
+                    activity_operator.get("employee_no")
+                )
+                activity_merged["operator_name"] = (
+                    activity_operator.get("operator_name")
+                )
+
+            def _activity_normalize_time(value):
+                value = _oee_fmt_time_val(value)
+                value = str(value or "").strip()
+
+                parts = value.split(":")
+
+                if len(parts) not in (2, 3):
+                    raise ValueError(
+                        "Time must be HH:MM or HH:MM:SS."
+                    )
+
+                try:
+                    hour = int(parts[0])
+                    minute = int(parts[1])
+                    second = (
+                        int(parts[2])
+                        if len(parts) == 3
+                        else 0
+                    )
+                except (TypeError, ValueError):
+                    raise ValueError("Invalid time value.")
+
+                if (
+                    hour < 0
+                    or hour > 23
+                    or minute < 0
+                    or minute > 59
+                    or second < 0
+                    or second > 59
+                ):
+                    raise ValueError("Invalid time value.")
+
+                return "%02d:%02d:%02d" % (
+                    hour,
+                    minute,
+                    second,
+                )
+
+            def _activity_seconds(value):
+                normalized = _activity_normalize_time(
+                    value
+                )
+                parts = normalized.split(":")
+                return (
+                    int(parts[0]) * 3600
+                    + int(parts[1]) * 60
+                    + int(parts[2])
+                )
+
+            try:
+                activity_merged["start_time"] = (
+                    _activity_normalize_time(
+                        activity_merged.get(
+                            "start_time"
+                        )
+                    )
+                )
+
+                activity_merged["end_time"] = (
+                    _activity_normalize_time(
+                        activity_merged.get(
+                            "end_time"
+                        )
+                    )
+                )
+            except ValueError as time_error:
+                return _utf8_jsonify({
+                    "success": False,
+                    "error": str(time_error)
+                }), 400
+
+            if activity_type == "MACHINE_LOSS":
+                activity_merged["item_name"] = (
+                    "Machine Loss"
+                )
+                activity_merged["process_name"] = (
+                    "Machine Loss"
+                )
+
+            # Read the existing loss rows before any replacement.
+            cursor.execute(
+                """
+                SELECT
+                    loss_type_id,
+                    loss_code_snapshot AS loss_code,
+                    loss_name_snapshot AS loss_name,
+                    loss_category_snapshot
+                        AS loss_category,
+                    loss_minutes
+                FROM oee_entry_losses
+                WHERE oee_entry_id = %s
+                ORDER BY
+                    CAST(
+                        SUBSTRING(
+                            loss_code_snapshot,
+                            2
+                        ) AS UNSIGNED
+                    )
+                """,
+                (int(entry_id),)
+            )
+
+            old_activity_losses = (
+                cursor.fetchall()
+                or []
+            )
+
+            old_loss_map = {}
+
+            for row in old_activity_losses:
+                code = str(
+                    row.get("loss_code")
+                    or ""
+                ).strip().upper()
+
+                if not code:
+                    continue
+
+                try:
+                    minutes = float(
+                        row.get("loss_minutes")
+                        or 0
+                    )
+                except (TypeError, ValueError):
+                    minutes = 0.0
+
+                old_loss_map[code] = minutes
+
+            losses_were_supplied = (
+                payload.get("losses")
+                is not None
+            )
+
+            submitted_activity_losses = []
+
+            if losses_were_supplied:
+                raw_losses = payload.get("losses")
+
+                if not isinstance(raw_losses, list):
+                    return _utf8_jsonify({
+                        "success": False,
+                        "error": (
+                            "Activity losses must be a list."
+                        )
+                    }), 400
+
+                expected_codes = {
+                    "A" + str(index)
+                    for index in range(1, 28)
+                }
+
+                cursor.execute(
+                    """
+                    SELECT
+                        id,
+                        loss_code,
+                        loss_name,
+                        loss_category
+                    FROM oee_loss_types
+                    WHERE is_active = 1
+                    """
+                )
+
+                loss_master = {}
+
+                for master_row in (
+                    cursor.fetchall()
+                    or []
+                ):
+                    master_code = str(
+                        master_row.get("loss_code")
+                        or ""
+                    ).strip().upper()
+
+                    if master_code:
+                        loss_master[
+                            master_code
+                        ] = master_row
+
+                seen_codes = set()
+
+                machine_loss_profile = None
+
+                if activity_type == "MACHINE_LOSS":
+                    try:
+                        machine_loss_profile = (
+                            get_oee_formula_profile(
+                                str(
+                                    activity_merged.get(
+                                        "machine_no"
+                                    )
+                                    or ""
+                                ).strip()
+                            )
+                        )
+                    except Exception:
+                        machine_loss_profile = {
+                            "pr_loss_codes": set()
+                        }
+
+                for loss_row in raw_losses:
+                    if not isinstance(
+                        loss_row,
+                        dict
+                    ):
+                        return _utf8_jsonify({
+                            "success": False,
+                            "error": (
+                                "Invalid activity loss row."
+                            )
+                        }), 400
+
+                    code = str(
+                        loss_row.get("loss_code")
+                        or ""
+                    ).strip().upper()
+
+                    if code not in expected_codes:
+                        return _utf8_jsonify({
+                            "success": False,
+                            "error": (
+                                "Invalid OEE loss code: "
+                                + code
+                            )
+                        }), 400
+
+                    if code in seen_codes:
+                        return _utf8_jsonify({
+                            "success": False,
+                            "error": (
+                                "Duplicate OEE loss code: "
+                                + code
+                            )
+                        }), 400
+
+                    seen_codes.add(code)
+
+                    try:
+                        minutes = float(
+                            loss_row.get(
+                                "loss_minutes"
+                            )
+                            or 0
+                        )
+                    except (
+                        TypeError,
+                        ValueError
+                    ):
+                        return _utf8_jsonify({
+                            "success": False,
+                            "error": (
+                                code
+                                + " loss minutes "
+                                + "must be numeric."
+                            )
+                        }), 400
+
+                    if minutes < 0:
+                        return _utf8_jsonify({
+                            "success": False,
+                            "error": (
+                                code
+                                + " loss minutes cannot "
+                                + "be negative."
+                            )
+                        }), 400
+
+                    master_row = (
+                        loss_master.get(code)
+                        or {}
+                    )
+
+                    if activity_type == "MACHINE_LOSS":
+                        pr_codes = set(
+                            machine_loss_profile.get(
+                                "pr_loss_codes"
+                            )
+                            or ()
+                        )
+
+                        category = (
+                            "PR"
+                            if code in pr_codes
+                            else "AR"
+                        )
+                    else:
+                        category = str(
+                            master_row.get(
+                                "loss_category"
+                            )
+                            or loss_row.get(
+                                "loss_category"
+                            )
+                            or "AR"
+                        ).strip().upper()
+
+                    submitted_activity_losses.append({
+                        "loss_type_id": (
+                            master_row.get("id")
+                            or loss_row.get(
+                                "loss_type_id"
+                            )
+                        ),
+                        "loss_code": code,
+                        "loss_name": (
+                            master_row.get(
+                                "loss_name"
+                            )
+                            or loss_row.get(
+                                "loss_name"
+                            )
+                            or code
+                        ),
+                        "loss_category": category,
+                        "loss_minutes": minutes,
+                    })
+
+            else:
+                submitted_activity_losses = [
+                    {
+                        "loss_type_id": (
+                            row.get(
+                                "loss_type_id"
+                            )
+                        ),
+                        "loss_code": str(
+                            row.get("loss_code")
+                            or ""
+                        ).strip().upper(),
+                        "loss_name": (
+                            row.get("loss_name")
+                        ),
+                        "loss_category": (
+                            row.get(
+                                "loss_category"
+                            )
+                        ),
+                        "loss_minutes": float(
+                            row.get(
+                                "loss_minutes"
+                            )
+                            or 0
+                        ),
+                    }
+                    for row in old_activity_losses
+                ]
+
+            new_loss_map = {
+                str(
+                    row.get("loss_code")
+                    or ""
+                ).strip().upper(): float(
+                    row.get("loss_minutes")
+                    or 0
+                )
+                for row in submitted_activity_losses
+                if str(
+                    row.get("loss_code")
+                    or ""
+                ).strip()
+            }
+
+            if (
+                activity_type == "MACHINE_LOSS"
+                and sum(
+                    new_loss_map.values()
+                ) <= 0
+            ):
+                return _utf8_jsonify({
+                    "success": False,
+                    "error": (
+                        "Machine Loss must contain at "
+                        "least one loss greater than zero."
+                    )
+                }), 400
+
+            # OEE_MACHINE_LOSS_EXACT_TIME_V6
+            if activity_type == "MACHINE_LOSS":
+                def _machine_loss_seconds_v6(value):
+                    parts = str(value or "").split(":")
+
+                    if len(parts) != 3:
+                        return None
+
+                    try:
+                        return (
+                            int(parts[0]) * 3600
+                            + int(parts[1]) * 60
+                            + int(parts[2])
+                        )
+                    except (TypeError, ValueError):
+                        return None
+
+                ml_start_seconds = _machine_loss_seconds_v6(
+                    activity_merged.get("start_time")
+                )
+                ml_end_seconds = _machine_loss_seconds_v6(
+                    activity_merged.get("end_time")
+                )
+
+                if (
+                    ml_start_seconds is None
+                    or ml_end_seconds is None
+                ):
+                    return _utf8_jsonify({
+                        "success": False,
+                        "error": (
+                            "Machine Loss requires valid "
+                            "Start Time and End Time."
+                        )
+                    }), 400
+
+                if ml_end_seconds >= ml_start_seconds:
+                    ml_period_minutes = (
+                        ml_end_seconds
+                        - ml_start_seconds
+                    ) / 60.0
+                else:
+                    ml_period_minutes = (
+                        86400
+                        - ml_start_seconds
+                        + ml_end_seconds
+                    ) / 60.0
+
+                ml_total_loss = sum(
+                    float(value or 0)
+                    for value in new_loss_map.values()
+                )
+
+                if abs(
+                    ml_period_minutes
+                    - ml_total_loss
+                ) >= 0.01:
+                    return _utf8_jsonify({
+                        "success": False,
+                        "error": (
+                            "Machine Loss time mismatch. "
+                            "Start-End duration is "
+                            + str(round(ml_period_minutes, 2))
+                            + " minute(s), but A1-A27 total is "
+                            + str(round(ml_total_loss, 2))
+                            + " minute(s)."
+                        )
+                    }), 400
+
+            # Update only activity-safe fields.
+            activity_set = [
+                field + " = %s"
+                for field in activity_fields
+            ]
+
+            activity_params = [
+                activity_merged.get(field)
+                for field in activity_fields
+            ]
+
+            activity_set.append(
+                "updated_at = NOW()"
+            )
+            activity_set.append(
+                "updated_by = %s"
+            )
+
+            activity_params.append(user_id)
+            activity_params.append(
+                int(entry_id)
+            )
+
+            cursor.execute(
+                (
+                    "UPDATE oee_entries SET "
+                    + ", ".join(activity_set)
+                    + " WHERE id = %s"
+                ),
+                activity_params
+            )
+
+            # Replace activity loss rows only when the
+            # edit form explicitly supplied losses.
+            if losses_were_supplied:
+                cursor.execute(
+                    """
+                    DELETE FROM oee_entry_losses
+                    WHERE oee_entry_id = %s
+                    """,
+                    (int(entry_id),)
+                )
+
+                for loss_row in (
+                    submitted_activity_losses
+                ):
+                    minutes = float(
+                        loss_row.get(
+                            "loss_minutes"
+                        )
+                        or 0
+                    )
+
+                    if minutes <= 0:
+                        continue
+
+                    cursor.execute(
+                        """
+                        INSERT INTO oee_entry_losses (
+                            oee_entry_id,
+                            loss_type_id,
+                            loss_code_snapshot,
+                            loss_name_snapshot,
+                            loss_category_snapshot,
+                            loss_minutes
+                        )
+                        VALUES (
+                            %s, %s, %s,
+                            %s, %s, %s
+                        )
+                        """,
+                        (
+                            int(entry_id),
+                            loss_row.get(
+                                "loss_type_id"
+                            ),
+                            loss_row.get(
+                                "loss_code"
+                            ),
+                            loss_row.get(
+                                "loss_name"
+                            ),
+                            loss_row.get(
+                                "loss_category"
+                            ),
+                            minutes,
+                        )
+                    )
+
+            # Tool Room and Development use their own
+            # activity calculation, not Production OEE.
+            if activity_type in (
+                "TOOL_ROOM",
+                "DEVELOPMENT",
+            ):
+                start_seconds = (
+                    _activity_seconds(
+                        activity_merged.get(
+                            "start_time"
+                        )
+                    )
+                )
+
+                end_seconds = (
+                    _activity_seconds(
+                        activity_merged.get(
+                            "end_time"
+                        )
+                    )
+                )
+
+                if end_seconds >= start_seconds:
+                    planned_minutes = (
+                        end_seconds
+                        - start_seconds
+                    ) / 60.0
+                else:
+                    planned_minutes = (
+                        86400
+                        - start_seconds
+                        + end_seconds
+                    ) / 60.0
+
+                ar_loss_minutes = sum(
+                    float(value or 0)
+                    for value in (
+                        new_loss_map.values()
+                    )
+                )
+
+                utilization_minutes = max(
+                    planned_minutes
+                    - ar_loss_minutes,
+                    0.0
+                )
+
+                ar_ratio = (
+                    utilization_minutes
+                    / planned_minutes
+                    if planned_minutes > 0
+                    else 0.0
+                )
+
+                cursor.execute(
+                    """
+                    UPDATE oee_entries
+                    SET
+                        planned_minutes = %s,
+                        available_time_minutes = %s,
+                        ar_loss_minutes = %s,
+                        utilization_minutes = %s,
+                        pr_loss_minutes = 0,
+                        after_pr_minutes = %s,
+                        total_loss_minutes = %s,
+                        detailed_ar_ratio = %s,
+                        detailed_pr_ratio = NULL,
+                        detailed_qr_ratio = NULL,
+                        detailed_oee_ratio = NULL,
+                        updated_at = NOW(),
+                        updated_by = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        round(
+                            planned_minutes,
+                            2
+                        ),
+                        round(
+                            planned_minutes,
+                            2
+                        ),
+                        round(
+                            ar_loss_minutes,
+                            2
+                        ),
+                        round(
+                            utilization_minutes,
+                            2
+                        ),
+                        round(
+                            utilization_minutes,
+                            2
+                        ),
+                        round(
+                            ar_loss_minutes,
+                            2
+                        ),
+                        round(
+                            ar_ratio,
+                            8
+                        ),
+                        user_id,
+                        int(entry_id),
+                    )
+                )
+
+            def _activity_audit_value(
+                field,
+                value
+            ):
+                if value is None:
+                    return ""
+
+                if field in (
+                    "start_time",
+                    "end_time",
+                ):
+                    try:
+                        return (
+                            _activity_normalize_time(
+                                value
+                            )
+                        )
+                    except ValueError:
+                        return str(value)
+
+                return str(value)
+
+            # Audit ordinary activity field changes.
+            for field in activity_fields:
+                old_value = (
+                    _activity_audit_value(
+                        field,
+                        existing.get(field)
+                    )
+                )
+
+                new_value = (
+                    _activity_audit_value(
+                        field,
+                        activity_merged.get(
+                            field
+                        )
+                    )
+                )
+
+                if old_value == new_value:
+                    continue
+
+                cursor.execute(
+                    """
+                    INSERT INTO oee_entry_audit_log
+                        (
+                            oee_entry_id,
+                            action,
+                            field_name,
+                            old_value,
+                            new_value,
+                            changed_by,
+                            changed_by_name,
+                            changed_at
+                        )
+                    VALUES
+                        (
+                            %s,
+                            'update',
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            %s,
+                            NOW()
+                        )
+                    """,
+                    (
+                        int(entry_id),
+                        field,
+                        old_value,
+                        new_value,
+                        user_id,
+                        user_name,
+                    )
+                )
+
+            # Audit A1-A27 changes individually.
+            if losses_were_supplied:
+                all_loss_codes = sorted(
+                    set(old_loss_map)
+                    | set(new_loss_map),
+                    key=lambda value: (
+                        int(value[1:])
+                        if (
+                            value.startswith("A")
+                            and value[1:].isdigit()
+                        )
+                        else 999
+                    )
+                )
+
+                for code in all_loss_codes:
+                    old_minutes = float(
+                        old_loss_map.get(
+                            code,
+                            0
+                        )
+                        or 0
+                    )
+
+                    new_minutes = float(
+                        new_loss_map.get(
+                            code,
+                            0
+                        )
+                        or 0
+                    )
+
+                    if (
+                        abs(
+                            old_minutes
+                            - new_minutes
+                        )
+                        < 0.000001
+                    ):
+                        continue
+
+                    cursor.execute(
+                        """
+                        INSERT INTO oee_entry_audit_log
+                            (
+                                oee_entry_id,
+                                action,
+                                field_name,
+                                old_value,
+                                new_value,
+                                changed_by,
+                                changed_by_name,
+                                changed_at
+                            )
+                        VALUES
+                            (
+                                %s,
+                                'update',
+                                %s,
+                                %s,
+                                %s,
+                                %s,
+                                %s,
+                                NOW()
+                            )
+                        """,
+                        (
+                            int(entry_id),
+                            "loss_" + code,
+                            str(
+                                round(
+                                    old_minutes,
+                                    2
+                                )
+                            ),
+                            str(
+                                round(
+                                    new_minutes,
+                                    2
+                                )
+                            ),
+                            user_id,
+                            user_name,
+                        )
+                    )
+
+            conn.commit()
+
+            return _utf8_jsonify({
+                "success": True,
+                "entry_id": int(entry_id),
+                "activity_type": activity_type,
+                "activity_edit": True
+            })
+
+        # OEE_ACTIVITY_EDIT_BACKEND_V1_END
         EDITABLE_FIELDS = [
             "entry_date", "shift_name",
             "machine_id", "machine_no", "machine_name", "machine_category", "zone",
-            "operator_user_id", "operator_name", "operator_employee_no",
+            # OEE_EDIT_OPERATOR_SYNC_V1
+            # operator_master_id was sent by the form but missing
+            # here, so the master id never changed while the name
+            # and employee number did. The three then disagreed and
+            # the next edit failed its identity check.
+            "operator_user_id", "operator_master_id",
+            "operator_name", "operator_employee_no",
             "job_card_no", "item_name", "process_name",
             "start_time", "end_time",
             "cycle_minutes", "cycle_seconds",
@@ -1324,9 +2211,9 @@ def oee_entry_update():
 @oee_bp.route("/api/oee/entry/delete", methods=["POST"])
 def oee_entry_delete():
     """Soft-delete an OEE entry. Supervisor/admin only. Reason required."""
-    role = str(session.get("role") or "").strip().lower()
-    user_id = session.get("user_id")
-    user_name = session.get("full_name") or session.get("username") or ""
+    role = str(_sess().get("role") or "").strip().lower()
+    user_id = _sess().get("user_id")
+    user_name = _sess().get("full_name") or _sess().get("username") or ""
 
     if not _oee_entry_can_delete_for(role):
         return _utf8_jsonify({
@@ -1334,7 +2221,7 @@ def oee_entry_delete():
             "error": "Only supervisor or admin can delete OEE entries."
         }), 403
 
-    payload = request.get_json(silent=True) or {}
+    payload = _body()
     entry_id = payload.get("entry_id")
     reason = str(payload.get("reason") or "").strip()
 
@@ -1355,6 +2242,12 @@ def oee_entry_delete():
             return _utf8_jsonify({"success": False, "error": "OEE entry not found."}), 404
         if str(row.get("record_status") or "").lower() != "active":
             return _utf8_jsonify({"success": False, "error": "OEE entry is already deleted."}), 410
+
+        # OEE_DELETE_REVERSE_V1
+        _rev_ok, _rev_err = _oee_reverse_movements_on_delete_v1(cursor, int(entry_id))
+        if not _rev_ok:
+            conn.rollback()
+            return _utf8_jsonify({"success": False, "error": "Cannot delete: " + str(_rev_err)}), 409
 
         cursor.execute(
             """
@@ -1388,4 +2281,639 @@ def oee_entry_delete():
         try: conn.close()
         except Exception: pass
 
+# OEE_ENTRY_AUDIT_READ_V1_START
+@oee_bp.route("/api/oee/entry-audit", methods=["GET"])
+def oee_entry_audit_read_v1():
+    """
+    Read-only change log for OEE entries.
+
+    Supervisor / admin only, same gate as delete.
+
+    Query params:
+      entry_id   one entry's history
+      date_from  YYYY-MM-DD on changed_at
+      date_to    YYYY-MM-DD on changed_at
+      action     'update' or 'delete'
+      limit      default 200, max 1000
+    """
+    role = str(_sess().get("role") or "").strip().lower()
+
+    if not _oee_entry_can_view_audit_for(role):
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Only admin can view the change log."
+        }), 403
+
+    entry_id = _args().get("entry_id")
+    date_from = str(_args().get("date_from") or "").strip()
+    date_to = str(_args().get("date_to") or "").strip()
+    action = str(_args().get("action") or "").strip().lower()
+
+    try:
+        limit = int(_args().get("limit") or 200)
+    except (TypeError, ValueError):
+        limit = 200
+
+    limit = max(1, min(limit, 1000))
+
+    where = []
+    params = []
+
+    if entry_id:
+        try:
+            where.append("l.oee_entry_id = %s")
+            params.append(int(entry_id))
+        except (TypeError, ValueError):
+            return _utf8_jsonify({
+                "success": False,
+                "error": "entry_id must be a number."
+            }), 400
+
+    if date_from:
+        where.append("DATE(l.changed_at) >= %s")
+        params.append(date_from)
+
+    if date_to:
+        where.append("DATE(l.changed_at) <= %s")
+        params.append(date_to)
+
+    if action in ("update", "delete"):
+        where.append("l.action = %s")
+        params.append(action)
+
+    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            f"""
+            SELECT
+                l.id,
+                l.oee_entry_id,
+                l.action,
+                l.field_name,
+                l.old_value,
+                l.new_value,
+                l.reason,
+                l.changed_by,
+                l.changed_by_name,
+                l.changed_at,
+                e.job_card_no,
+                e.item_name,
+                e.process_name,
+                e.machine_no,
+                e.entry_date,
+                e.shift_name,
+                e.operator_name,
+                e.record_status
+            FROM oee_entry_audit_log l
+            LEFT JOIN oee_entries e
+                   ON e.id = l.oee_entry_id
+            {where_sql}
+            ORDER BY l.id DESC
+            LIMIT {limit}
+            """,
+            tuple(params)
+        )
+
+        rows = cursor.fetchall() or []
+
+        for r in rows:
+            if r.get("changed_at") is not None:
+                r["changed_at"] = str(r["changed_at"])
+            if r.get("entry_date") is not None:
+                r["entry_date"] = str(r["entry_date"])
+
+        return _utf8_jsonify({
+            "success": True,
+            "count": len(rows),
+            "rows": rows
+        })
+
+    except Exception as ex:
+        return _utf8_jsonify({
+            "success": False,
+            "error": f"Change log read failed: {str(ex)}"
+        }), 500
+
+    finally:
+        try: cursor.close()
+        except Exception: pass
+        try: conn.close()
+        except Exception: pass
+# OEE_ENTRY_AUDIT_READ_V1_END
+
+
 # AUTO_OEE_ENTRY_CRUD_V1_END
+
+
+# ============================================================
+# OEE_LOSS_SETTLEMENT_V1
+# User 40 (darshil) settles a shift's unaccounted minutes into
+# the 27 loss codes. Separate layer: never alters oee_entries or
+# OEE. Data lives in oee_loss_settlements.
+# ============================================================
+_OEE_SETTLE_USER_IDS = {40}
+_OEE_SHIFT_CAPACITY_MIN = 660
+
+
+def _oee_settle_guard():
+    try:
+        uid = int(session.get("user_id") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    role = str(session.get("role") or "").strip().lower()
+    return uid in _OEE_SETTLE_USER_IDS or role == "admin"
+
+
+def _oee_settle_ensure_table(cursor):
+    cursor.execute(
+        "CREATE TABLE IF NOT EXISTS oee_loss_settlements ("
+        "id BIGINT AUTO_INCREMENT PRIMARY KEY, "
+        "entry_date DATE NOT NULL, "
+        "shift_name VARCHAR(40) NOT NULL, "
+        "machine_id INT NOT NULL, "
+        "machine_no VARCHAR(50) NULL, "
+        "operator_master_id INT NULL, "
+        "oee_entry_id BIGINT NULL, "
+        "loss_code VARCHAR(10) NOT NULL, "
+        "loss_name VARCHAR(255) NULL, "
+        "loss_category VARCHAR(10) NULL, "
+        "loss_minutes INT NOT NULL DEFAULT 0, "
+        "note VARCHAR(500) NULL, "
+        "settled_by INT NOT NULL, "
+        "settled_by_name VARCHAR(190) NULL, "
+        "settled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
+        "INDEX idx_dsm (entry_date, shift_name, machine_id), "
+        "INDEX idx_op (operator_master_id), "
+        "INDEX idx_entry (oee_entry_id)"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    )
+
+
+@oee_bp.route("/api/oee/settlement/context", methods=["GET"])
+def oee_settlement_context():
+    if not _oee_settle_guard():
+        return _utf8_jsonify({"success": False, "error": "Loss settlement is restricted."}), 403
+    entry_date = (request.args.get("entry_date") or "").strip()
+    shift = (request.args.get("shift") or "").strip()
+    if not entry_date or not shift:
+        return _utf8_jsonify({"success": False, "error": "entry_date and shift are required."}), 400
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        _oee_settle_ensure_table(cursor)
+        cursor.execute(
+            "SELECT machine_id, "
+            "MAX(machine_no) AS machine_no, MAX(machine_name) AS machine_name, "
+            "SUM(COALESCE(utilization_minutes,0)) AS util, "
+            "SUM(COALESCE(ar_loss_minutes,0)) AS ar, "
+            "SUM(COALESCE(pr_loss_minutes,0)) AS pr, "
+            "COUNT(*) AS entries "
+            "FROM oee_entries "
+            "WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) "
+            "AND activity_type IS NULL AND COALESCE(record_status,'active')='active' "
+            "GROUP BY machine_id ORDER BY MAX(machine_no)",
+            (entry_date, shift),
+        )
+        rows = cursor.fetchall() or []
+
+        cursor.execute(
+            "SELECT machine_id, COALESCE(SUM(loss_minutes),0) AS settled "
+            "FROM oee_loss_settlements WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) "
+            "GROUP BY machine_id",
+            (entry_date, shift),
+        )
+        settled_map = {r["machine_id"]: int(r["settled"] or 0) for r in (cursor.fetchall() or [])}
+
+        cursor.execute(
+            "SELECT DISTINCT machine_id, operator_master_id, operator_name "
+            "FROM oee_entries WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) "
+            "AND activity_type IS NULL AND COALESCE(record_status,'active')='active'",
+            (entry_date, shift),
+        )
+        ops_map = {}
+        for r in cursor.fetchall() or []:
+            ops_map.setdefault(r["machine_id"], []).append(
+                {"operator_master_id": r["operator_master_id"], "operator_name": r["operator_name"]}
+            )
+
+        cap = _OEE_SHIFT_CAPACITY_MIN
+        machines = []
+        for r in rows:
+            mid = r["machine_id"]
+            util = int(round(float(r["util"] or 0)))
+            rec = int(round(float(r["ar"] or 0) + float(r["pr"] or 0)))
+            settled = int(settled_map.get(mid, 0))
+            unacc = cap - util - rec - settled
+            if unacc < 0:
+                unacc = 0
+            machines.append({
+                "machine_id": mid,
+                "machine_no": r["machine_no"],
+                "machine_name": r["machine_name"],
+                "entries": int(r["entries"] or 0),
+                "capacity": cap,
+                "utilized": util,
+                "recorded_loss": rec,
+                "settled": settled,
+                "unaccounted": unacc,
+                "operators": ops_map.get(mid, []),
+            })
+
+        cursor.execute(
+            "SELECT loss_code, loss_name, loss_category FROM oee_loss_types "
+            "WHERE is_active=1 ORDER BY display_order"
+        )
+        loss_types = cursor.fetchall() or []
+
+        return _utf8_jsonify({
+            "success": True,
+            "entry_date": entry_date,
+            "shift": shift,
+            "capacity": cap,
+            "machines": machines,
+            "loss_types": loss_types,
+        })
+    finally:
+        cursor.close()
+        conn.close()
+
+
+
+@oee_bp.route("/api/oee/settlement/save", methods=["POST"])
+def oee_settlement_save():
+    # OEE_LOSS_SETTLEMENT_V1
+    if not _oee_settle_guard():
+        return _utf8_jsonify({"success": False, "error": "Loss settlement is restricted."}), 403
+    data = request.get_json(silent=True) or {}
+    entry_date = str(data.get("entry_date") or "").strip()
+    shift = str(data.get("shift") or "").strip()
+    try:
+        machine_id = int(data.get("machine_id") or 0)
+    except (TypeError, ValueError):
+        machine_id = 0
+    if not entry_date or not shift or machine_id <= 0:
+        return _utf8_jsonify({"success": False, "error": "entry_date, shift and machine_id are required."}), 400
+
+    try:
+        operator_master_id = int(data.get("operator_master_id")) if data.get("operator_master_id") else None
+    except (TypeError, ValueError):
+        operator_master_id = None
+    try:
+        oee_entry_id = int(data.get("oee_entry_id")) if data.get("oee_entry_id") else None
+    except (TypeError, ValueError):
+        oee_entry_id = None
+    note = str(data.get("note") or "").strip()[:500]
+
+    raw = data.get("allocations") or []
+    allocations = []
+    for a in raw:
+        code = str((a or {}).get("loss_code") or "").strip().upper()
+        try:
+            mins = int(round(float((a or {}).get("minutes") or 0)))
+        except (TypeError, ValueError):
+            mins = 0
+        if code and mins > 0:
+            allocations.append((code, mins))
+
+    conn = get_connection()
+    conn.start_transaction()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        _oee_settle_ensure_table(cursor)
+
+        cursor.execute(
+            "SELECT MAX(machine_no) AS machine_no, "
+            "SUM(COALESCE(utilization_minutes,0)) AS util, "
+            "SUM(COALESCE(ar_loss_minutes,0)) AS ar, "
+            "SUM(COALESCE(pr_loss_minutes,0)) AS pr "
+            "FROM oee_entries WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) AND machine_id=%s "
+            "AND activity_type IS NULL AND COALESCE(record_status,'active')='active'",
+            (entry_date, shift, machine_id),
+        )
+        agg = cursor.fetchone() or {}
+        if agg.get("machine_no") is None:
+            conn.rollback()
+            return _utf8_jsonify({"success": False, "error": "No entries for this machine, shift and date."}), 404
+        util = int(round(float(agg.get("util") or 0)))
+        rec = int(round(float(agg.get("ar") or 0) + float(agg.get("pr") or 0)))
+        machine_no = agg.get("machine_no")
+        unaccounted = _OEE_SHIFT_CAPACITY_MIN - util - rec
+        if unaccounted < 0:
+            unaccounted = 0
+
+        total = sum(m for _, m in allocations)
+        if total > unaccounted:
+            conn.rollback()
+            return _utf8_jsonify({"success": False, "error": "Assigned %d min exceeds the unaccounted %d min." % (total, unaccounted)}), 400
+
+        cursor.execute(
+            "SELECT loss_code, loss_name, loss_category FROM oee_loss_types WHERE is_active=1"
+        )
+        meta = {}
+        for r in cursor.fetchall() or []:
+            meta[str(r["loss_code"]).upper()] = (r["loss_name"], r["loss_category"])
+
+        bad = [c for c, _ in allocations if c not in meta]
+        if bad:
+            conn.rollback()
+            return _utf8_jsonify({"success": False, "error": "Unknown loss code(s): " + ", ".join(bad)}), 400
+
+        cursor.execute(
+            "DELETE FROM oee_loss_settlements WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) AND machine_id=%s",
+            (entry_date, shift, machine_id),
+        )
+
+        uid = int(session.get("user_id") or 0)
+        uname = session.get("full_name") or session.get("username") or ("user %d" % uid)
+        for code, mins in allocations:
+            nm, cat = meta[code]
+            cursor.execute(
+                "INSERT INTO oee_loss_settlements "
+                "(entry_date, shift_name, machine_id, machine_no, operator_master_id, oee_entry_id, "
+                "loss_code, loss_name, loss_category, loss_minutes, note, settled_by, settled_by_name) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (entry_date, shift, machine_id, machine_no, operator_master_id, oee_entry_id,
+                 code, nm, cat, mins, note or None, uid, uname),
+            )
+        conn.commit()
+        return _utf8_jsonify({"success": True, "machine_id": machine_id, "settled_total": total,
+                              "unaccounted_now": unaccounted - total})
+    except Exception as exc:
+        try: conn.rollback()
+        except Exception: pass
+        return _utf8_jsonify({"success": False, "error": str(exc)}), 500
+    finally:
+        cursor.close()
+        conn.close()
+
+
+_OEE_SETTLE_PAGE_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loss Settlement - NMTG</title>
+<style>
+  :root{--bg:#eef2f7;--card:#fff;--ink:#16202e;--soft:#5c6778;--line:#d7dee8;--brand:#1d4ed8;--teal:#0e8c7d;--amber:#b45309;--danger:#c0392b;--field:#f8fafc}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+  .wrap{max-width:1120px;margin:0 auto;padding:22px 18px 60px}
+  h1{font-size:1.5rem;margin:0 0 4px}.sub{color:var(--soft);margin:0 0 20px}
+  .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:18px}
+  .fld{display:flex;flex-direction:column;gap:5px}.fld label{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--soft)}
+  input,select{font:inherit;color:var(--ink);background:var(--field);border:1.5px solid var(--line);border-radius:8px;padding:.5rem .7rem}
+  input:focus,select:focus{outline:none;border-color:var(--brand)}
+  .btn{font:inherit;font-weight:600;border:0;border-radius:8px;padding:.56rem 1.1rem;cursor:pointer}
+  .btn.primary{background:var(--brand);color:#fff}.btn.ghost{background:var(--field);color:var(--ink);border:1px solid var(--line)}
+  .btn.teal{background:var(--teal);color:#fff}.btn:disabled{opacity:.5;cursor:not-allowed}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  th{font-size:.72rem;text-transform:uppercase;letter-spacing:.03em;color:var(--soft);background:#f8fafc}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-weight:700;font-size:.8rem}
+  .pill.z{background:#dcfce7;color:#166534}.pill.w{background:#fef3c7;color:#92400e}
+  .muted{color:var(--soft)}
+  .ov{position:fixed;inset:0;background:rgba(15,23,42,.5);display:none;align-items:stretch;justify-content:flex-end;z-index:50}
+  .ov.open{display:flex}
+  .drawer{width:min(560px,100%);height:100%;background:var(--card);overflow:auto;box-shadow:-10px 0 40px -20px rgba(0,0,0,.5)}
+  .dh{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:16px 18px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+  .dh h2{margin:0;font-size:1.15rem}.x{border:0;background:var(--field);border-radius:8px;width:34px;height:34px;cursor:pointer;font-size:1.1rem}
+  .db{padding:16px 18px}
+  .cap{display:flex;gap:4px;height:14px;border-radius:7px;overflow:hidden;margin:6px 0 4px;background:#eef1f6}
+  .cap i{display:block;height:100%}.cap .u{background:var(--teal)}.cap .r{background:#6c9a82}.cap .un{background:var(--amber)}
+  .caplbl{display:flex;gap:14px;font-size:.78rem;color:var(--soft);margin-bottom:14px;flex-wrap:wrap}
+  .caplbl b{color:var(--ink)}
+  .remain{position:sticky;top:64px;background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:14px;display:flex;justify-content:space-between;font-weight:700}
+  .remain.bad{border-color:var(--danger);color:var(--danger)}
+  .grp{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--soft);margin:14px 0 6px}
+  .lrow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #eef1f6}
+  .lrow .code{font-weight:700;width:38px;flex:none}
+  .lrow .nm{flex:1;min-width:0;font-size:.86rem;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lrow input{width:78px;text-align:right}
+  .tag{font-size:.75rem;padding:1px 7px;border-radius:5px;font-weight:700}
+  .tag.AR{background:#e0ecff;color:#1e40af}.tag.PR{background:#fde8e8;color:#991b1b}
+  .msg{padding:10px 12px;border-radius:8px;margin:12px 0;font-size:.88rem;display:none}
+  .msg.err{background:#fde8e8;color:#991b1b;display:block}.msg.ok{background:#dcfce7;color:#166534;display:block}
+  .empty{padding:30px;text-align:center;color:var(--soft)}
+</style></head>
+<body><div class="wrap">
+  <h1>Loss Settlement</h1>
+  <p class="sub">Assign a shift's unaccounted minutes to loss categories. OEE is not changed.</p>
+  <div class="bar">
+    <div class="fld"><label>Date</label><input type="date" id="f-date"></div>
+    <div class="fld"><label>Shift</label><select id="f-shift"><option>Shift 1</option><option>Shift 2</option></select></div>
+    <button class="btn primary" id="f-load">Load</button>
+    <span class="muted" id="f-info" style="margin-left:auto"></span>
+  </div>
+  <div id="list"></div>
+</div>
+
+<div class="ov" id="ov"><div class="drawer">
+  <div class="dh"><div><h2 id="d-title">Settle</h2><div class="muted" id="d-sub"></div></div><button class="x" id="d-close">&times;</button></div>
+  <div class="db">
+    <div class="cap" id="d-cap"></div>
+    <div class="caplbl" id="d-caplbl"></div>
+    <div class="fld" style="margin-bottom:12px"><label>Attribute to operator (optional)</label><select id="d-op"></select></div>
+    <div class="fld" style="margin-bottom:12px"><label>Note (optional)</label><input type="text" id="d-note" placeholder="reason / remark"></div>
+    <div class="remain" id="d-remain"></div>
+    <div class="msg" id="d-msg"></div>
+    <div id="d-codes"></div>
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button class="btn teal" id="d-save">Save settlement</button>
+      <button class="btn ghost" id="d-clear">Clear all</button>
+    </div>
+  </div>
+</div></div>
+
+<script>
+var API="/api/oee/settlement";
+var ctx=null, cur=null, lossTypes=[];
+function $(id){return document.getElementById(id);}
+function pad(n){return String(n).padStart(2,"0");}
+function hm(m){m=Math.max(0,Math.round(m||0));return Math.floor(m/60)+"h "+pad(m%60)+"m";}
+(function(){var d=new Date();$("f-date").value=d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());})();
+
+$("f-load").onclick=load;
+function load(){
+  var date=$("f-date").value, shift=$("f-shift").value;
+  $("list").innerHTML='<div class="empty">Loading...</div>';
+  fetch(API+"/context?entry_date="+date+"&shift="+encodeURIComponent(shift))
+    .then(function(r){return r.json();})
+    .then(function(j){
+      if(!j.success){$("list").innerHTML='<div class="empty">'+(j.error||"Error")+'</div>';return;}
+      ctx=j; lossTypes=j.loss_types||[];
+      $("f-info").textContent=j.machines.length+" machines - shift capacity "+j.capacity+" min";
+      renderList();
+    }).catch(function(){$("list").innerHTML='<div class="empty">Request failed.</div>';});
+}
+function renderList(){
+  if(!ctx.machines.length){$("list").innerHTML='<div class="empty">No OEE entries for this date and shift.</div>';return;}
+  var h='<table><thead><tr><th>Machine</th><th class="num">Entries</th><th class="num">Utilized</th><th class="num">Recorded Loss</th><th class="num">Settled</th><th class="num">Unaccounted</th><th></th></tr></thead><tbody>';
+  ctx.machines.forEach(function(m,i){
+    var pill=m.unaccounted<=0?'<span class="pill z">'+hm(m.unaccounted)+'</span>':'<span class="pill w">'+hm(m.unaccounted)+'</span>';
+    h+='<tr><td><b>'+esc(m.machine_no)+'</b> <span class="muted">'+esc(m.machine_name||"")+'</span></td>'
+      +'<td class="num">'+m.entries+'</td><td class="num">'+hm(m.utilized)+'</td><td class="num">'+hm(m.recorded_loss)+'</td>'
+      +'<td class="num">'+hm(m.settled)+'</td><td class="num">'+pill+'</td>'
+      +'<td class="num"><button class="btn ghost" data-i="'+i+'">Settle</button></td></tr>';
+  });
+  h+='</tbody></table>';
+  $("list").innerHTML=h;
+  $("list").querySelectorAll("button[data-i]").forEach(function(b){b.onclick=function(){openSettle(ctx.machines[+this.getAttribute("data-i")]);};});
+}
+function esc(s){s=String(s==null?"":s);return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+
+function openSettle(m){
+  cur=m;
+  $("d-title").textContent="Settle - "+m.machine_no;
+  $("d-sub").textContent=ctx.entry_date+" - "+ctx.shift+" - "+(m.machine_name||"");
+  var cap=m.capacity, u=m.utilized, r=m.recorded_loss, un=m.unaccounted;
+  $("d-cap").innerHTML='<i class="u" style="width:'+(u/cap*100)+'%"></i><i class="r" style="width:'+(r/cap*100)+'%"></i><i class="un" style="width:'+(un/cap*100)+'%"></i>';
+  $("d-caplbl").innerHTML='<span>Utilized <b>'+hm(u)+'</b></span><span>Recorded <b>'+hm(r)+'</b></span><span>Unaccounted <b>'+hm(un)+'</b></span><span>Capacity <b>'+hm(cap)+'</b></span>';
+  var ops='<option value="">Whole machine (unassigned)</option>';
+  (m.operators||[]).forEach(function(o){ if(o.operator_master_id) ops+='<option value="'+o.operator_master_id+'">'+esc(o.operator_name||("#"+o.operator_master_id))+'</option>';});
+  $("d-op").innerHTML=ops;
+  $("d-note").value=""; $("d-msg").className="msg"; $("d-msg").textContent="";
+  var ar=lossTypes.filter(function(l){return (l.loss_category||"").toUpperCase()!=="PR";});
+  var pr=lossTypes.filter(function(l){return (l.loss_category||"").toUpperCase()==="PR";});
+  var h='';
+  function rows(list){var s='';list.forEach(function(l){s+='<div class="lrow"><span class="code">'+esc(l.loss_code)+'</span><span class="tag '+((l.loss_category||"AR").toUpperCase())+'">'+((l.loss_category||"AR").toUpperCase())+'</span><span class="nm" title="'+esc(l.loss_name)+'">'+esc(l.loss_name)+'</span><input type="number" min="0" step="1" value="0" data-code="'+esc(l.loss_code)+'"></div>';});return s;}
+  h+='<div class="grp">Availability losses (AR)</div>'+rows(ar);
+  h+='<div class="grp">Performance losses (PR)</div>'+rows(pr);
+  $("d-codes").innerHTML=h;
+  $("d-codes").querySelectorAll("input").forEach(function(inp){inp.oninput=recalc;});
+  recalc();
+  $("ov").classList.add("open");
+}
+function recalc(){
+  var sum=0;
+  $("d-codes").querySelectorAll("input").forEach(function(inp){var v=parseInt(inp.value||"0",10);if(isNaN(v)||v<0)v=0;sum+=v;});
+  var un=cur.unaccounted, rem=un-sum;
+  var el=$("d-remain");
+  el.className="remain"+(rem<0?" bad":"");
+  el.innerHTML='<span>Assigned '+sum+' / '+un+' min</span><span>Remaining '+rem+' min</span>';
+  $("d-save").disabled=(sum<=0||rem<0);
+}
+$("d-clear").onclick=function(){$("d-codes").querySelectorAll("input").forEach(function(i){i.value="0";});recalc();};
+$("d-close").onclick=function(){$("ov").classList.remove("open");};
+$("ov").onclick=function(e){if(e.target===$("ov"))$("ov").classList.remove("open");};
+$("d-save").onclick=function(){
+  var allocs=[];
+  $("d-codes").querySelectorAll("input").forEach(function(inp){var v=parseInt(inp.value||"0",10);if(v>0)allocs.push({loss_code:inp.getAttribute("data-code"),minutes:v});});
+  if(!allocs.length)return;
+  $("d-save").disabled=true;
+  fetch(API+"/save",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+    entry_date:ctx.entry_date,shift:ctx.shift,machine_id:cur.machine_id,
+    operator_master_id:$("d-op").value||null,note:$("d-note").value,allocations:allocs
+  })}).then(function(r){return r.json();}).then(function(j){
+    var msg=$("d-msg");
+    if(!j.success){msg.className="msg err";msg.textContent=j.error||"Save failed";$("d-save").disabled=false;return;}
+    msg.className="msg ok";msg.textContent="Saved. "+j.settled_total+" min settled, "+j.unaccounted_now+" min still unaccounted.";
+    load();
+    setTimeout(function(){$("ov").classList.remove("open");},900);
+  }).catch(function(){$("d-msg").className="msg err";$("d-msg").textContent="Request failed.";$("d-save").disabled=false;});
+};
+load();
+</script>
+</body></html>"""
+
+
+@oee_bp.route("/oee-loss-settlement", methods=["GET"])
+def oee_loss_settlement_page():
+    if not _oee_settle_guard():
+        return Response("<h3 style='font-family:sans-serif;padding:40px'>Access restricted.</h3>",
+                        content_type="text/html; charset=utf-8"), 403
+    return render_template("oee_loss_settlement.html")
+
+
+
+# ============================================================
+# OEE_DELETE_REVERSE_V1
+# Deleting an OEE entry returns its moved quantity to the
+# traceability ledger, so the freed pieces can be re-run.
+# Self-contained: no dependency on edit/relink helpers.
+# ============================================================
+def _oee_reverse_movements_on_delete_v1(cursor, entry_id):
+    cursor.execute(
+        "SELECT id, job_card_item_id, job_card_no, from_process, to_process, "
+        "COALESCE(qty_moved,0) AS qm, COALESCE(qty_rejected,0) AS qr, "
+        "COALESCE(qty_hold,0) AS qh "
+        "FROM job_card_qty_movements "
+        "WHERE UPPER(TRIM(source_type))='OEE' AND source_id=%s ORDER BY id DESC",
+        (int(entry_id),),
+    )
+    moves = cursor.fetchall() or []
+    if not moves:
+        return True, None
+
+    def _stage(item_id, proc):
+        cursor.execute(
+            "SELECT id, COALESCE(qty_available,0) AS a, COALESCE(qty_hold,0) AS h, "
+            "COALESCE(qty_rejected,0) AS r, COALESCE(qty_moved_out,0) AS m "
+            "FROM job_card_stage_qty WHERE job_card_item_id=%s "
+            "AND LOWER(TRIM(process_name))=LOWER(TRIM(%s)) LIMIT 1 FOR UPDATE",
+            (item_id, proc),
+        )
+        return cursor.fetchone()
+
+    # Safety: every movement must be cleanly reversible, else refuse.
+    for mv in moves:
+        item_id = int(mv["job_card_item_id"] or 0)
+        to = (mv["to_process"] or "").strip()
+        ok = int(mv["qm"] or 0)
+        if item_id <= 0:
+            continue
+        if to and ok > 0:
+            tgt = _stage(item_id, to)
+            if not tgt:
+                return False, "destination stage row missing for " + to
+            if (int(tgt["m"]) > 0 or int(tgt["r"]) > 0 or int(tgt["h"]) > 0
+                    or int(tgt["a"]) < ok):
+                return False, "quantity has already moved past " + to + "; reverse it in Traceability first"
+
+    touched = set()
+    for mv in moves:
+        item_id = int(mv["job_card_item_id"] or 0)
+        frm = (mv["from_process"] or "").strip()
+        to = (mv["to_process"] or "").strip()
+        ok = int(mv["qm"] or 0)
+        rej = int(mv["qr"] or 0)
+        hold = int(mv["qh"] or 0)
+        total = ok + rej + hold
+        if item_id <= 0 or not frm:
+            cursor.execute("DELETE FROM job_card_qty_movements WHERE id=%s", (mv["id"],))
+            continue
+        if to and ok > 0:
+            tgt = _stage(item_id, to)
+            if tgt:
+                cursor.execute(
+                    "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                    "updated_at=NOW() WHERE id=%s",
+                    (ok, tgt["id"]),
+                )
+        src = _stage(item_id, frm)
+        if src:
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+                "qty_moved_out=GREATEST(qty_moved_out-%s,0), "
+                "qty_hold=GREATEST(qty_hold-%s,0), "
+                "qty_rejected=GREATEST(qty_rejected-%s,0), updated_at=NOW() WHERE id=%s",
+                (total, ok, hold, rej, src["id"]),
+            )
+        cursor.execute("DELETE FROM job_card_qty_movements WHERE id=%s", (mv["id"],))
+        touched.add(item_id)
+
+    for item_id in touched:
+        cursor.execute(
+            "SELECT process_name FROM job_card_stage_qty WHERE job_card_item_id=%s "
+            "AND COALESCE(qty_available,0) > 0 ORDER BY id LIMIT 1",
+            (item_id,),
+        )
+        w = cursor.fetchone()
+        if w and w.get("process_name"):
+            cursor.execute(
+                "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+                (w["process_name"], item_id),
+            )
+    return True, None

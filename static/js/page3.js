@@ -47,6 +47,14 @@ async function fetchJobCard() {
     }
     currentData = data;
 
+    // PAGE3_EXTERNAL_OEE_READONLY_V1
+    if (data.is_external === true) {
+      renderExternalOeeTraceabilityV1(data);
+      return;
+    }
+    const regularSubmitBar = document.querySelector(".submit-bar");
+    if (regularSubmitBar) regularSubmitBar.style.display = "";
+
     // OPERATOR_SEARCH_RECEIPT_MODAL_V3
     if (IS_OPERATOR_MODE) {
 
@@ -207,6 +215,188 @@ async function fetchJobCard() {
   }
 }
 
+// PAGE3_EXTERNAL_OEE_READONLY_V2
+function renderExternalOeeTraceabilityV1(data) {
+  const card = data.external_card || {};
+  const summary = data.external_summary || {};
+  const rows = Array.isArray(data.external_oee_entries)
+    ? data.external_oee_entries : [];
+
+  const safe = (v) => esc(v == null || v === "" ? "-" : v);
+  const qty = (v) => Number(v || 0);
+  const original = qty(summary.original_qty);
+  const ok = qty(summary.completed_ok_qty);
+  const rejected = qty(summary.rejected_qty);
+  const hold = qty(summary.hold_qty);
+  const remaining = qty(summary.remaining_qty);
+  const complete = remaining === 0 && original > 0;
+
+  const processNames = [...new Set(
+    rows.map(r => String(r.process_name || "").trim()).filter(Boolean)
+  )];
+
+  const processesHtml = processNames.map((name, index) => `
+    <div class="proc-pill-v2 ${complete ? "pill-completed pill-done" : "pill-current"} readonly-pill"
+         style="cursor:default;pointer-events:none;position:relative">
+      <div class="pill-header">
+        <span class="pill-num">P${index + 1}</span>
+        ${complete
+          ? '<i class="fa fa-check pill-icon-check"></i>'
+          : '<span class="pill-dot"></span>'}
+      </div>
+      <div class="pill-body">
+        <span class="pill-name">${safe(name)}</span>
+        <span class="pill-stage-qty" style="display:inline-flex;margin-top:5px;padding:3px 8px;border-radius:12px;background:#eef2ff;color:#3730a3;font-size:11px;font-weight:700">
+          OK: ${rows.filter(r => String(r.process_name || "").trim() === name)
+            .reduce((total, r) => total + qty(r.ok_qty), 0)}
+        </span>
+      </div>
+    </div>
+  `).join("");
+
+  const productionHtml = rows.map((r, index) => {
+    const losses = Array.isArray(r.losses) ? r.losses : [];
+    const lossMinutes = losses.reduce(
+      (total, l) => total + qty(l.minutes), 0
+    );
+
+    const lossHtml = losses.length ? losses.map(l => `
+      <div style="display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid #eef2f7">
+        <span style="flex:0 0 54px;font-weight:800;color:#92400e">
+          ${safe(l.loss_code)}
+        </span>
+        <span style="flex:1;min-width:0;color:#475569;overflow-wrap:anywhere">
+          ${safe(l.loss_name)}
+        </span>
+        <strong style="white-space:nowrap;color:#92400e">
+          ${qty(l.minutes)} min
+        </strong>
+      </div>
+    `).join("") : '<div style="color:#64748b">No recorded losses</div>';
+
+    return `
+      <div style="border:1px solid #dbe3ef;border-radius:10px;background:#fff;overflow:hidden;margin-bottom:10px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:13px 16px;background:#f8fafc">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <span style="background:#dbeafe;color:#1d4ed8;padding:5px 10px;border-radius:7px;font-weight:800;font-size:12px">
+              RUN ${index + 1}
+            </span>
+            <strong style="color:#1e3a5f">${safe(r.entry_date)}</strong>
+            <span style="color:#64748b;font-size:12px">${safe(r.shift_name)}</span>
+          </div>
+          <div style="display:flex;gap:7px;flex-wrap:wrap">
+            <span style="background:#dcfce7;color:#166534;padding:5px 10px;border-radius:16px;font-size:12px;font-weight:800">
+              <i class="fa fa-check"></i> OK ${qty(r.ok_qty)}
+            </span>
+            ${qty(r.rejected_qty) ? `<span style="background:#fee2e2;color:#991b1b;padding:5px 10px;border-radius:16px;font-size:12px;font-weight:800">Rejected ${qty(r.rejected_qty)}</span>` : ""}
+            ${qty(r.hold_qty) ? `<span style="background:#fef3c7;color:#92400e;padding:5px 10px;border-radius:16px;font-size:12px;font-weight:800">Hold ${qty(r.hold_qty)}</span>` : ""}
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;padding:14px 16px">
+          <div style="min-width:0">
+            <div style="font-size:11px;text-transform:uppercase;color:#64748b;font-weight:700">Operator</div>
+            <div style="font-size:13px;font-weight:700;color:#1e293b;overflow-wrap:anywhere">${safe(r.operator_name)}</div>
+          </div>
+          <div style="min-width:0">
+            <div style="font-size:11px;text-transform:uppercase;color:#64748b;font-weight:700">Machine</div>
+            <div style="font-size:13px;font-weight:700;color:#1e293b">${safe(r.machine_name || r.machine_no)}</div>
+          </div>
+          <div>
+            <div style="font-size:11px;text-transform:uppercase;color:#64748b;font-weight:700">Process</div>
+            <div style="font-size:13px;font-weight:700;color:#1e293b">${safe(r.process_name)}</div>
+          </div>
+        </div>
+
+        <details style="border-top:1px solid #e2e8f0">
+          <summary style="padding:11px 16px;cursor:pointer;color:#1d4ed8;font-weight:700;font-size:13px">
+            <i class="fa fa-list-alt"></i>
+            View Loss Details
+            <span style="font-weight:500;color:#64748b;margin-left:5px">
+              (${lossMinutes} min)
+            </span>
+          </summary>
+          <div style="padding:5px 16px 15px;font-size:12px">
+            ${lossHtml}
+          </div>
+        </details>
+      </div>`;
+  }).join("");
+
+  document.getElementById("placeholder").style.display = "none";
+  document.getElementById("results-section").style.display = "block";
+
+  const submitBar = document.querySelector(".submit-bar");
+  if (submitBar) submitBar.style.display = "none";
+
+  const operatorView = document.getElementById("operator-view");
+  if (operatorView) operatorView.style.display = "none";
+
+  document.getElementById("jc-info-bar").innerHTML = `
+    <div class="jc-field"><label>Job Card No</label><div class="val">${safe(card.job_card_no)}</div></div>
+    <div class="jc-field"><label>Source</label><div class="val">External OEE</div></div>
+    <div class="jc-field"><label>Original Qty</label><div class="val">${original}</div></div>
+    <div class="jc-field"><label>Completed OK</label><div class="val">${ok}</div></div>
+    <div class="jc-field"><label>Remaining</label><div class="val">${remaining}</div></div>
+  `;
+
+  document.getElementById("items-container").innerHTML = `
+    <section class="item-section">
+      <div class="item-header item-header-clean">
+        <div class="item-header-left">
+          <div class="item-name">${safe(card.item_name)}</div>
+          <div class="item-basic-info">
+            <span><strong>Size:</strong> ${safe(card.item_size)}</span>
+            <span style="color:#1d4ed8;font-weight:700">
+              <i class="fa fa-lock"></i> External OEE - Read Only
+            </span>
+          </div>
+        </div>
+        <div class="item-header-right">
+          <div class="header-stat"><span>Planned Qty</span><strong>${original}</strong></div>
+          <div class="header-stat"><span>OK Qty</span><strong>${ok}</strong></div>
+          <div class="header-stat"><span>Rejected</span><strong>${rejected}</strong></div>
+          <div class="header-stat"><span>Hold</span><strong>${hold}</strong></div>
+          <div class="header-stat"><span>Remaining Qty</span><strong>${remaining}</strong></div>
+        </div>
+      </div>
+
+      <div class="wip-bar">
+        <span class="wip-label">OEE Production Status</span>
+        <span class="wip-badge ${complete ? "store" : ""}">
+          ${complete ? "Production Completed" : "Production In Progress"}
+        </span>
+        <span style="font-size:12px;color:#64748b;margin-left:8px">
+          ${rows.length} completed production run(s)
+        </span>
+      </div>
+
+      <div class="actual-qty-row">
+        <label>Original Qty</label><div class="qty-badge">${original}</div>
+        <label style="margin-left:12px">Completed OK</label><div class="qty-badge">${ok}</div>
+        <label style="margin-left:12px">Remaining</label><div class="qty-badge">${remaining}</div>
+      </div>
+
+      <div class="process-pills-section">
+        <div class="pills-section-label">Recorded OEE Processes</div>
+        <div class="process-pills-v2">
+          ${processesHtml || '<span style="color:#64748b">No production process recorded</span>'}
+        </div>
+      </div>
+
+      <div class="timeline-section">
+        <div style="padding:15px 20px;border-bottom:1px solid #e2e8f0;font-size:15px;font-weight:800;color:#1e3a5f">
+          <i class="fa fa-history"></i> Production History
+          <span style="font-size:12px;font-weight:500;color:#64748b;margin-left:8px">
+            ${rows.length} valid run(s)
+          </span>
+        </div>
+        <div style="padding:16px 20px">
+          ${productionHtml || '<div style="color:#64748b">No completed active OEE production runs found.</div>'}
+        </div>
+      </div>
+    </section>`;
+}
 function calcRemainingDays(deliveryDate) {
   if (!deliveryDate) return 0;
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -296,7 +486,9 @@ function updateRejectedQty(iIdx) {
   if (!item) return;
   const plannedQty = item.so_qty ?? item.job_card_qty ?? "";
   const actualQty = document.getElementById(`actual_${iIdx}`)?.value || item.actual_qty || item.so_qty || "";
-  const rejectedQty = calculateRejectedQty(plannedQty, actualQty);
+  const rejectedQty =
+    (item.process_timeline || []).some(t => Number(t.stage_qty) > 0)
+      ? "-" : calculateRejectedQty(plannedQty, actualQty);
   const rejectedEl = document.getElementById(`rejected_${iIdx}`);
   if (!rejectedEl) return;
   rejectedEl.textContent = rejectedQty;
@@ -326,6 +518,238 @@ function esc(str) {
 }
 
 // ── Render results ────────────────────────────────────────────────────────────
+
+// NMTG_PQ_PHASE1_SFG_ROUTE_PREVIEW_V1
+// Read-only route selection and quantity preview.
+// No process or quantity movement is submitted here.
+
+function pqRenderSfgRoutePanel(section, item, itemIndex) {
+  const timeline = Array.isArray(item.process_timeline)
+    ? item.process_timeline : [];
+
+  if (timeline.length < 2) return;
+
+  const stages = timeline.map((stage, index) => ({
+    index,
+    name: String(stage.process_name || "").trim(),
+    available:
+      stage.stage_qty === null ||
+      stage.stage_qty === undefined
+        ? null
+        : Number(stage.stage_qty)
+  }));
+
+  const keys = stages.map(s => s.name.toLowerCase());
+
+  const duplicateNames =
+    new Set(keys).size !== keys.length;
+
+  const active = duplicateNames
+    ? []
+    : stages.filter(s =>
+        Number.isSafeInteger(s.available) &&
+        s.available > 0 &&
+        s.index < stages.length - 1
+      );
+
+  const hasLedger = stages.some(
+    s => s.available !== null
+  );
+
+  const panel = document.createElement("section");
+
+  panel.className = "pq-sfg-route-panel";
+  panel.setAttribute(
+    "aria-label",
+    "Partial quantity route preview"
+  );
+
+  const stock = stages.filter(s =>
+    Number.isSafeInteger(s.available) &&
+    s.available > 0
+  );
+
+  const stockHtml = stock.map(s =>
+    `<span class="pq-sfg-stock">` +
+      `${esc(s.name)}: ` +
+      `<strong>${s.available} Nos.</strong>` +
+    `</span>`
+  ).join("");
+
+  const radioName =
+    "pq-sfg-source-" + Number(itemIndex);
+
+  const choicesHtml = active.map((s, index) =>
+    `<label class="pq-sfg-route-choice">` +
+      `<input type="radio" name="${radioName}" ` +
+      `value="${s.index}" ` +
+      `${index === 0 ? "checked" : ""}>` +
+      `<span>` +
+        `<strong>Route ${index + 1}</strong> - ` +
+        `${esc(s.name)} ` +
+        `(${s.available} Nos. available)` +
+        `<small>Next: ` +
+          `${esc(stages[s.index + 1].name)}` +
+        `</small>` +
+      `</span>` +
+    `</label>`
+  ).join("");
+
+  const warning = duplicateNames
+    ? "Duplicate process names were found. Route selection needs review."
+    : !hasLedger
+    ? "No stage quantity ledger is available for this Job Card item yet."
+    : !active.length
+    ? "No transferable stage quantity is currently available."
+    : "";
+
+  panel.innerHTML = `
+    <div class="pq-sfg-heading">
+      <div>
+        <strong>
+          <i class="fa fa-random" aria-hidden="true"></i>
+          Partial Quantity Routes
+        </strong>
+        <span>
+          Source-stage selection and quantity preview
+        </span>
+      </div>
+      <span class="pq-sfg-preview-tag">
+        PREVIEW ONLY
+      </span>
+    </div>
+
+    <div class="pq-sfg-inventory">
+      ${stockHtml ||
+        '<span>No recorded positive stage balance</span>'}
+    </div>
+
+    ${warning
+      ? `<p class="pq-sfg-warning">${esc(warning)}</p>`
+      : `
+        <div class="pq-sfg-controls">
+          <fieldset class="pq-sfg-routes">
+            <legend>Select source route</legend>
+            ${choicesHtml}
+          </fieldset>
+
+          <div class="pq-sfg-quantity">
+            <label for="pq-move-qty-${itemIndex}">
+              Quantity to advance (Nos.)
+            </label>
+
+            <input
+              id="pq-move-qty-${itemIndex}"
+              type="number"
+              min="1"
+              step="1"
+              inputmode="numeric"
+              placeholder="Enter quantity to preview"
+            >
+
+            <div
+              class="pq-sfg-preview-result"
+              role="status"
+              aria-live="polite"
+            >
+              Select a route and enter quantity to preview
+              the split.
+            </div>
+          </div>
+        </div>
+      `
+    }
+
+    <p class="pq-sfg-safety-note">
+      <i class="fa fa-info-circle"
+         aria-hidden="true"></i>
+      Read-only preview. No quantity or process status
+      is saved here.
+    </p>
+  `;
+
+  const anchor = section.querySelector(
+    `[id="timeline-section-${itemIndex}"]`
+  );
+
+  if (anchor) {
+    section.insertBefore(panel, anchor);
+  } else {
+    section.appendChild(panel);
+  }
+
+  if (!active.length) return;
+
+  const qtyInput = panel.querySelector(
+    ".pq-sfg-quantity input"
+  );
+
+  const message = panel.querySelector(
+    ".pq-sfg-preview-result"
+  );
+
+  const update = () => {
+    const selected = panel.querySelector(
+      `input[name="${radioName}"]:checked`
+    );
+
+    const source = selected &&
+      stages[Number(selected.value)];
+
+    if (!source) return;
+
+    qtyInput.max = String(source.available);
+
+    const raw = qtyInput.value.trim();
+
+    if (!raw) {
+      message.textContent =
+        "Enter a quantity from 1 to " +
+        source.available + ".";
+      return;
+    }
+
+    const qty = Number(raw);
+
+    if (
+      !Number.isSafeInteger(qty) ||
+      qty < 1 ||
+      qty > source.available
+    ) {
+      message.textContent =
+        "Invalid quantity. Maximum available here: " +
+        source.available + " Nos.";
+      return;
+    }
+
+    const target = stages[source.index + 1];
+
+    const targetBefore =
+      Number.isSafeInteger(target.available)
+        ? target.available
+        : 0;
+
+    message.textContent =
+      "Preview: " +
+      source.name + " keeps " +
+      (source.available - qty) +
+      " Nos.; " +
+      target.name + " receives " +
+      qty + " Nos. (total there: " +
+      (targetBefore + qty) + ").";
+  };
+
+  panel.querySelectorAll(
+    `input[name="${radioName}"]`
+  ).forEach(radio =>
+    radio.addEventListener("change", update)
+  );
+
+  qtyInput.addEventListener("input", update);
+  update();
+}
+
+
 function renderResults(data) {
   document.getElementById("placeholder").style.display = "none";
   document.getElementById("results-section").style.display = "block";
@@ -405,6 +829,8 @@ function renderResults(data) {
         tl &&
         tl.stage_qty !== null &&
         tl.stage_qty !== undefined;
+      const pqHasStock = hasStageQty && Number(tl.stage_qty) > 0;
+      if (pqHasStock && !isStore && !isSubcontract) state = "current";
 
       const qtyBadge = hasStageQty
         ? `<span class="pill-stage-qty"
@@ -507,7 +933,9 @@ function renderResults(data) {
 
     const plannedQtyValue = item.so_qty || item.job_card_qty || "-";
     const actualQtyValue = item.actual_qty ?? "-";
-    const rejectedQtyValue = calculateRejectedQty(plannedQtyValue, actualQtyValue);
+    const rejectedQtyValue =
+      (item.process_timeline || []).some(t => Number(t.stage_qty) > 0)
+        ? "-" : calculateRejectedQty(plannedQtyValue, actualQtyValue);
     const rejectedQtyClass = getRejectedQtyClass(rejectedQtyValue);
     const canEditCurrentProcess = !IS_OPERATOR_READ_ONLY && canEditProcess(item.wip_status);
 
@@ -1131,14 +1559,35 @@ function openStageModal(pillEl) {
   const itemName = decodeURIComponent(pillEl.dataset.item);
   const isSubcontract = pillEl.dataset.subcontract === "1";
   const item = currentData?.items?.[iIdx] || {};
-  const wipIdx = item.wip_process_index ?? -1;
+  const stageBalance = (item.process_timeline || []).find(t =>
+    String(t.process_name || "").trim().toLowerCase() === clickedProc.trim().toLowerCase()
+  );
+  // NMTG_PQ10B_GENERAL_FIRST_SPLIT_V1
+  const pqNoStageLedger = (item.process_timeline || []).every(s =>
+    s.stage_qty === null || s.stage_qty === undefined
+  );
+
+  const pqFirstSplit =
+    pqNoStageLedger &&
+    Number(item.pq_bootstrap_qty) > 0 &&
+    clickedProc.trim().toLowerCase() ===
+      String(item.wip_status || "").trim().toLowerCase();
+
+  const pqSelectedStage =
+    !isSubcontract &&
+    !isStoreProcess(clickedProc) &&
+    (Number(stageBalance?.stage_qty) > 0 || pqFirstSplit);
+
+  const wipIdx = pqSelectedStage
+    ? clickedPIdx
+    : (item.wip_process_index ?? -1);
 
   // ── Supervisor process-access pre-check ────────────────────────────────
   // Block before opening any modal if this supervisor doesn't manage the
   // CURRENT stage (the one being moved out of), instead of letting them
   // click through both modals and only fail at the final confirm step.
   if (Array.isArray(window.myAccessibleProcesses)) {
-    const currentWip = (item.wip_status || "").trim().toLowerCase();
+    const currentWip = (pqSelectedStage ? clickedProc : (item.wip_status || "")).trim().toLowerCase();
     const hasAccess = window.myAccessibleProcesses.some(
       p => p.trim().toLowerCase() === currentWip
     );
@@ -1211,7 +1660,7 @@ function openStageModal(pillEl) {
   }
   const nextLeadDays = nextTimelineRow?.lead_days || currentTimelineRow?.lead_days || 1;
   const wipBadge = document.getElementById(`wip - badge - ${iIdx}`);
-  const currentWIP = item.wip_status || "Pending";
+  const currentWIP = pqSelectedStage ? clickedProc : (item.wip_status || "Pending");
 
   pendingChange = {
     jcNo,
@@ -1271,10 +1720,267 @@ function openStageModal(pillEl) {
 
   updateRejReworkSection();
   if (typeof showRmReasonIfNeeded === "function") showRmReasonIfNeeded(nextStageName);
+  // NMTG_PQ09_GENERAL_SFG_QUANTITY_ROUTING_V1
+  // Radio choices are LIVE source-stage balances, not hard-coded JCs.
+  document.getElementById("pq07c-source-route")?.remove();
+  const availableRoutes = (item.process_timeline || [])
+    .map((s, idx) => ({
+      name: String(s.process_name || "").trim(),
+      qty: pqNoStageLedger && pqFirstSplit && idx === clickedPIdx
+        ? Number(item.pq_bootstrap_qty)
+        : Number(s.stage_qty),
+      index: idx,
+      subcontract: !!s.is_subcontract
+    }))
+    .filter(s => s.qty > 0 && Number.isSafeInteger(s.qty) &&
+      s.index < (item.process_timeline || []).length - 1 &&
+      !s.subcontract && !isStoreProcess(s.name) && canEditProcess(s.name));
+
+  if (pqSelectedStage && availableRoutes.length) {
+    const input = document.getElementById("modal-actual-qty");
+    if (!input?.parentElement) {
+      showToast("Stage Actual Qty control is missing", "error");
+      pendingChange = null;
+      return;
+    }
+    const group = document.createElement("div");
+    group.id = "pq07c-source-route";
+    group.style.cssText = "grid-column:1 / -1;flex:0 0 100%;width:100%;box-sizing:border-box;padding:14px 16px;margin:10px 0;background:#f0f7ff;border:1px solid #bfdbfe;border-radius:10px";
+    const title = document.createElement("strong");
+    title.textContent = "Select source route (available quantity)";
+    title.style.cssText = "display:block;font-size:12px;margin-bottom:8px";
+    group.appendChild(title);
+
+    const useRoute = (s) => {
+      const next = item.process_timeline?.[s.index + 1];
+      if (!next?.process_name) return;
+      pendingChange.currentStage = s.name;
+      pendingChange.newStage = String(next.process_name).trim();
+      pendingChange.pqSfg = true;
+      pendingChange.pqSourceAvailable = s.qty;
+      pendingChange.pqRequestId = null;
+      document.getElementById("modal-current-process").textContent = s.name;
+      document.getElementById("modal-next-process").textContent = pendingChange.newStage;
+      input.value = "";
+      input.min = "1";
+      input.max = String(s.qty);
+      input.step = "1";
+      document.getElementById("modal-note").textContent =
+        s.qty + " Nos. available at " + s.name + ". Enter quantity to advance.";
+      const lead = document.getElementById("modal-lead-days");
+      if (lead) lead.value = Number(next.lead_days || 1);
+    };
+    availableRoutes.forEach(s => {
+      const next = item.process_timeline?.[s.index + 1];
+      if (!next) return;
+      const label = document.createElement("label");
+      label.style.cssText = "display:flex;align-items:center;gap:12px;padding:10px 12px;margin-top:6px;font-size:13px;line-height:1.5;cursor:pointer;background:#fff;border:1px solid #dbeafe;border-radius:8px;min-width:0";
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "pq-sfg-source";
+      radio.value = s.name;
+      radio.checked = s.index === clickedPIdx;
+      radio.addEventListener("change", () => { if (radio.checked) useRoute(s); });
+      const name = document.createElement("span");
+      name.textContent = s.name + " (" + s.qty + " Nos.) -> " + next.process_name;
+      label.append(radio, name);
+      group.append(label);
+    });
+    input.parentElement.insertAdjacentElement("afterend", group);
+    const selected = availableRoutes.find(s => s.index === clickedPIdx) || availableRoutes[0];
+    const radio = [...group.querySelectorAll('input[type="radio"]')]
+      .find(el => el.value === selected.name);
+    if (radio) radio.checked = true;
+    useRoute(selected);
+  }
   document.getElementById("stage-modal").classList.add("open");
+  requestAnimationFrame(pq13FitStageModal);
+requestAnimationFrame(applyStageModalViewportFix);
+}
+function applyStageModalViewportFix() {
+  const modal = document.getElementById("stage-modal");
+  if (!modal) return;
+
+  const panel =
+    modal.querySelector(".modal-content") ||
+    modal.querySelector(".stage-modal-content") ||
+    modal.firstElementChild;
+
+  if (!panel) return;
+
+  // Overlay behavior
+  modal.style.alignItems = "flex-start";
+  modal.style.justifyContent = "center";
+  modal.style.overflowY = "auto";
+  modal.style.padding = "16px 0";
+
+  // Main modal panel should fit inside screen
+  panel.style.width = "min(96vw, 760px)";
+  panel.style.maxHeight = "calc(100vh - 32px)";
+  panel.style.margin = "0 auto";
+  panel.style.display = "flex";
+  panel.style.flexDirection = "column";
+  panel.style.overflow = "hidden";
+  panel.style.boxSizing = "border-box";
+
+  // Find action row containing Cancel + Confirm
+  const buttons = [...panel.querySelectorAll("button")];
+  const confirmBtn = buttons.find((b) =>
+    /confirm/i.test((b.textContent || "").trim())
+  );
+  const cancelBtn = buttons.find((b) =>
+    /cancel/i.test((b.textContent || "").trim())
+  );
+
+  let actionRow = null;
+  if (
+    confirmBtn &&
+    cancelBtn &&
+    confirmBtn.parentElement &&
+    confirmBtn.parentElement === cancelBtn.parentElement
+  ) {
+    actionRow = confirmBtn.parentElement;
+  } else if (confirmBtn?.parentElement) {
+    actionRow = confirmBtn.parentElement;
+  }
+
+  // Make middle portion scrollable only once
+  let scrollArea = panel.querySelector('[data-stage-scroll-area="1"]');
+
+  if (!scrollArea) {
+    scrollArea = document.createElement("div");
+    scrollArea.setAttribute("data-stage-scroll-area", "1");
+    scrollArea.style.flex = "1 1 auto";
+    scrollArea.style.overflowY = "auto";
+    scrollArea.style.minHeight = "0";
+    scrollArea.style.paddingRight = "4px";
+    scrollArea.style.boxSizing = "border-box";
+
+    const children = [...panel.children];
+
+    if (actionRow && children.includes(actionRow)) {
+      const footerIndex = children.indexOf(actionRow);
+
+      // keep first child as header/title area outside scroll if possible
+      const startIndex = children.length > 1 ? 1 : 0;
+      const moveNodes = children.slice(startIndex, footerIndex);
+
+      moveNodes.forEach((node) => scrollArea.appendChild(node));
+      panel.insertBefore(scrollArea, actionRow);
+    } else {
+      // fallback: move everything except first child into scroll area
+      const startIndex = children.length > 1 ? 1 : 0;
+      const moveNodes = children.slice(startIndex);
+      moveNodes.forEach((node) => scrollArea.appendChild(node));
+      panel.appendChild(scrollArea);
+    }
+  }
+
+  // Sticky footer so buttons are always visible
+  if (actionRow) {
+    actionRow.style.position = "sticky";
+    actionRow.style.bottom = "0";
+    actionRow.style.zIndex = "10";
+    actionRow.style.background = "#fff";
+    actionRow.style.borderTop = "1px solid #e5e7eb";
+    actionRow.style.padding = "12px 0 0";
+    actionRow.style.marginTop = "12px";
+  }
+}
+// NMTG_PQ13_SCROLL_FREE_MODAL_V1
+// UI-only sizing. No movement or quantity logic is modified.
+function pq13FitStageModal() {
+  const modal = document.getElementById("stage-modal");
+  const confirm = document.getElementById("modal-confirm-btn");
+
+  if (!modal || !confirm || !modal.contains(confirm)) return;
+  if (!modal.classList.contains("open")) return;
+
+  // Locate the existing modal panel without moving DOM elements.
+  let panel = confirm;
+  while (panel.parentElement && panel.parentElement !== modal) {
+    panel = panel.parentElement;
+  }
+
+  if (panel.parentElement !== modal) return;
+
+  // Wider, more balanced desktop layout.
+  modal.style.alignItems = "flex-start";
+  modal.style.justifyContent = "center";
+  modal.style.overflowX = "hidden";
+  modal.style.overflowY = "hidden";
+
+  panel.style.width = "min(760px, calc(100vw - 32px))";
+  panel.style.maxWidth = "calc(100vw - 32px)";
+  panel.style.boxSizing = "border-box";
+  panel.style.maxHeight = "none";
+  panel.style.overflow = "visible";
+  panel.style.margin = "10px auto 0";
+  panel.style.transform = "none";
+  panel.style.transformOrigin = "top center";
+
+  // Keep the radio options organized in the same existing modal.
+  const routes = document.getElementById("pq07c-source-route");
+  if (routes) {
+    const options = [
+      ...routes.querySelectorAll('label:has(input[type="radio"])')
+    ];
+
+    routes.style.display = "grid";
+    routes.style.gridTemplateColumns =
+      options.length > 1
+        ? "repeat(2, minmax(0, 1fr))"
+        : "minmax(0, 1fr)";
+    routes.style.gap = "8px";
+    routes.style.width = "100%";
+    routes.style.boxSizing = "border-box";
+    routes.style.padding = "12px 14px";
+    routes.style.margin = "8px 0";
+
+    const title = routes.querySelector("strong");
+    if (title) {
+      title.style.gridColumn = "1 / -1";
+      title.style.marginBottom = "0";
+    }
+
+    options.forEach(option => {
+      option.style.marginTop = "0";
+      option.style.minWidth = "0";
+      option.style.padding = "9px 11px";
+      option.style.alignItems = "center";
+    });
+  }
+
+  // Fit the complete modal inside the screen without scrollbars.
+  // Scaling is applied only when natural height exceeds the viewport.
+  const availableHeight = Math.max(240, window.innerHeight - 24);
+  const naturalHeight = Math.max(
+    panel.scrollHeight,
+    panel.getBoundingClientRect().height
+  );
+
+  const scale = naturalHeight > availableHeight
+    ? Math.min(1, availableHeight / naturalHeight)
+    : 1;
+
+  panel.style.transform =
+    scale < 1 ? `scale(${scale})` : "none";
+
+  // Scaling changes the visual width, not the form's contents.
+  // Keep the modal horizontally centered.
+  panel.style.marginLeft = "auto";
+  panel.style.marginRight = "auto";
 }
 
+window.addEventListener("resize", () => {
+  const modal = document.getElementById("stage-modal");
+  if (modal?.classList.contains("open")) {
+    requestAnimationFrame(pq13FitStageModal);
+  }
+});
+
 function closeStageModal() {
+  document.getElementById("pq07c-source-route")?.remove();
   document.getElementById("stage-modal").classList.remove("open");
   pendingChange = null;
   const stageRemarkEl = document.getElementById("modal-stage-remark");
@@ -1592,6 +2298,57 @@ async function proceedStageChange() {
   // ── IMPORTANT LOGIC ───────────────────────────────────────────
   // If checkbox is checked, next process must go to subcontract first.
   // This must run BEFORE current subcontract complete logic.
+  // NMTG_PQ10B_GENERAL_FIRST_SPLIT_V1_GUARD
+  if (
+    !pendingChange?.pqSfg &&
+    !sendToSubcontract &&
+    !isSubcontract
+  ) {
+    const entered = Number(
+      document.getElementById("modal-actual-qty")?.value
+    );
+
+    const planned = Number(
+      document.getElementById("modal-planned-qty")?.value
+    );
+
+    if (
+      Number.isFinite(entered) &&
+      Number.isFinite(planned) &&
+      entered > 0 &&
+      entered < planned
+    ) {
+      showToast(
+        "Partial Qty requires source-route selection. " +
+        "Refresh JC. No full-stage movement sent.",
+        "error"
+      );
+      return;
+    }
+  }
+
+  // NMTG_PQ09_GENERAL_SFG_QUANTITY_ROUTING_V1_GUARD
+  if (pendingChange?.pqSfg) {
+    const checked = document.querySelector('input[name="pq-sfg-source"]:checked');
+    const value = document.getElementById("modal-actual-qty")?.value.trim() || "";
+    const amount = Number(value);
+    if (sendToSubcontract || isSubcontract) {
+      showToast("Partial quantities must use the normal Stage Advancement path.", "error");
+      return;
+    }
+    if (
+      !checked || checked.value !== pendingChange.currentStage ||
+      !/^\d+$/.test(value) || !Number.isSafeInteger(amount) || amount < 1 ||
+      amount > Number(pendingChange.pqSourceAvailable)
+    ) {
+      showToast("Enter a whole Actual Qty within this route's available balance.", "error");
+      return;
+    }
+    if (pendingChange.pqSaving) return;
+    pendingChange.pqRequestId = pendingChange.pqRequestId ||
+      String(Date.now() * 1000 + Math.floor(Math.random() * 1000));
+  }
+
   if (sendToSubcontract) {
     if (!vendorName) {
       showToast("Please enter vendor name for subcontracting", "error");
@@ -1671,6 +2428,7 @@ async function proceedStageChange() {
   const reworkRemarks = "";
 
   try {
+    if (pendingChange?.pqSfg) pendingChange.pqSaving = true;
     const modalActualQtyValue =
       document.getElementById("modal-actual-qty")?.value || null;
 
@@ -1689,6 +2447,11 @@ async function proceedStageChange() {
         rework_qty: reworkQty,
         rework_remarks: reworkRemarks,
         stage_remark: stageRemark,
+        ...(pendingChange?.pqSfg ? {
+          pq_sfg_partial: true,
+          source_process: pendingChange.currentStage,
+          pq_request_id: pendingChange.pqRequestId
+        } : {}),
         rm_hold_reason: document.getElementById("rm-hold-reason-value")?.value || null
       })
     });
@@ -1702,13 +2465,15 @@ async function proceedStageChange() {
       if (rejectedQty > 0) msg += ` | ${rejectedQty} rejected`;
       if (reworkQty > 0) msg += ` | ${reworkQty} sent for rework`;
 
-      showToast(msg, "success");
+      showToast(data.pq_sfg_movement_saved ? data.message : msg, "success");
       fetchJobCard();
     } else {
       showToast(data.error || "Update failed", "error");
     }
   } catch (e) {
     showToast("Server error — is Flask running?", "error");
+  } finally {
+    if (pendingChange?.pqSfg) pendingChange.pqSaving = false;
   }
 }
 
@@ -5988,7 +6753,7 @@ operatorRenderCompletedReviewV1 =
               operatorNumber(card.id, 0);
 
             const canUndo =
-              Boolean(card.can_undo) &&
+              false && /* OEE_OPERATOR_UNDO_REMOVED_V1 */ Boolean(card.can_undo) &&
               completionId > 0;
 
             const undoButton = canUndo
@@ -12148,4 +12913,645 @@ window.oeeZoneRenderMachineSelectionV1 =
    OEE_ZONE_MACHINE_CLICK_FIX_V4_END
    ========================================================== */
 
+/* SUBCONTRACTOR_DROPDOWN_PAGE3_V3 */
+(function () {
+  "use strict";
 
+  const OTHER = "__other__";
+  let records = [];
+  let selectedId = "";
+  let loaded = false;
+  let loading = false;
+  let open = false;
+
+  const input = document.getElementById("modal-vendor-name");
+  const modal = document.getElementById("stage-modal");
+
+  if (!input || !modal) return;
+
+  const originalDisplay = input.style.display;
+  input.style.display = "none";
+  input.readOnly = true;
+  input.tabIndex = -1;
+
+  const style = document.createElement("style");
+  style.textContent = `
+    .nmtg-sc-control.p-select {
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      width:100%;
+      min-height:34px;
+      padding:0;
+      gap:0;
+      border:1px solid #cbd5e1;
+      border-radius:6px;
+      background:#fff;
+      color:#334155;
+      font:inherit;
+      font-size:12.5px;
+      font-weight:600;
+      text-align:left;
+      box-sizing:border-box;
+      cursor:pointer;
+      transition:border-color .15s,box-shadow .15s;
+    }
+    .nmtg-sc-control.p-select:hover {
+      border-color:#94a3b8;
+    }
+    .nmtg-sc-control.p-select.open {
+      border-color:#10b981;
+      box-shadow:0 0 0 1px #10b981;
+    }
+    .nmtg-sc-control > span:first-child {
+      display:block;
+      padding:7px 10px;
+      flex:1;
+      min-width:0;
+      overflow:hidden;
+      text-overflow:ellipsis;
+      white-space:nowrap;
+    }
+    .nmtg-sc-control .sc-placeholder {
+      color:#94a3b8;
+      font-weight:400;
+    }
+    .nmtg-sc-actions {
+      display:flex;
+      align-items:center;
+      gap:8px;
+      color:#94a3b8;
+      flex-shrink:0;
+      padding:0 10px 0 4px;
+    }
+    .nmtg-sc-clear {
+      border:0;
+      background:transparent;
+      color:#94a3b8;
+      font-size:19px;
+      cursor:pointer;
+      padding:0 3px;
+      line-height:1;
+    }
+    .nmtg-sc-panel.p-select-overlay {
+      position:fixed;
+      z-index:10060;
+      display:none;
+      flex-direction:column;
+      gap:0;
+      box-sizing:border-box;
+      padding:5px;
+      border:1px solid #e2e8f0;
+      border-radius:6px;
+      background:#fff;
+      color:#334155;
+      box-shadow:0 4px 6px -1px rgba(0,0,0,.10),
+                 0 2px 4px -2px rgba(0,0,0,.10);
+      overflow:hidden;
+    }
+    .nmtg-sc-panel.p-select-overlay.open {
+      display:flex;
+    }
+    .nmtg-sc-search-wrap {
+      position:relative;
+      flex-shrink:0;
+      padding:3px;
+    }
+    .nmtg-sc-search.p-select-filter {
+      display:block;
+      width:100%;
+      height:34px;
+      padding:6px 35px 6px 10px;
+      box-sizing:border-box;
+      border:1px solid #cbd5e1;
+      border-radius:6px;
+      outline:none;
+      background:#fff;
+      color:#334155;
+      font:inherit;
+      font-size:12.5px;
+    }
+    .nmtg-sc-search.p-select-filter:focus {
+      border-color:#10b981;
+    }
+    .nmtg-sc-search-icon {
+      position:absolute;
+      right:14px;
+      top:10px;
+      color:#94a3b8;
+      font-size:14px;
+      pointer-events:none;
+    }
+    .nmtg-sc-list {
+      flex:1;
+      min-height:0;
+      overflow-y:auto;
+      overscroll-behavior:contain;
+      padding:3px;
+    }
+    .nmtg-sc-option.p-select-option {
+      display:block;
+      width:100%;
+      margin:1px 0;
+      padding:8px 12px;
+      border:0;
+      border-radius:4px;
+      background:transparent;
+      color:#334155;
+      font:inherit;
+      font-size:12.5px;
+      font-weight:600;
+      text-align:left;
+      cursor:pointer;
+      overflow-wrap:anywhere;
+    }
+    .nmtg-sc-option.p-select-option:hover,
+    .nmtg-sc-option.p-select-option:focus {
+      background:#f1f5f9;
+      outline:none;
+    }
+    .nmtg-sc-option.p-select-option.selected {
+      background:#d1fae5;
+      color:#065f46;
+    }
+    .nmtg-sc-option.p-select-option.other {
+      margin-top:5px;
+      border-top:1px solid #e2e8f0;
+      border-radius:0;
+      color:#2563eb;
+    }
+    .nmtg-sc-empty {
+      padding:10px;
+      color:#64748b;
+      font-size:12.5px;
+    }
+    .nmtg-sc-add {
+      display:none;
+      flex-direction:column;
+      gap:7px;
+      flex-shrink:0;
+      padding:8px 4px 3px;
+      border-top:1px solid #e2e8f0;
+    }
+    .nmtg-sc-add.visible {
+      display:flex;
+    }
+    .nmtg-sc-new {
+      width:100%;
+      height:34px;
+      padding:6px 10px;
+      box-sizing:border-box;
+      border:1px solid #cbd5e1;
+      border-radius:6px;
+      font:inherit;
+      font-size:12.5px;
+    }
+    .nmtg-sc-save {
+      padding:8px 10px;
+      border:0;
+      border-radius:6px;
+      background:#2563eb;
+      color:#fff;
+      font:inherit;
+      font-size:12.5px;
+      font-weight:600;
+      cursor:pointer;
+    }
+    .nmtg-sc-save:disabled {
+      opacity:.6;
+      cursor:wait;
+    }
+  `;
+  document.head.appendChild(style);
+
+  const wrapper = document.createElement("div");
+  wrapper.style.width = "100%";
+
+  const control = document.createElement("div");
+  control.tabIndex = 0;
+  control.setAttribute("role", "button");
+  control.className = "nmtg-sc-control p-select";
+  control.setAttribute("aria-label", "Choose subcontractor");
+  control.setAttribute("aria-haspopup", "listbox");
+  control.setAttribute("aria-expanded", "false");
+
+  const text = document.createElement("span");
+  text.className = "sc-placeholder";
+  text.textContent = "Select Subcontractor";
+
+  const actions = document.createElement("span");
+  actions.className = "nmtg-sc-actions";
+
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "nmtg-sc-clear";
+  clear.textContent = "\u00d7";
+  clear.title = "Clear selection";
+  clear.setAttribute("aria-label", "Clear subcontractor");
+  clear.style.display = "none";
+
+  const arrow = document.createElement("span");
+  arrow.textContent = "\u2304";
+  arrow.style.fontSize = "22px";
+  arrow.style.lineHeight = "16px";
+
+  actions.append(clear, arrow);
+  control.append(text, actions);
+  wrapper.appendChild(control);
+  input.insertAdjacentElement("afterend", wrapper);
+
+  const panel = document.createElement("div");
+  panel.className = "nmtg-sc-panel p-select-overlay";
+
+  const searchWrap = document.createElement("div");
+  searchWrap.className = "nmtg-sc-search-wrap";
+
+  const search = document.createElement("input");
+  search.type = "search";
+  search.className = "nmtg-sc-search p-select-filter";
+  search.placeholder = "Search subcontractor...";
+  search.setAttribute("aria-label", "Search subcontractors");
+
+  const searchIcon = document.createElement("span");
+  searchIcon.className = "nmtg-sc-search-icon";
+  searchIcon.textContent = "\u2315";
+
+  searchWrap.append(search, searchIcon);
+
+  const list = document.createElement("div");
+  list.className = "nmtg-sc-list";
+  list.setAttribute("role", "listbox");
+
+  const addBox = document.createElement("div");
+  addBox.className = "nmtg-sc-add";
+
+  const newName = document.createElement("input");
+  newName.type = "text";
+  newName.className = "nmtg-sc-new";
+  newName.maxLength = 255;
+  newName.placeholder = "Enter new subcontractor name";
+
+  const addButton = document.createElement("button");
+  addButton.type = "button";
+  addButton.className = "nmtg-sc-save";
+  addButton.textContent = "Add New Subcontractor";
+
+  addBox.append(newName, addButton);
+  panel.append(searchWrap, list, addBox);
+  document.body.appendChild(panel);
+
+  function notify(message, type) {
+    if (typeof showToast === "function") {
+      showToast(message, type || "info");
+    } else {
+      console.log(message);
+    }
+  }
+
+  function normalize(value) {
+    return String(value || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+  }
+
+  function updateControl() {
+    const found = records.find(
+      item => String(item.id) === selectedId
+    );
+
+    const value = found ? found.subcontractor_name : "";
+
+    input.value = value;
+    input.dispatchEvent(
+      new Event("change", { bubbles:true })
+    );
+
+    text.textContent = value || "Select Subcontractor";
+    text.classList.toggle("sc-placeholder", !value);
+    clear.style.display = value ? "" : "none";
+  }
+
+  function selectRecord(id) {
+    selectedId = String(id);
+    updateControl();
+    closePanel();
+  }
+
+  function option(label, value, extraClass) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className =
+      "nmtg-sc-option" + (extraClass ? " " + extraClass : "");
+    button.textContent = label;
+    button.classList.add("p-select-option");
+    button.setAttribute("role", "option");
+
+    if (String(value) === selectedId) {
+      button.classList.add("selected");
+      button.setAttribute("aria-selected", "true");
+    }
+
+    button.addEventListener("click", function () {
+      if (value === OTHER) {
+        addBox.classList.add("visible");
+        requestAnimationFrame(() => {
+          positionPanel();
+          newName.focus();
+        });
+      } else {
+        selectRecord(value);
+      }
+    });
+
+    return button;
+  }
+
+  function renderList() {
+    list.replaceChildren();
+
+    const query = normalize(search.value);
+    const filtered = records.filter(item =>
+      normalize(item.subcontractor_name).includes(query)
+    );
+
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "nmtg-sc-empty";
+      empty.textContent = loading
+        ? "Loading subcontractors..."
+        : "No matching subcontractor";
+      list.appendChild(empty);
+    }
+
+    filtered.forEach(item => {
+      list.appendChild(option(
+        item.subcontractor_name,
+        item.id
+      ));
+    });
+
+    list.appendChild(option(
+      "+ Other - Add New Subcontractor",
+      OTHER,
+      "other"
+    ));
+  }
+
+  function positionPanel() {
+    if (!open) return;
+
+    const rect = control.getBoundingClientRect();
+    const gap = 4;
+    const margin = 8;
+
+    const availableBelow =
+      Math.max(0, window.innerHeight - rect.bottom - margin - gap);
+
+    const availableAbove =
+      Math.max(0, rect.top - margin - gap);
+
+    const desiredHeight = addBox.classList.contains("visible")
+      ? 265
+      : 215;
+
+    const openAbove =
+      availableBelow < 150 &&
+      availableAbove > availableBelow;
+
+    const available = openAbove
+      ? availableAbove
+      : availableBelow;
+
+    const height = Math.max(
+      65,
+      Math.min(desiredHeight, available)
+    );
+
+    const width = Math.min(
+      rect.width,
+      window.innerWidth - 2 * margin
+    );
+
+    const left = Math.max(
+      margin,
+      Math.min(rect.left, window.innerWidth - width - margin)
+    );
+
+    let top = openAbove
+      ? rect.top - height - gap
+      : rect.bottom + gap;
+
+    top = Math.max(
+      margin,
+      Math.min(top, window.innerHeight - height - margin)
+    );
+
+    panel.style.width = width + "px";
+    panel.style.height = height + "px";
+    panel.style.maxHeight = height + "px";
+    panel.style.left = left + "px";
+    panel.style.top = top + "px";
+    panel.style.bottom = "auto";
+  }
+
+  function closePanel() {
+    open = false;
+    panel.classList.remove("open");
+    control.classList.remove("open");
+    control.setAttribute("aria-expanded", "false");
+    addBox.classList.remove("visible");
+    search.value = "";
+    newName.value = "";
+  }
+
+  function openPanel() {
+    if (open) {
+      closePanel();
+      return;
+    }
+
+    open = true;
+    panel.classList.add("open");
+    control.classList.add("open");
+    control.setAttribute("aria-expanded", "true");
+    addBox.classList.remove("visible");
+    search.value = "";
+    renderList();
+    positionPanel();
+    search.focus();
+
+    loadRecords();
+  }
+
+  async function loadRecords() {
+    if (loading) return;
+    loading = true;
+
+    try {
+      const response = await fetch("/api/subcontractors");
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Failed to load subcontractors");
+      }
+
+      records = (data.subcontractors || []).slice().sort(
+        (a, b) =>
+          a.subcontractor_name.localeCompare(
+            b.subcontractor_name
+          )
+      );
+      loaded = true;
+      updateControl();
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      loading = false;
+      if (open) renderList();
+    }
+  }
+
+  control.addEventListener("click", function (event) {
+    if (event.target === clear) return;
+    openPanel();
+  });
+
+  control.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openPanel();
+    }
+  });
+
+  clear.addEventListener("click", function (event) {
+    event.stopPropagation();
+    selectedId = "";
+    updateControl();
+    closePanel();
+  });
+
+  search.addEventListener("input", function () {
+    addBox.classList.remove("visible");
+    renderList();
+  });
+
+  search.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      closePanel();
+      control.focus();
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const first = list.querySelector(
+        ".nmtg-sc-option:not(.other)"
+      );
+      if (first) first.click();
+    }
+  });
+
+  addButton.addEventListener("click", async function () {
+    const name = newName.value.trim();
+
+    if (!name) {
+      notify("Enter subcontractor name", "error");
+      newName.focus();
+      return;
+    }
+
+    addButton.disabled = true;
+    addButton.textContent = "Saving...";
+
+    try {
+      const response = await fetch("/api/subcontractors", {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({subcontractor_name:name})
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Unable to add subcontractor");
+      }
+
+      const item = data.subcontractor;
+
+      if (!item || !item.is_active) {
+        throw new Error("Subcontractor is inactive or unavailable");
+      }
+
+      if (!records.some(row => String(row.id) === String(item.id))) {
+        records.push(item);
+        records.sort((a, b) =>
+          a.subcontractor_name.localeCompare(
+            b.subcontractor_name
+          )
+        );
+      }
+
+      selectRecord(item.id);
+      notify(
+        data.created
+          ? "New subcontractor added successfully"
+          : "Existing subcontractor selected",
+        "success"
+      );
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      addButton.disabled = false;
+      addButton.textContent = "Add New Subcontractor";
+    }
+  });
+
+  document.addEventListener("pointerdown", function (event) {
+    if (
+      open &&
+      !panel.contains(event.target) &&
+      !control.contains(event.target)
+    ) {
+      closePanel();
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (open && event.key === "Escape") closePanel();
+  });
+
+  window.addEventListener("resize", positionPanel);
+  window.addEventListener("scroll", positionPanel, true);
+
+  let wasModalOpen = modal.classList.contains("open");
+
+  const observer = new MutationObserver(function () {
+    const isModalOpen = modal.classList.contains("open");
+
+    if (isModalOpen && !wasModalOpen) {
+      selectedId = "";
+      input.value = "";
+      updateControl();
+      closePanel();
+      loadRecords();
+    }
+
+    if (!isModalOpen && wasModalOpen) {
+      closePanel();
+    }
+
+    wasModalOpen = isModalOpen;
+  });
+
+  observer.observe(modal, {
+    attributes:true,
+    attributeFilter:["class"]
+  });
+
+  loadRecords();
+})();
+/* END_SUBCONTRACTOR_DROPDOWN_PAGE3_V3 */
+window.addEventListener("resize", () => {
+  const modal = document.getElementById("stage-modal");
+  if (modal?.classList.contains("open")) {
+    applyStageModalViewportFix();
+  }
+});

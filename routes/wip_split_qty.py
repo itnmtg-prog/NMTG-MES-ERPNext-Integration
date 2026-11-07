@@ -438,3 +438,118 @@ def move_stage_quantity(
         "hold_qty": hold_qty,
         "pending_qty": pending_after,
     }
+
+
+def carry_stage_quantity_forward(
+    cursor,
+    *,
+    job_card_item_id,
+    job_card_no,
+    from_process,
+    to_process,
+):
+    """
+    LEDGER_FOLLOWS_MAP_V1
+
+    Move a stage forward when no quantities were submitted.
+
+    Used by the paths that advance the job card without an
+    operator quantity entry: the supervisor stage change and
+    the subcontract moves. Those updated the timeline only,
+    which left the pieces booked at the previous process while
+    the job card showed as having moved on, and the OEE start
+    then refused because the new stage held nothing.
+
+    Rules, as agreed:
+      available at the source  -> moves to the target
+      hold at the source       -> stays at the source
+      rejected at the source   -> stays at the source
+
+    Nothing is created. If the source holds nothing there is
+    nothing to carry and the call is a no-op, so it is safe to
+    call on every forward move.
+
+    Returns the quantity carried.
+    """
+
+    from_process = str(from_process or "").strip()
+    to_process = str(to_process or "").strip()
+
+    if (
+        not job_card_item_id
+        or not from_process
+        or not to_process
+    ):
+        return 0
+
+    if from_process.lower() == to_process.lower():
+        return 0
+
+    cursor.execute(
+        """
+        SELECT
+            id,
+            COALESCE(qty_available, 0) AS qty_available
+        FROM job_card_stage_qty
+        WHERE job_card_item_id = %s
+          AND LOWER(TRIM(process_name)) =
+              LOWER(TRIM(%s))
+        LIMIT 1
+        FOR UPDATE
+        """,
+        (job_card_item_id, from_process),
+    )
+
+    source_row = cursor.fetchone()
+
+    if not source_row:
+        return 0
+
+    carry = int(source_row.get("qty_available") or 0)
+
+    if carry <= 0:
+        return 0
+
+    cursor.execute(
+        """
+        UPDATE job_card_stage_qty
+        SET qty_available = 0,
+            qty_moved_out = COALESCE(qty_moved_out, 0) + %s
+        WHERE id = %s
+        """,
+        (carry, source_row["id"]),
+    )
+
+    cursor.execute(
+        """
+        UPDATE job_card_stage_qty
+        SET qty_available = COALESCE(qty_available, 0) + %s
+        WHERE job_card_item_id = %s
+          AND LOWER(TRIM(process_name)) =
+              LOWER(TRIM(%s))
+        """,
+        (carry, job_card_item_id, to_process),
+    )
+
+    if cursor.rowcount == 0:
+
+        cursor.execute(
+            """
+            INSERT INTO job_card_stage_qty
+            (
+                job_card_item_id,
+                job_card_no,
+                process_name,
+                qty_available
+            )
+            VALUES (%s, %s, %s, %s)
+            """,
+            (
+                job_card_item_id,
+                job_card_no,
+                to_process,
+                carry,
+            ),
+        )
+
+    return carry

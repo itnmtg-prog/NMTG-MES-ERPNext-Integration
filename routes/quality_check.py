@@ -12,8 +12,9 @@ from flask import Blueprint, jsonify, request, session
 from mysql.connector import Error
 
 from db import get_connection
+from .process_master import create_or_reuse_process_master_route_draft_v1
 from .oee_persistence import save_oee_entry
-from .wip_split_qty import move_stage_quantity
+from .wip_split_qty import move_stage_quantity, carry_stage_quantity_forward
 from permission_utils import (
     PAGE3_TRACEABILITY,
     can_user_edit_field,
@@ -29,6 +30,205 @@ def _to_ist(dt): return dt + _IST if dt else dt
 
 quality_check_bp = Blueprint("quality_check", __name__)
 
+# SUBCONTRACTOR_MASTER_GET_V1
+@quality_check_bp.route("/api/subcontractors", methods=["GET"])
+def get_subcontractor_master():
+    """Return active subcontractors from the database."""
+
+    if not session.get("user_id"):
+        return jsonify({
+            "success": False,
+            "error": "Authentication required"
+        }), 401
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT
+                id,
+                subcontractor_name
+            FROM subcontractor_master
+            WHERE is_active = 1
+            ORDER BY subcontractor_name ASC
+        """)
+
+        records = cursor.fetchall()
+
+        return jsonify({
+            "success": True,
+            "subcontractors": records,
+            "count": len(records)
+        })
+
+    except Exception as e:
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+# END_SUBCONTRACTOR_MASTER_GET_V1
+
+# SUBCONTRACTOR_MASTER_POST_V1
+
+@quality_check_bp.route("/api/subcontractors", methods=["POST"])
+def add_subcontractor_master():
+    """Create a subcontractor or return an existing match."""
+
+    if not session.get("user_id"):
+        return jsonify({
+            "success": False,
+            "error": "Authentication required"
+        }), 401
+
+    role = str(session.get("role") or "").strip().lower()
+
+    # SUBCONTRACTOR_MASTER_PERMISSION_V2
+    if not is_gaurang_special_user() and role != "admin":
+        permission_conn = None
+        permission_cursor = None
+        try:
+            permission_conn = get_connection()
+            permission_cursor = permission_conn.cursor(dictionary=True)
+
+            allowed = any(
+                can_user_edit_field(
+                    permission_cursor,
+                    role,
+                    session.get("user_id"),
+                    page_name,
+                    field_name
+                )
+                for page_name, field_name in (
+                    ("page3_traceability", "vendor_name"),
+                    ("page5_ppc", "vendor_name"),
+                    ("page5_ppc", "subcontractor_name")
+                )
+            )
+
+            if not allowed:
+                return jsonify({
+                    "success": False,
+                    "error": "No subcontractor edit permission"
+                }), 403
+        finally:
+            if permission_cursor:
+                permission_cursor.close()
+            if permission_conn:
+                permission_conn.close()
+
+    data = request.get_json(silent=True) or {}
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "success": False,
+            "error": "Invalid request"
+        }), 400
+
+    name = " ".join(
+        str(data.get("subcontractor_name") or "").split()
+    )
+
+    if not name:
+        return jsonify({
+            "success": False,
+            "error": "Subcontractor name is required"
+        }), 400
+
+    if len(name) > 255:
+        return jsonify({
+            "success": False,
+            "error": "Subcontractor name is too long"
+        }), 400
+
+    normalized = re.sub(
+        r"[^a-z0-9]+",
+        "",
+        name.lower()
+    )
+
+    if not normalized:
+        return jsonify({
+            "success": False,
+            "error": "Invalid subcontractor name"
+        }), 400
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT id, subcontractor_name, is_active
+            FROM subcontractor_master
+            WHERE normalized_name = %s
+            LIMIT 1
+        """, (normalized,))
+
+        existing = cursor.fetchone()
+
+        if existing:
+            return jsonify({
+                "success": True,
+                "created": False,
+                "message": "Existing subcontractor found",
+                "subcontractor": {
+                    "id": existing["id"],
+                    "subcontractor_name": existing["subcontractor_name"],
+                    "is_active": existing["is_active"]
+                }
+            })
+
+        cursor.execute("""
+            INSERT INTO subcontractor_master
+                (subcontractor_name, normalized_name, is_active)
+            VALUES (%s, %s, 1)
+        """, (name, normalized))
+
+        new_id = cursor.lastrowid
+        conn.commit()
+
+        return jsonify({
+            "success": True,
+            "created": True,
+            "message": "Subcontractor created successfully",
+            "subcontractor": {
+                "id": new_id,
+                "subcontractor_name": name,
+                "is_active": 1
+            }
+        }), 201
+
+    except Exception as e:
+        if conn:
+            conn.rollback()
+
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+# END_SUBCONTRACTOR_MASTER_POST_V1
+
+
 
 # ---- Tool UID Register access control (added by patch) ----
 def _can_access_tool_uid_register():
@@ -42,7 +242,7 @@ def _can_access_tool_uid_register():
         uid = session.get("user_id") or session.get("id")
         if not uid:
             return False
-        conn = get_db_connection()
+        conn = get_connection()
         cur = conn.cursor()
         cur.execute(
             "SELECT COUNT(*) FROM supervisor_process_access "
@@ -689,41 +889,136 @@ def fetch_for_quality_check(job_card_no):
         cursor = conn.cursor(dictionary=True)
 
         # 1) Fetch job card by Job Card No OR SO No
+        # QC_FETCH_INDEXED_EXACT_JC_V1
+        # Fast path for an exact Job Card number.
+        # Preserve the original SO and numeric fallback below.
         cursor.execute(
             """
-    SELECT *
-    FROM job_cards
-    WHERE TRIM(job_card_no) = TRIM(%s)
-       OR TRIM(so_no) = TRIM(%s)
-       OR (
-            %s REGEXP '^[0-9]+$'
-            AND TRIM(job_card_no) REGEXP '^[0-9]+$'
-            AND CAST(TRIM(job_card_no) AS UNSIGNED) = CAST(%s AS UNSIGNED)
-       )
-    ORDER BY
-        CASE
-            WHEN TRIM(job_card_no) = TRIM(%s) THEN 0
-            WHEN TRIM(so_no) = TRIM(%s) THEN 1
-            ELSE 2
-        END
-    LIMIT 1
-    """,
-            (
-                search_value,
-                search_value,
-                search_value,
-                search_value,
-                search_value,
-                search_value,
-            ),
+            SELECT *
+            FROM job_cards
+            WHERE job_card_no = %s
+            LIMIT 1
+            """,
+            (search_value,),
         )
         job_card = cursor.fetchone()
 
         if not job_card:
+            cursor.execute(
+                """
+        SELECT *
+        FROM job_cards
+        WHERE TRIM(job_card_no) = TRIM(%s)
+           OR TRIM(so_no) = TRIM(%s)
+           OR (
+                %s REGEXP '^[0-9]+$'
+                AND TRIM(job_card_no) REGEXP '^[0-9]+$'
+                AND CAST(TRIM(job_card_no) AS UNSIGNED) = CAST(%s AS UNSIGNED)
+           )
+        ORDER BY
+            CASE
+                WHEN TRIM(job_card_no) = TRIM(%s) THEN 0
+                WHEN TRIM(so_no) = TRIM(%s) THEN 1
+                ELSE 2
+            END
+        LIMIT 1
+        """,
+                (
+                    search_value,
+                    search_value,
+                    search_value,
+                    search_value,
+                    search_value,
+                    search_value,
+                ),
+            )
+            job_card = cursor.fetchone()
+
+        if not job_card:
+            # PAGE3_EXTERNAL_OEE_READONLY_V1
+            # External JCs are not JMS WIP cards. Never manufacture
+            # job_card_items, process-days or a synthetic WIP route.
+            cursor.execute("""
+                SELECT id, job_card_no, item_name, item_size, qty, uploaded_at
+                FROM oee_external_job_cards
+                WHERE TRIM(job_card_no) = TRIM(%s)
+                  AND is_active = 1
+                LIMIT 1
+            """, (search_value,))
+            external_card = cursor.fetchone()
+            if not external_card:
+                return jsonify({
+                    "success": False,
+                    "error": "Job Card not found!"
+                }), 404
+
+            cursor.execute("""
+                SELECT id, entry_date, shift_name, operator_name,
+                       machine_no, machine_name, process_name,
+                       ok_qty, rejected_qty, hold_qty,
+                       entry_state, record_status, start_time, end_time
+                FROM oee_entries
+                WHERE TRIM(job_card_no) = TRIM(%s)
+                  AND activity_type IS NULL
+                  AND job_card_item_id IS NULL
+                  AND COALESCE(record_status, '') = 'active'
+                  AND UPPER(TRIM(COALESCE(entry_state, ''))) = 'COMPLETED'
+                ORDER BY entry_date, id
+            """, (external_card["job_card_no"],))
+            external_entries = cursor.fetchall() or []
+            entry_ids = [int(row["id"]) for row in external_entries]
+            losses_by_id = {entry_id: [] for entry_id in entry_ids}
+            if entry_ids:
+                placeholders = ", ".join(["%s"] * len(entry_ids))
+                cursor.execute("""
+                    SELECT oee_entry_id, loss_code_snapshot, loss_name_snapshot,
+                           loss_minutes, remarks
+                    FROM oee_entry_losses
+                    WHERE oee_entry_id IN (""" + placeholders + """)
+                      AND COALESCE(loss_minutes, 0) > 0
+                    ORDER BY oee_entry_id, loss_code_snapshot
+                """, tuple(entry_ids))
+                for loss_row in cursor.fetchall() or []:
+                    losses_by_id[int(loss_row["oee_entry_id"])].append({
+                        "loss_code": loss_row.get("loss_code_snapshot") or "",
+                        "loss_name": loss_row.get("loss_name_snapshot") or "",
+                        "minutes": float(loss_row.get("loss_minutes") or 0),
+                        "remarks": loss_row.get("remarks") or "",
+                    })
+
+            for entry in external_entries:
+                entry["entry_date"] = _fmt(entry.get("entry_date"), True)
+                for field in ("start_time", "end_time"):
+                    value = entry.get(field)
+                    if value is not None:
+                        entry[field] = str(value)
+                for field in ("ok_qty", "rejected_qty", "hold_qty"):
+                    entry[field] = int(entry.get(field) or 0)
+                entry["losses"] = losses_by_id.get(int(entry["id"]), [])
+
+            original_qty = int(external_card.get("qty") or 0)
+            ok_total = sum(entry["ok_qty"] for entry in external_entries)
+            rejected_total = sum(entry["rejected_qty"] for entry in external_entries)
+            hold_total = sum(entry["hold_qty"] for entry in external_entries)
+            uploaded_at = external_card.get("uploaded_at")
+            external_card["uploaded_at"] = (
+                uploaded_at.strftime("%Y-%m-%d %H:%M:%S")
+                if hasattr(uploaded_at, "strftime") else str(uploaded_at or "")
+            )
             return jsonify({
-                "success": False,
-                "error": "Job Card not found!"
-            }), 404
+                "success": True,
+                "is_external": True,
+                "external_card": external_card,
+                "external_oee_entries": external_entries,
+                "external_summary": {
+                    "original_qty": original_qty,
+                    "completed_ok_qty": ok_total,
+                    "rejected_qty": rejected_total,
+                    "hold_qty": hold_total,
+                    "remaining_qty": max(0, original_qty - ok_total - rejected_total - hold_total),
+                    "completed_run_count": len(external_entries),
+                },
+            })
 
         # IMPORTANT: use actual job_card_no from DB for all further queries
         actual_job_card_no = job_card["job_card_no"]
@@ -748,6 +1043,7 @@ def fetch_for_quality_check(job_card_no):
             (actual_job_card_no,),
         )
         items = cursor.fetchall()
+        items_by_id = {item["id"]: item for item in items}
 
         enriched_items = []
 
@@ -757,10 +1053,7 @@ def fetch_for_quality_check(job_card_no):
             # Exact process master match only
             cursor.execute(
                 """
-                SELECT """ + PROCESS_COLUMNS_SQL + """,
-                       num_operations,
-                       material,
-                       part_name
+                SELECT material, part_name
                 FROM process_master
                 WHERE LOWER(TRIM(model_name)) = LOWER(TRIM(%s))
                 LIMIT 1
@@ -769,12 +1062,9 @@ def fetch_for_quality_check(job_card_no):
             )
             pm = cursor.fetchone()
 
+            # The saved job_card_process_days route is assigned below.
+            # Process Master supplies only missing material/part metadata.
             processes = []
-            if pm:
-                for i in range(1, PROCESS_COUNT + 1):
-                    p = pm.get(f"p{i}")
-                    if p and str(p).strip():
-                        processes.append(str(p).strip())
 
             delivery = item.get("delivery_date")
             remaining_days = _remaining_days_from_delivery(delivery)
@@ -864,6 +1154,15 @@ def fetch_for_quality_check(job_card_no):
             )
 
         # 3) Ensure required columns exist in job_card_process_days
+        cursor.execute(
+            """
+            SELECT COLUMN_NAME
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'job_card_process_days'
+            """
+        )
+        process_day_columns = {row["COLUMN_NAME"] for row in cursor.fetchall()}
         for col, defn in [
             ("lead_date", "DATE NULL"),
             ("in_time", "DATETIME NULL"),
@@ -873,16 +1172,17 @@ def fetch_for_quality_check(job_card_no):
             ("is_subcontract", "TINYINT(1) DEFAULT 0"),
             ("vendor_name", "VARCHAR(255)"),
         ]:
-            if not _has_column(cursor, "job_card_process_days", col):
+            if col not in process_day_columns:
                 cursor.execute(
                     f"ALTER TABLE job_card_process_days ADD COLUMN {col} {defn}"
                 )
+                process_day_columns.add(col)
 
         # Page3 must display the saved job-card timeline.
         # Do not rebuild running job cards from the current Process Master route.
         # _sync_job_card_process_days_with_item_route(cursor, actual_job_card_no)
 
-        has_time_cols = _has_column(cursor, "job_card_process_days", "in_time")
+        has_time_cols = "in_time" in process_day_columns
         if has_time_cols:
             _ensure_current_drawing_started(
                 cursor,
@@ -891,8 +1191,6 @@ def fetch_for_quality_check(job_card_no):
             )
 
         # AUTO_CUTTING_PLAN_WIP_HOOK_V1
-        cutting_plan_result = None
-        cutting_plan_warning = None
 
         # Raw Material -> Cutting trigger placeholder
         # Installed safely. Backend helper can be connected here.
@@ -944,13 +1242,74 @@ def fetch_for_quality_check(job_card_no):
 
         pd_rows = cursor.fetchall()
 
-        # 5) Build process timeline item-wise
+        # Read all stage-quantity rows for this job card in one query.
+        # Preserve id ordering because the original per-item dictionary
+        # retained the last record for repeated process names.
+        stage_qty_by_item = {}
+        stage_item_ids = [ei["id"] for ei in enriched_items]
+        if stage_item_ids:
+            placeholders = ", ".join(["%s"] * len(stage_item_ids))
+            cursor.execute(
+                """
+                SELECT job_card_item_id, process_name,
+                       qty_available, qty_hold, qty_rejected, qty_moved_out
+                FROM job_card_stage_qty
+                WHERE job_card_item_id IN (""" + placeholders + """)
+                ORDER BY id
+                """,
+                tuple(stage_item_ids),
+            )
+            for quantity_row in cursor.fetchall():
+                stage_qty_by_item.setdefault(
+                    quantity_row["job_card_item_id"], {}
+                )[_norm_process_name(quantity_row.get("process_name"))] = quantity_row
+
+        # For items without stage quantities, fetch movement existence in
+        # one batch. No movement data is modified by this lookup.
+        bootstrap_candidate_ids = []
+        for candidate in enriched_items:
+            candidate_id = candidate["id"]
+            if stage_qty_by_item.get(candidate_id):
+                continue
+            initial = items_by_id.get(candidate_id, {})
+            plan = int(initial.get("job_card_qty") or initial.get("so_qty") or 0)
+            previous_actual = int(initial.get("actual_qty") or 0)
+            no_outcomes = all(
+                int(initial.get(field) or 0) == 0
+                for field in ("rejected_qty", "hold_qty", "pending_qty")
+            )
+            if plan > 0 and 0 <= previous_actual <= plan and no_outcomes:
+                bootstrap_candidate_ids.append(candidate_id)
+
+        existing_movement_item_ids = set()
+        if bootstrap_candidate_ids:
+            placeholders = ", ".join(["%s"] * len(bootstrap_candidate_ids))
+            cursor.execute(
+                """
+                SELECT DISTINCT job_card_item_id
+                FROM job_card_qty_movements
+                WHERE job_card_item_id IN (""" + placeholders + """)
+                """,
+                tuple(bootstrap_candidate_ids),
+            )
+            existing_movement_item_ids = {
+                row["job_card_item_id"] for row in cursor.fetchall()
+            }
+
+        # 5) Resolve the saved process route once for this job card.
+        # Preserve repeated process occurrences and the original matching
+        # precedence from _find_pd_row for every stage.
+        processes = [
+            row["process_name"].strip()
+            for row in pd_rows
+            if row.get("process_name")
+        ]
+        process_row_pairs = [
+            (proc, _find_pd_row(proc, pd_rows)) for proc in processes
+        ]
+
+        # Build each item's timeline using the same saved route.
         for ei in enriched_items:
-            processes = [
-                row["process_name"].strip()
-                for row in pd_rows
-                if row.get("process_name")
-            ]
             ei["processes"] = processes
 
             wip_status = ei.get("wip_status") or "Pending"
@@ -958,30 +1317,45 @@ def fetch_for_quality_check(job_card_no):
 
             # TRACEABILITY_STAGE_QTY_V1
             # Quantity currently available at each process for this JC item.
-            cursor.execute(
-                """
-                SELECT
-                    process_name,
-                    qty_available,
-                    qty_hold,
-                    qty_rejected,
-                    qty_moved_out
-                FROM job_card_stage_qty
-                WHERE job_card_item_id = %s
-                ORDER BY id
-                """,
-                (ei["id"],),
-            )
+            stage_qty_map = stage_qty_by_item.get(ei["id"], {})
 
-            stage_qty_map = {
-                _norm_process_name(row.get("process_name")): row
-                for row in cursor.fetchall()
-            }
+            # NMTG_PQ10B_GENERAL_FIRST_SPLIT_V1
+            ei["pq_bootstrap_qty"] = None
+
+            if not stage_qty_map:
+                # Already retrieved by the job-card item query above.
+                initial = items_by_id.get(ei["id"], {})
+
+                plan = int(
+                    initial.get("job_card_qty")
+                    or initial.get("so_qty")
+                    or 0
+                )
+
+                previous_actual = int(
+                    initial.get("actual_qty") or 0
+                )
+
+                no_outcomes = all(
+                    int(initial.get(name) or 0) == 0
+                    for name in (
+                        "rejected_qty",
+                        "hold_qty",
+                        "pending_qty"
+                    )
+                )
+
+                if (
+                    plan > 0
+                    and 0 <= previous_actual <= plan
+                    and no_outcomes
+                ):
+                    if ei["id"] not in existing_movement_item_ids:
+                        ei["pq_bootstrap_qty"] = plan
 
             item_timeline = []
 
-            for proc in processes:
-                pd_row = _find_pd_row(proc, pd_rows)
+            for proc, pd_row in process_row_pairs:
 
                 in_time = pd_row.get("in_time") if (
                     pd_row and has_time_cols) else None
@@ -1706,6 +2080,120 @@ def _update_wip_from_saved_timeline():
         conn.commit()
 
         actual_job_card_no = _resolve_job_card_no(cursor, job_card_no)
+
+        # MACHINE_OEE_JMS_JC_RESOLVE_V1
+        # OEE may store an unpadded numeric JC (e.g. 116911), while JMS
+        # stores the same card with leading zeroes (e.g. 0000116911).
+        # Limit this fallback to OEE completion and require a unique match.
+        if (
+            not actual_job_card_no
+            and data.get("machine_oee_completion")
+            and job_card_no.isascii()
+            and job_card_no.isdecimal()
+        ):
+            cursor.execute(
+                """
+                SELECT job_card_no
+                FROM job_cards
+                WHERE TRIM(job_card_no) REGEXP '^[0-9]+$'
+                  AND CAST(TRIM(job_card_no) AS UNSIGNED) = %s
+                LIMIT 2
+                """,
+                (int(job_card_no),),
+            )
+            _matching_jcs = cursor.fetchall()
+            if len(_matching_jcs) == 1:
+                actual_job_card_no = _matching_jcs[0]["job_card_no"]
+            elif len(_matching_jcs) > 1:
+                return jsonify({
+                    "success": False,
+                    "error": "Ambiguous Job Card number. Enter the full JMS Job Card number.",
+                }), 409
+
+        # OEE_EXT_WIP_BYPASS_V1
+        # An outside job card has no JMS row, so there is nothing
+        # for the traceability engine to move. When the OEE screen
+        # completes one, hand it to the outside-job-card closer
+        # instead of failing the lookup.
+        if (data.get("machine_oee_completion") and not actual_job_card_no):  # OEE_ONLY_WIP_BYPASS_V1
+
+            try:
+                _ext_run_id = int(data.get("machine_run_id") or 0)
+            except (TypeError, ValueError):
+                _ext_run_id = 0
+
+            _ext_is_outside = False
+
+            if _ext_run_id > 0:
+
+                try:
+                    _ensure_oee_external_jc_table_v1(cursor)
+
+                    cursor.execute(
+                        """
+                        SELECT 1 AS hit
+                        FROM oee_external_job_cards
+                        WHERE TRIM(job_card_no) = TRIM(%s)
+                          AND is_active = 1
+                        LIMIT 1
+                        """,
+                        (job_card_no,),
+                    )
+
+                    cursor.fetchone()
+
+                    # OEE_ONLY_WIP_BYPASS_V1
+                    # Only a run without a JMS item link AND without
+                    # a matching JMS Job Card may use the external closer.
+                    # A missing job_card_item_id alone is not proof that
+                    # this is an outside Job Card.
+                    cursor.execute(
+                        """
+                        SELECT job_card_item_id
+                        FROM oee_entries
+                        WHERE id = %s
+                          AND activity_type IS NULL
+                        LIMIT 1
+                        """,
+                        (_ext_run_id,),
+                    )
+
+                    _ext_row_v2 = cursor.fetchone()
+
+                    _ext_is_outside = bool(
+                        _ext_row_v2
+                        and _ext_row_v2.get("job_card_item_id")
+                            is None
+                    )
+
+                except Exception:
+                    _ext_is_outside = False
+
+            if _ext_is_outside:
+
+                try:
+                    cursor.close()
+                except Exception:
+                    pass
+
+                cursor = None
+
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+                conn = None
+
+                return oee_external_jc_complete_v1(
+                    _payload={
+                        "run_id": _ext_run_id,
+                        "ok_qty": data.get("ok_qty") or 0,
+                        "rejected_qty": data.get("rejected_qty") or 0,
+                        "hold_qty": data.get("hold_qty") or 0,
+                    }
+                )
+
         if not actual_job_card_no:
             return jsonify({"success": False, "error": f"Job Card not found: {job_card_no}"}), 404
         job_card_no = actual_job_card_no
@@ -1854,12 +2342,18 @@ def _update_wip_from_saved_timeline():
                     ).strip().upper()
                     == "RUNNING"
                     and
-                    str(
-                        split_run.get("job_card_no")
-                        or ""
-                    ).strip()
-                    ==
-                    str(job_card_no).strip()
+                    (
+                        str(split_run.get("job_card_no") or "").strip()
+                        == str(job_card_no).strip()
+                        or (
+                            str(split_run.get("job_card_no") or "").strip().isascii()
+                            and str(split_run.get("job_card_no") or "").strip().isdecimal()
+                            and str(job_card_no).strip().isascii()
+                            and str(job_card_no).strip().isdecimal()
+                            and int(str(split_run.get("job_card_no")).strip())
+                                == int(str(job_card_no).strip())
+                        )
+                    )
                     and
                     (
                         not split_run.get(
@@ -1961,6 +2455,16 @@ def _update_wip_from_saved_timeline():
         combined_run_end_name = ""
         is_combined_run_completion = False
         combined_span_ids = []
+
+        # OEE_NO_BLOCK_V1
+        # A machine OEE completion is never refused by a policy
+        # gate. Each gate it passes through is recorded here and
+        # written into the stage remark, so the log shows what was
+        # bypassed and which stages were closed on the way.
+        oee_gate_bypass = []
+        oee_never_block = bool(
+            data.get("machine_oee_completion")
+        )
 
         if (
             role == "operator"
@@ -2128,9 +2632,24 @@ def _update_wip_from_saved_timeline():
 
             actual_qty = ok_qty
 
+        # NMTG_PQ09_GENERAL_SFG_QUANTITY_ROUTING_V1
+        # Selected source must still pass existing supervisor permission
+        # and saved-route next-stage checks below.
+        pq_sfg_requested = data.get("pq_sfg_partial") is True
+        pq_sfg_source = str(data.get("source_process") or "").strip()
+        if pq_sfg_requested:
+            if role not in ("admin", "supervisor") and not is_gaurang_special_user():
+                return jsonify({"success": False, "error": "Supervisor/Admin required."}), 403
+            if not pq_sfg_source:
+                return jsonify({"success": False, "error": "Select a source route."}), 400
+            if data.get("machine_oee_completion") or data.get("incoming_receipt"):
+                return jsonify({"success": False, "error": "OEE/receipt must use its existing workflow."}), 409
+            if str(legacy_item_stage).strip().casefold() in ("store", "completed", "complete"):
+                return jsonify({"success": False, "error": "Job Card is already completed."}), 409
+
         old_stage = (
-            split_oee_run_process
-            or legacy_item_stage
+            pq_sfg_source if pq_sfg_requested
+            else (split_oee_run_process or legacy_item_stage)
         )
         if _is_store_stage(old_stage):
             return jsonify({
@@ -2345,13 +2864,43 @@ def _update_wip_from_saved_timeline():
                 }), 400
 
             if new_idx != sequence_anchor_idx + 1:
-                return jsonify({
-                    "success": False,
-                    "error": (
-                        f"Stage skip not allowed. Complete '{process_rows[sequence_anchor_idx]['process_name']}' "
-                        f"before moving to '{requested_stage}'."
+                # OEE_NO_BLOCK_V1
+                # Forward skips are allowed for a machine OEE
+                # completion. The stages in between are closed
+                # below and listed in the remark. Backward moves
+                # stay blocked, they would corrupt the ledger.
+                # INCOMING_RECEIPT_ANY_PREVIOUS_V1
+                # An incoming material receipt gets the same forward
+                # skip, so a CNC/VMC operator can receive material
+                # while several earlier processes are still pending.
+                if not (
+                    (
+                        oee_never_block
+                        or bool(
+                            data.get("incoming_receipt")
+                        )
                     )
-                }), 400
+                    and new_idx > sequence_anchor_idx
+                ):
+                    return jsonify({
+                        "success": False,
+                        "error": (
+                            f"Stage skip not allowed. Complete '{process_rows[sequence_anchor_idx]['process_name']}' "
+                            f"before moving to '{requested_stage}'."
+                        )
+                    }), 400
+
+                oee_gate_bypass.append(
+                    "STAGE_SKIP "
+                    + str(
+                        process_rows[sequence_anchor_idx].get(
+                            "process_name"
+                        )
+                        or ""
+                    ).strip()
+                    + " -> "
+                    + str(requested_stage or "").strip()
+                )
 
         old_process = process_rows[old_idx]
 
@@ -2415,18 +2964,24 @@ def _update_wip_from_saved_timeline():
                 }), 400
 
 
-            # Generic stage-skip validation below already requires
-            # new_idx == old_idx + 1. Check again here explicitly
-            # because this is a special operator receipt action.
+            # INCOMING_RECEIPT_ANY_PREVIOUS_V1
+            # Shopfloor rule: the material physically reaches the
+            # machining shop while one or MORE earlier processes are
+            # still unrecorded, not only the immediate previous one.
+            #
+            # The receipt may therefore move the job card forward
+            # across any number of stages. Backward movement stays
+            # blocked, it would corrupt the ledger. Every stage the
+            # receipt jumps over is closed and named in the remark.
             if (
                 new_idx is None
-                or new_idx != old_idx + 1
+                or new_idx <= old_idx
             ):
                 return jsonify({
                     "success": False,
                     "error": (
-                        "Incoming material receipt is allowed only "
-                        "for the immediate next process."
+                        "Incoming material receipt can move the "
+                        "job card forward only."
                     )
                 }), 400
 
@@ -2543,6 +3098,20 @@ def _update_wip_from_saved_timeline():
                 }), 400
 
 
+            # INCOMING_RECEIPT_ANY_PREVIOUS_V1
+            # Name every stage this receipt auto-completes, so the
+            # movement log states exactly what was closed.
+            receipt_auto_stages = [
+                str(
+                    process_rows[_gap_idx].get("process_name")
+                    or ""
+                ).strip()
+                for _gap_idx in range(
+                    old_idx + 1,
+                    new_idx,
+                )
+            ]
+
             receipt_note = (
                 f"Material received by downstream operator. "
                 f"Received Qty {received_qty}/"
@@ -2550,6 +3119,14 @@ def _update_wip_from_saved_timeline():
                 f"Previous process '{old_stage}' completed "
                 f"for incoming '{requested_stage}'."
             )
+
+            if receipt_auto_stages:
+                receipt_note = (
+                    receipt_note
+                    + " Auto-completed by this receipt: "
+                    + ", ".join(receipt_auto_stages)
+                    + "."
+                )
 
             if stage_remark:
                 stage_remark = (
@@ -2717,18 +3294,17 @@ def _update_wip_from_saved_timeline():
                 }), 409
 
 
-            if (
-                str(
-                    machine_oee_run.get(
-                        "job_card_no"
-                    )
-                    or ""
-                ).strip()
-                != str(
-                    job_card_no
-                    or ""
-                ).strip()
-            ):
+            _run_jc = str(machine_oee_run.get("job_card_no") or "").strip()
+            _jms_jc = str(job_card_no or "").strip()
+            _run_matches_jms_jc = (
+                _run_jc == _jms_jc
+                or (
+                    _run_jc.isascii() and _run_jc.isdecimal()
+                    and _jms_jc.isascii() and _jms_jc.isdecimal()
+                    and int(_run_jc) == int(_jms_jc)
+                )
+            )
+            if not _run_matches_jms_jc:
 
                 return jsonify({
                     "success": False,
@@ -2890,25 +3466,15 @@ def _update_wip_from_saved_timeline():
                     ),
                 }), 400
 
-            expected_machine_category = (
-                "CNC"
-                if normalized_oee_process.startswith("cnc machining")
-                else "VMC"
-            )
-
-            if (
-                str(oee_machine.get("machine_category") or "")
-                .strip()
-                .upper()
-                != expected_machine_category
-            ):
-                return jsonify({
-                    "success": False,
-                    "error": (
-                        f"{old_stage} requires an "
-                        f"{expected_machine_category} machine."
-                    ),
-                }), 400
+            # OEE_ANY_MACHINE_ANY_PROCESS_V1
+            # The completion side used to recompute the expected
+            # machine category and refuse a mismatch. Now that any
+            # machine may run any process, that check would refuse
+            # to complete a run the start already accepted, which
+            # would strand the entry. It is gone.
+            #
+            # The machine actually used is recorded on the entry
+            # either way, so the OEE reporting is unaffected.
 
             submitted_losses = oee_payload.get("losses")
 
@@ -3171,6 +3737,22 @@ def _update_wip_from_saved_timeline():
             item_name
         )
 
+        # OEE_NO_BLOCK_V1
+        # The child -C gate never stops a machine OEE completion.
+        # The operator has physically made the parts; the block is
+        # recorded instead of refusing the entry.
+        if (
+            pending_c_rows
+            and not child_c_gate_overridden
+            and machine_oee_completion
+        ):
+            oee_gate_bypass.append(
+                "CHILD_C ("
+                + str(len(pending_c_rows))
+                + " pending child JC)"
+            )
+            pending_c_rows = []
+
         if pending_c_rows and not child_c_gate_overridden:
             first_block = pending_c_rows[0]
             child_jc = first_block.get("c_job_card_no") or "NOT FOUND"
@@ -3195,6 +3777,289 @@ def _update_wip_from_saved_timeline():
                 "continue_anyway_allowed": True
             }), 400
         # CHILD_C_GATE_BLOCK_END
+
+        # NMTG_PQ09_GENERAL_SFG_QUANTITY_ROUTING_V1_BRANCH
+        # Applies to all eligible SFG Job Cards, NEVER to a fixed JC/qty.
+        # All legacy permission, next-stage and child-JC gates above ran.
+        if pq_sfg_requested:
+            source_label = str(old_process.get("process_name") or "").strip()
+            target_label = str(new_process.get("process_name") or "").strip() if new_process else ""
+            if (
+                old_idx is None or new_idx is None or new_idx != old_idx + 1
+                or not source_label or not target_label
+                or not _match_processes(pq_sfg_source, source_label)
+                or int(old_process.get("is_completed") or 0) != 0
+                or is_terminal_without_next_process
+                or bool(old_process.get("is_subcontract"))
+                or bool(new_process.get("is_subcontract"))
+                or is_combined_run_completion
+            ):
+                return jsonify({"success": False, "error": "Source route cannot be advanced through this modal."}), 409
+
+            raw_qty = str(data.get("actual_qty") or "").strip()
+            if (
+                not raw_qty or not raw_qty.isascii()
+                or not raw_qty.isdecimal() or actual_qty is None
+                or actual_qty < 1 or actual_qty != int(raw_qty)
+            ):
+                return jsonify({"success": False, "error": "Enter a positive whole Actual Qty."}), 400
+
+            raw_request_id = str(data.get("pq_request_id") or "").strip()
+            if (
+                not raw_request_id.isascii() or not raw_request_id.isdecimal()
+                or not 1 <= len(raw_request_id) <= 18
+            ):
+                return jsonify({"success": False, "error": "Movement request ID is missing."}), 400
+            pq_request_id = int(raw_request_id)
+            pq_item_id = int(item_row.get("job_card_item_id") or 0)
+            if pq_item_id <= 0:
+                return jsonify({"success": False, "error": "Job Card item ID is missing."}), 409
+
+            def pq_norm(v):
+                return " ".join(str(v or "").strip().casefold().split())
+
+            route_names = [pq_norm(r.get("process_name")) for r in process_rows]
+            if len(route_names) != len(set(route_names)):
+                return jsonify({"success": False, "error": "Repeated process name in saved JC route."}), 409
+
+            # Lock the stage ledger first. This also serializes duplicate
+            # submissions for the SAME source-stage quantity.
+            cursor.execute("""
+                SELECT process_name, qty_available, qty_hold, qty_rejected,
+                       qty_moved_out
+                FROM job_card_stage_qty
+                WHERE job_card_item_id = %s
+                ORDER BY id FOR UPDATE
+            """, (pq_item_id,))
+            pq_rows = cursor.fetchall() or []
+            pq_matches = [r for r in pq_rows if pq_norm(r.get("process_name")) == pq_norm(source_label)]
+            pq_target_rows = [r for r in pq_rows if pq_norm(r.get("process_name")) == pq_norm(target_label)]
+            # NMTG_PQ10B_GENERAL_FIRST_SPLIT_V1
+            pq_initial_qty = None
+
+            if not pq_rows:
+                cursor.execute("""
+                    SELECT wip_status, job_card_qty, so_qty,
+                           actual_qty, rejected_qty,
+                           hold_qty, pending_qty
+                    FROM job_card_items
+                    WHERE id=%s
+                    FOR UPDATE
+                """, (pq_item_id,))
+
+                live = cursor.fetchone() or {}
+
+                plan = int(
+                    live.get("job_card_qty")
+                    or live.get("so_qty")
+                    or 0
+                )
+
+                previous_actual = int(
+                    live.get("actual_qty") or 0
+                )
+
+                if (
+                    pq_norm(live.get("wip_status"))
+                        != pq_norm(source_label)
+                    or plan <= 0
+                    or not (0 <= previous_actual <= plan)
+                    or any(
+                        int(live.get(name) or 0) != 0
+                        for name in (
+                            "rejected_qty",
+                            "hold_qty",
+                            "pending_qty"
+                        )
+                    )
+                ):
+                    return jsonify({
+                        "success": False,
+                        "error": (
+                            "First-split quantity is ambiguous. "
+                            "Existing WIP needs reconciliation."
+                        )
+                    }), 409
+
+                cursor.execute("""
+                    SELECT id
+                    FROM job_card_qty_movements
+                    WHERE job_card_item_id=%s
+                    LIMIT 1
+                """, (pq_item_id,))
+
+                if cursor.fetchone():
+                    return jsonify({
+                        "success": False,
+                        "error": (
+                            "Movement history exists without "
+                            "stage balances. Reconciliation required."
+                        )
+                    }), 409
+
+                cursor.execute("""
+                    SELECT id
+                    FROM job_card_stage_qty
+                    WHERE job_card_item_id=%s
+                    LIMIT 1
+                    FOR UPDATE
+                """, (pq_item_id,))
+
+                if cursor.fetchone():
+                    return jsonify({
+                        "success": False,
+                        "error": "Stage balance changed. Refresh JC."
+                    }), 409
+
+                pq_initial_qty = plan
+                pq_available = plan
+                pq_hold = 0
+
+            elif (
+                len(pq_matches) == 1
+                and len(pq_target_rows) <= 1
+            ):
+                pq_from = pq_matches[0]
+
+                pq_available = int(
+                    pq_from.get("qty_available") or 0
+                )
+
+                pq_hold = int(
+                    pq_from.get("qty_hold") or 0
+                )
+
+            else:
+                return jsonify({
+                    "success": False,
+                    "error": (
+                        "Source stage ledger missing or ambiguous. "
+                        "Refresh JC."
+                    )
+                }), 409
+            pq_target_before = int(pq_target_rows[0].get("qty_available") or 0) if pq_target_rows else 0
+            if pq_available < 1 or pq_target_before < 0 or pq_hold < 0:
+                return jsonify({"success": False, "error": "Invalid source or destination quantity."}), 409
+            # The existing helper consumes held quantity and can overwrite
+            # a prior hold. Do not touch a held source until that is revised.
+            if pq_hold:
+                return jsonify({"success": False, "error": "Stage has held pieces; resolve Hold before advancing."}), 409
+            if actual_qty > pq_available:
+                return jsonify({"success": False,
+                                "error": f"Only {pq_available} Nos. available at {source_label}. Refresh JC."}), 409
+
+            # The request id is persisted in existing movement.source_id;
+            # after the row lock, another concurrent replay is rejected.
+            cursor.execute("""
+                SELECT id FROM job_card_qty_movements
+                WHERE job_card_item_id=%s AND source_type='WIP_PARTIAL'
+                  AND source_id=%s LIMIT 1
+            """, (pq_item_id, pq_request_id))
+            if cursor.fetchone():
+                return jsonify({"success": False, "error": "This movement was already saved. Refresh JC."}), 409
+
+            pq_after = pq_available - actual_qty
+            result = move_stage_quantity(
+                cursor, job_card_item_id=pq_item_id, job_card_no=job_card_no,
+                from_process=source_label, to_process=target_label,
+                ok_qty=actual_qty, rejected_qty=0, hold_qty=0,
+                initial_available_qty=pq_initial_qty, source_type="WIP_PARTIAL",
+                source_id=pq_request_id, changed_by_user_id=session.get("user_id"),
+                changed_by=changed_by, remarks=stage_remark or "Page3 partial quantity movement",
+            )
+            if int(result.get("pending_qty", -1)) != pq_after:
+                raise RuntimeError("Quantity conservation failed; rollback")
+
+            # Complete only an emptied source stage. Keep partial source
+            # open. A newly receiving destination is in-progress.
+            if pq_after:
+                cursor.execute("""
+                    UPDATE job_card_process_days
+                    SET in_time=COALESCE(in_time,NOW()), is_completed=0,
+                        out_time=NULL, actual_days=NULL, end_date=NULL
+                    WHERE id=%s
+                """, (old_process["id"],))
+            else:
+                cursor.execute("""
+                    UPDATE job_card_process_days
+                    SET in_time=COALESCE(in_time,NOW()), is_completed=1,
+                        out_time=NOW(), end_date=CURDATE(),
+                        actual_days=DATEDIFF(NOW(), COALESCE(in_time,NOW()))
+                    WHERE id=%s
+                """, (old_process["id"],))
+            cursor.execute("""
+                UPDATE job_card_process_days
+                SET in_time=COALESCE(in_time,NOW()), is_completed=0,
+                    out_time=NULL, actual_days=NULL, end_date=NULL
+                WHERE id=%s
+            """, (new_process["id"],))
+
+            # Legacy single WIP pointer is the earliest stage still holding
+            # quantity. The per-process ledger remains authoritative.
+            cursor.execute("""
+                SELECT process_name, qty_available, qty_hold
+                FROM job_card_stage_qty
+                WHERE job_card_item_id=%s
+            """, (pq_item_id,))
+            pq_post = {pq_norm(r.get("process_name")): r for r in cursor.fetchall() or []}
+            pq_active = [r.get("process_name") for r in process_rows
+                         if (int((pq_post.get(pq_norm(r.get("process_name"))) or {}).get("qty_available") or 0)
+                             + int((pq_post.get(pq_norm(r.get("process_name"))) or {}).get("qty_hold") or 0)) > 0]
+            pq_legacy_wip = str(pq_active[0]) if pq_active else target_label
+            cursor.execute("""
+                UPDATE job_card_items
+                SET wip_status=%s, actual_qty=%s, pending_qty=%s
+                WHERE id=%s
+            """, (pq_legacy_wip, actual_qty, pq_after, pq_item_id))
+
+            # Align overall status with the existing Page3 convention.
+            cursor.execute("""
+                SELECT COUNT(*) AS total_items,
+                       SUM(CASE WHEN LOWER(TRIM(wip_status)) IN ('completed','store')
+                                THEN 1 ELSE 0 END) AS completed_items
+                FROM job_card_items
+                WHERE job_card_no=%s AND COALESCE(is_deleted,0)=0
+            """, (job_card_no,))
+            pq_counts = cursor.fetchone() or {}
+            pq_total_items = int(pq_counts.get("total_items") or 0)
+            pq_completed_items = int(pq_counts.get("completed_items") or 0)
+            pq_status = ("Completed" if pq_total_items and pq_total_items == pq_completed_items
+                         else "Partial")
+            cursor.execute("UPDATE job_cards SET final_status=%s WHERE job_card_no=%s",
+                           (pq_status, job_card_no))
+            cursor.execute("""
+                INSERT INTO audit_trail
+                    (job_card_no, item_name, old_stage, new_stage, changed_by)
+                VALUES (%s,%s,%s,%s,%s)
+            """, (job_card_no, item_name, source_label,
+                  f"{target_label} (Qty {actual_qty}, Remaining {pq_after})", changed_by))
+            conn.commit()
+            return jsonify({
+                "success": True, "pq_sfg_movement_saved": True,
+                "message": f"Moved {actual_qty} Nos. {source_label} to {target_label}; {pq_after} Nos. remain at {source_label}.",
+                # No full-stage downstream approval on a quantity-only event.
+                "old_stage": source_label, "new_stage": source_label,
+                "target_process": target_label,
+                "source_remaining": pq_after,
+                "target_available": pq_target_before + actual_qty,
+            })
+
+        # NMTG_PQ10B_GENERAL_FIRST_SPLIT_V1_GUARD
+        if (
+            not pq_sfg_requested
+            and not outcome_keys_present
+            and role in ("admin", "supervisor")
+            and not bool(data.get("machine_oee_completion"))
+            and actual_qty is not None
+            and 0 < actual_qty < int(available_qty or 0)
+        ):
+            return jsonify({
+                "success": False,
+                "error": (
+                    "Partial Qty requires a selected source route. "
+                    "Refresh Page 3. Full-stage advancement blocked."
+                )
+            }), 409
 
         if old_process.get("in_time") is None:
             cursor.execute(
@@ -3224,14 +4089,35 @@ def _update_wip_from_saved_timeline():
         #
         # oee_run_processes records which of them the operator
         # ticked, so the two remain distinguishable afterwards.
+        # OEE_NO_BLOCK_V1
+        # Close every stage the move jumped over, whether the jump
+        # came from a Combined Setup or from a bypassed stage skip.
+        _span_close_upto = None
+
         if (
             is_combined_run_completion
             and combined_end_idx is not None
             and combined_end_idx > old_idx
         ):
+            _span_close_upto = combined_end_idx
+
+        elif (
+            (
+                oee_never_block
+                # INCOMING_RECEIPT_ANY_PREVIOUS_V1
+                # The receipt closes every stage it jumped over, so
+                # no route stage is ever left silently open.
+                or incoming_receipt
+            )
+            and new_idx is not None
+            and new_idx > old_idx + 1
+        ):
+            _span_close_upto = new_idx - 1
+
+        if _span_close_upto is not None:
             for span_idx in range(
                 old_idx + 1,
-                combined_end_idx + 1,
+                _span_close_upto + 1,
             ):
                 span_row = process_rows[span_idx]
 
@@ -3353,6 +4239,18 @@ def _update_wip_from_saved_timeline():
             ),
         )
 
+        # OEE_NO_BLOCK_V1
+        # Record the bypasses on the movement so the log explains
+        # how the job card got here.
+        if oee_gate_bypass:
+            _bypass_note = "GATE_BYPASSED: " + "; ".join(
+                oee_gate_bypass
+            )
+            if stage_remark:
+                stage_remark = stage_remark + " | " + _bypass_note
+            else:
+                stage_remark = _bypass_note
+
         # SPLIT_QTY_WIP_V1_START
         # Keep quantity-level WIP beside the legacy JC-level wip_status.
         #
@@ -3364,6 +4262,27 @@ def _update_wip_from_saved_timeline():
         #   CNC 1st Side available = 25
         #   CNC 2nd Side available = 25
         #
+        # LEDGER_FOLLOWS_MAP_V1
+        # A move made without quantities updated the timeline
+        # only, leaving the pieces at the previous process.
+        # Everything available now follows the map.
+        if (
+            not outcome_keys_present
+            and not is_terminal_without_next_process
+            and new_stage
+            and str(new_stage).strip().lower()
+                != str(old_stage).strip().lower()
+        ):
+            carry_stage_quantity_forward(
+                cursor,
+                job_card_item_id=int(
+                    item_row.get("job_card_item_id")
+                ),
+                job_card_no=job_card_no,
+                from_process=old_stage,
+                to_process=new_stage,
+            )
+
         if outcome_keys_present:
             split_to_process = (
                 None
@@ -4303,736 +5222,28 @@ LIMIT 10
     methods=["POST"]
 )
 def operator_undo_completion():
-    """
-    Reverses only the logged-in Operator's latest valid completion.
 
-    It does not use or modify the Admin/Supervisor rollback route.
-    """
-    conn = None
-    cursor = None
-
-    try:
-        role = (session.get("role") or "").strip().lower()
-        operator_user_id = session.get("user_id")
-        operator_name = (
-            session.get("full_name")
-            or session.get("username")
-            or "Operator"
+    # OEE_OPERATOR_UNDO_REMOVED_V1
+    #
+    # Operator-side Undo is withdrawn. It reversed the item and
+    # the timeline but never the split-quantity ledger, so every
+    # use left pieces stranded at a downstream stage while the
+    # job card jumped back, which is the drift the ledger work
+    # removed everywhere else.
+    #
+    # Reversals now go through the supervisor rollback, which
+    # moves the quantity back with the stage.
+    #
+    # The body below is left in place, unreachable, so the fix
+    # is one line to undo if the decision is ever revisited.
+    return jsonify({
+        "success": False,
+        "error": (
+            "Undo has been withdrawn. Ask a supervisor to roll "
+            "the stage back."
         )
+    }), 403
 
-        if role != "operator":
-            return jsonify({
-                "success": False,
-                "error": "Operator access required."
-            }), 403
-
-        if not operator_user_id:
-            return jsonify({
-                "success": False,
-                "error": "Operator session is missing the user ID."
-            }), 403
-
-        data = request.json or {}
-
-        try:
-            completion_id = int(data.get("completion_id"))
-        except (TypeError, ValueError):
-            return jsonify({
-                "success": False,
-                "error": "A valid completion ID is required."
-            }), 400
-
-        undo_reason = (
-            data.get("undo_reason")
-            or ""
-        ).strip()
-
-        if not undo_reason:
-            return jsonify({
-                "success": False,
-                "error": "Undo reason is required."
-            }), 400
-
-        conn = get_connection()
-        cursor = conn.cursor(dictionary=True)
-
-        _ensure_operator_completion_log_table(cursor)
-        conn.commit()
-        conn.start_transaction()
-
-        # Undo is validated per job card and item.
-        # A later completion on another job card does not block this Undo.
-        cursor.execute(
-            """
-            SELECT *
-            FROM operator_completion_log
-            WHERE id = %s
-              AND operator_user_id = %s
-              AND status = 'active'
-            LIMIT 1
-            FOR UPDATE
-            """,
-            (
-                completion_id,
-                operator_user_id,
-            ),
-        )
-
-        log_row = cursor.fetchone()
-
-        if not log_row:
-            conn.rollback()
-
-            return jsonify({
-                "success": False,
-                "error": (
-                    "This completion is no longer available "
-                    "for Undo."
-                )
-            }), 404
-
-        job_card_no = log_row["job_card_no"]
-        item_name = log_row["item_name"]
-        old_stage = log_row["old_stage"]
-        new_stage = log_row["new_stage"]
-
-        cursor.execute(
-            """
-            SELECT 1
-            FROM supervisor_process_access
-            WHERE user_id = %s
-              AND LOWER(TRIM(process_name))
-                  = LOWER(TRIM(%s))
-            LIMIT 1
-            """,
-            (
-                operator_user_id,
-                old_stage,
-            ),
-        )
-
-        if not cursor.fetchone():
-            conn.rollback()
-
-            return jsonify({
-                "success": False,
-                "error": (
-                    "You are no longer assigned to the "
-                    f"process '{old_stage}'."
-                )
-            }), 403
-
-        cursor.execute(
-            """
-            SELECT
-                jci.wip_status,
-                jc.final_status,
-                jc.so_no,
-                jc.child_code
-            FROM job_card_items jci
-            JOIN job_cards jc
-              ON jc.job_card_no = jci.job_card_no
-            WHERE jci.job_card_no = %s
-              AND TRIM(jci.item_name) = TRIM(%s)
-            LIMIT 1
-            FOR UPDATE
-            """,
-            (
-                job_card_no,
-                item_name,
-            ),
-        )
-
-        current_item = cursor.fetchone()
-
-        if not current_item:
-            conn.rollback()
-
-            return jsonify({
-                "success": False,
-                "error": "Job-card item was not found."
-            }), 404
-
-        if (
-            str(current_item.get("wip_status") or "")
-            .strip()
-            .lower()
-            != str(new_stage or "").strip().lower()
-        ):
-            conn.rollback()
-
-            return jsonify({
-                "success": False,
-                "error": (
-                    "Undo is blocked because the job card "
-                    "has already moved again."
-                )
-            }), 409
-
-        cursor.execute(
-            """
-            SELECT id
-            FROM audit_trail
-            WHERE job_card_no = %s
-              AND TRIM(item_name) = TRIM(%s)
-            ORDER BY id DESC
-            LIMIT 1
-            """,
-            (
-                job_card_no,
-                item_name,
-            ),
-        )
-
-        latest_audit = cursor.fetchone()
-
-        if (
-            not latest_audit
-            or int(latest_audit["id"])
-            != int(log_row["completion_audit_id"] or 0)
-        ):
-            conn.rollback()
-
-            return jsonify({
-                "success": False,
-                "error": (
-                    "Undo is blocked because another user or "
-                    "process has modified this job card."
-                )
-            }), 409
-
-        # Extra dependency protection for a terminal -C completion.
-        # Block Undo when a related upper-level job card has moved
-        # after this child completion.
-        if str(new_stage or "").strip().lower() == "completed":
-            child_code = (
-                current_item.get("child_code")
-                or ""
-            ).strip()
-
-            if not child_code:
-                conn.rollback()
-
-                return jsonify({
-                    "success": False,
-                    "error": (
-                        "This final -C completion requires "
-                        "Supervisor reversal because its item "
-                        "code cannot be verified safely."
-                    )
-                }), 409
-
-            cursor.execute(
-                """
-                WITH RECURSIVE ancestors AS (
-                    SELECT bl.parent_code
-                    FROM bom_links bl
-                    WHERE bl.child_code = %s
-
-                    UNION
-
-                    SELECT bl.parent_code
-                    FROM bom_links bl
-                    JOIN ancestors a
-                      ON bl.child_code = a.parent_code
-                )
-                SELECT
-                    at.job_card_no,
-                    at.old_stage,
-                    at.new_stage,
-                    at.changed_at
-                FROM job_cards upper_jc
-                JOIN audit_trail at
-                  ON at.job_card_no = upper_jc.job_card_no
-                WHERE COALESCE(
-                          NULLIF(TRIM(upper_jc.so_no), ''),
-                          '__BLANK_SO__'
-                      )
-                      =
-                      COALESCE(
-                          NULLIF(TRIM(%s), ''),
-                          '__BLANK_SO__'
-                      )
-                  AND upper_jc.child_code IN (
-                      SELECT parent_code
-                      FROM ancestors
-                  )
-                  AND at.changed_at > %s
-                ORDER BY at.changed_at DESC
-                LIMIT 1
-                """,
-                (
-                    child_code,
-                    current_item.get("so_no"),
-                    log_row["completed_at"],
-                ),
-            )
-
-            upper_activity = cursor.fetchone()
-
-            if upper_activity:
-                conn.rollback()
-
-                return jsonify({
-                    "success": False,
-                    "error": (
-                        "Undo is blocked because a related "
-                        "upper-level job card has already moved "
-                        "after this -C completion. Contact the "
-                        "Supervisor."
-                    ),
-                    "upper_job_card_no": (
-                        upper_activity.get("job_card_no")
-                    ),
-                }), 409
-
-        cursor.execute(
-            """
-            SELECT
-                id,
-                in_time,
-                out_time,
-                COALESCE(is_completed, 0) AS is_completed,
-                actual_days,
-                end_date
-            FROM job_card_process_days
-            WHERE id = %s
-              AND job_card_no = %s
-            LIMIT 1
-            FOR UPDATE
-            """,
-            (
-                log_row["old_process_id"],
-                job_card_no,
-            ),
-        )
-
-        current_old_process = cursor.fetchone()
-
-        if (
-            not current_old_process
-            or int(
-                current_old_process.get("is_completed") or 0
-            ) != 1
-            or current_old_process.get("out_time") is None
-        ):
-            conn.rollback()
-
-            return jsonify({
-                "success": False,
-                "error": (
-                    "Undo is blocked because the completed "
-                    "process state has changed."
-                )
-            }), 409
-
-        if log_row.get("next_process_id") is not None:
-            cursor.execute(
-                """
-                SELECT
-                    id,
-                    in_time,
-                    out_time,
-                    COALESCE(is_completed, 0) AS is_completed,
-                    actual_days,
-                    end_date
-                FROM job_card_process_days
-                WHERE id = %s
-                  AND job_card_no = %s
-                LIMIT 1
-                FOR UPDATE
-                """,
-                (
-                    log_row["next_process_id"],
-                    job_card_no,
-                ),
-            )
-
-            current_next_process = cursor.fetchone()
-
-            if not current_next_process:
-                conn.rollback()
-
-                return jsonify({
-                    "success": False,
-                    "error": (
-                        "Undo is blocked because the next "
-                        "process row no longer exists."
-                    )
-                }), 409
-
-            is_store_move = (
-                str(new_stage or "").strip().lower()
-                == "store"
-            )
-
-            if is_store_move:
-                next_state_valid = (
-                    int(
-                        current_next_process.get(
-                            "is_completed"
-                        ) or 0
-                    ) == 1
-                    and current_next_process.get(
-                        "out_time"
-                    ) is not None
-                )
-            else:
-                next_state_valid = (
-                    int(
-                        current_next_process.get(
-                            "is_completed"
-                        ) or 0
-                    ) == 0
-                    and current_next_process.get(
-                        "in_time"
-                    ) is not None
-                    and current_next_process.get(
-                        "out_time"
-                    ) is None
-                )
-
-            if not next_state_valid:
-                conn.rollback()
-
-                return jsonify({
-                    "success": False,
-                    "error": (
-                        "Undo is blocked because the next "
-                        "process has already started or changed."
-                    )
-                }), 409
-
-        # Restore the process that was incorrectly completed.
-        cursor.execute(
-            """
-            UPDATE job_card_process_days
-            SET in_time = %s,
-                out_time = %s,
-                is_completed = %s,
-                actual_days = %s,
-                end_date = %s,
-                is_subcontract = %s,
-                vendor_name = %s
-            WHERE id = %s
-              AND job_card_no = %s
-            """,
-            (
-                log_row.get("old_process_in_time"),
-                log_row.get("old_process_out_time"),
-                log_row.get(
-                    "old_process_is_completed"
-                ),
-                log_row.get("old_process_actual_days"),
-                log_row.get("old_process_end_date"),
-                log_row.get(
-                    "old_process_is_subcontract"
-                ),
-                log_row.get("old_process_vendor_name"),
-                log_row["old_process_id"],
-                job_card_no,
-            ),
-        )
-
-        # Restore the automatically opened/completed next row.
-        if log_row.get("next_process_id") is not None:
-            cursor.execute(
-                """
-                UPDATE job_card_process_days
-                SET in_time = %s,
-                    out_time = %s,
-                    is_completed = %s,
-                    actual_days = %s,
-                    end_date = %s,
-                    is_subcontract = %s,
-                    vendor_name = %s
-                WHERE id = %s
-                  AND job_card_no = %s
-                """,
-                (
-                    log_row.get("next_process_in_time"),
-                    log_row.get("next_process_out_time"),
-                    log_row.get(
-                        "next_process_is_completed"
-                    ),
-                    log_row.get(
-                        "next_process_actual_days"
-                    ),
-                    log_row.get("next_process_end_date"),
-                    log_row.get(
-                        "next_process_is_subcontract"
-                    ),
-                    log_row.get(
-                        "next_process_vendor_name"
-                    ),
-                    log_row["next_process_id"],
-                    job_card_no,
-                ),
-            )
-
-        # Restore the exact item values from before completion.
-        cursor.execute(
-            """
-            UPDATE job_card_items
-            SET wip_status = %s,
-                actual_qty = %s,
-                rejected_qty = %s,
-                hold_qty = %s,
-                rejection_reason = %s,
-                hold_reason = %s,
-                remarks = %s,
-                remaining_days = %s,
-                wip_stage_days = %s
-            WHERE job_card_no = %s
-              AND TRIM(item_name) = TRIM(%s)
-            """,
-            (
-                log_row.get(
-                    "previous_item_wip_status"
-                ),
-                log_row.get(
-                    "previous_item_actual_qty"
-                ),
-                log_row.get(
-                    "previous_item_rejected_qty"
-                ),
-                log_row.get(
-                    "previous_item_hold_qty"
-                ),
-                log_row.get(
-                    "previous_item_rejection_reason"
-                ),
-                log_row.get(
-                    "previous_item_hold_reason"
-                ),
-                log_row.get(
-                    "previous_item_remarks"
-                ),
-                log_row.get(
-                    "previous_item_remaining_days"
-                ),
-                log_row.get(
-                    "previous_item_wip_stage_days"
-                ),
-                job_card_no,
-                item_name,
-            ),
-        )
-
-        cursor.execute(
-            """
-            UPDATE job_cards
-            SET final_status = %s
-            WHERE job_card_no = %s
-            """,
-            (
-                log_row.get(
-                    "previous_job_final_status"
-                ) or "Pending",
-                job_card_no,
-            ),
-        )
-
-        # Cascade: also undo all active partial entries for same JC+item.
-        # Partial entries have old_stage == new_stage (process didn't advance).
-        # Find the earliest partial entry to get the true original state.
-        cursor.execute(
-            """
-            SELECT id, previous_item_actual_qty, previous_item_rejected_qty,
-                   previous_item_hold_qty, previous_item_remarks,
-                   previous_item_remaining_days, previous_item_wip_stage_days
-            FROM operator_completion_log
-            WHERE job_card_no = %s
-              AND TRIM(item_name) = TRIM(%s)
-              AND operator_user_id = %s
-              AND status = 'active'
-              AND old_stage = new_stage
-            ORDER BY id ASC
-            LIMIT 1
-            """,
-            (job_card_no, item_name, operator_user_id),
-        )
-        earliest_partial = cursor.fetchone()
-
-        if earliest_partial:
-            # Restore to the state BEFORE the first partial entry
-            cursor.execute(
-                """
-                UPDATE job_card_items
-                SET actual_qty = %s,
-                    rejected_qty = %s,
-                    hold_qty = %s,
-                    pending_qty = 0,
-                    remarks = %s,
-                    remaining_days = %s,
-                    wip_stage_days = %s
-                WHERE job_card_no = %s
-                  AND TRIM(item_name) = TRIM(%s)
-                """,
-                (
-                    earliest_partial.get("previous_item_actual_qty") or 0,
-                    earliest_partial.get("previous_item_rejected_qty") or 0,
-                    earliest_partial.get("previous_item_hold_qty") or 0,
-                    earliest_partial.get("previous_item_remarks"),
-                    earliest_partial.get("previous_item_remaining_days"),
-                    earliest_partial.get("previous_item_wip_stage_days"),
-                    job_card_no,
-                    item_name,
-                ),
-            )
-
-            # OEE_UNDO_INTEGRATION_V1
-            # Mirror the existing cascade semantics exactly:
-            # active partial completion rows being cascaded below
-            # must have their linked active OEE entries marked undone
-            # inside this same transaction.
-            cursor.execute(
-                """
-                UPDATE oee_entries oe
-                JOIN operator_completion_log ocl
-                  ON ocl.id = oe.operator_completion_id
-                SET oe.record_status = 'undone',
-                    oe.undone_at = NOW(),
-                    oe.undone_by_user_id = %s,
-                    oe.undo_reason = %s
-                WHERE ocl.job_card_no = %s
-                  AND TRIM(ocl.item_name) = TRIM(%s)
-                  AND ocl.operator_user_id = %s
-                  AND ocl.status = 'active'
-                  AND ocl.old_stage = ocl.new_stage
-                  AND oe.record_status = 'active'
-                """,
-                (
-                    operator_user_id,
-                    'Cascade undo: ' + undo_reason,
-                    job_card_no,
-                    item_name,
-                    operator_user_id,
-                ),
-            )
-
-            # Mark all partial entries as undone
-            cursor.execute(
-                """
-                UPDATE operator_completion_log
-                SET status = 'undone',
-                    undone_at = NOW(),
-                    undo_reason = %s
-                WHERE job_card_no = %s
-                  AND TRIM(item_name) = TRIM(%s)
-                  AND operator_user_id = %s
-                  AND status = 'active'
-                  AND old_stage = new_stage
-                """,
-                (
-                    'Cascade undo: ' + undo_reason,
-                    job_card_no,
-                    item_name,
-                    operator_user_id,
-                ),
-            )
-
-        cursor.execute(
-            """
-            INSERT INTO audit_trail (
-                job_card_no,
-                item_name,
-                old_stage,
-                new_stage,
-                changed_by,
-                changed_at
-            )
-            VALUES (%s, %s, %s, %s, %s, NOW())
-            """,
-            (
-                job_card_no,
-                item_name,
-                new_stage,
-                old_stage,
-                operator_name,
-            ),
-        )
-
-        reversal_audit_id = cursor.lastrowid
-
-        cursor.execute(
-            """
-            UPDATE operator_completion_log
-            SET status = 'undone',
-                undone_at = NOW(),
-                undo_reason = %s,
-                reversal_audit_id = %s
-            WHERE id = %s
-              AND operator_user_id = %s
-              AND status = 'active'
-            """,
-            (
-                undo_reason,
-                reversal_audit_id,
-                completion_id,
-                operator_user_id,
-            ),
-        )
-
-        if cursor.rowcount != 1:
-            conn.rollback()
-
-            return jsonify({
-                "success": False,
-                "error": (
-                    "Undo could not be completed because "
-                    "the completion status changed."
-                )
-            }), 409
-
-        # Mark the OEE entry linked to the selected completion as undone.
-        # Non-OEE completions simply update zero rows, which is valid.
-        cursor.execute(
-            """
-            UPDATE oee_entries
-            SET record_status = 'undone',
-                undone_at = NOW(),
-                undone_by_user_id = %s,
-                undo_reason = %s
-            WHERE operator_completion_id = %s
-              AND record_status = 'active'
-            """,
-            (
-                operator_user_id,
-                undo_reason,
-                completion_id,
-            ),
-        )
-
-        conn.commit()
-
-        return jsonify({
-            "success": True,
-            "message": (
-                f"Completion undone. Job card returned "
-                f"to '{old_stage}'."
-            ),
-            "job_card_no": job_card_no,
-            "item_name": item_name,
-            "restored_stage": old_stage,
-            "undo_reason": undo_reason,
-        })
-
-    except Exception as error:
-        if conn:
-            conn.rollback()
-
-        return jsonify({
-            "success": False,
-            "error": str(error),
-        }), 500
-
-    finally:
-        if cursor:
-            cursor.close()
-
-        if conn:
-            conn.close()
 
 
 @quality_check_bp.route("/api/quality_check", methods=["POST"])
@@ -5435,6 +5646,20 @@ def set_subcontract():
             current_item["id"]
         ))
 
+        # LEDGER_FOLLOWS_MAP_SUBCON_V1
+        # Sending a stage out to a vendor moves the job card
+        # forward, so the pieces move with it. A first process
+        # started from Pending has no source stage to draw from,
+        # so nothing is carried there.
+        if current_row:
+            carry_stage_quantity_forward(
+                cursor,
+                job_card_item_id=int(current_item["id"]),
+                job_card_no=job_card_no,
+                from_process=current_wip,
+                to_process=next_row["process_name"],
+            )
+
         cursor.execute("""
             INSERT INTO audit_trail
             (job_card_no, item_name, old_stage, new_stage, changed_by, changed_at)
@@ -5471,6 +5696,98 @@ def set_subcontract():
             cursor.close()
         if conn:
             conn.close()
+
+
+
+# NMTG_AUTO_APPROVAL_EVENT_V22
+@quality_check_bp.after_request
+def _nmtg_auto_approval_after_traceability_v22(response):
+    from flask import request, current_app
+
+    if request.method != "POST":
+        return response
+
+    if not (200 <= response.status_code < 300):
+        return response
+
+    path = request.path.rstrip("/").lower()
+    completion_paths = {
+        "/api/wip/update",
+        "/api/wip/subcontract",
+        "/api/wip/subcontract_complete",
+    }
+    if path not in completion_paths:
+        return response
+
+    response_data = response.get_json(silent=True)
+    if not isinstance(response_data, dict):
+        return response
+    if response_data.get("success") is not True:
+        return response
+
+    # Starting the first subcontract process and partial WIP submissions do
+    # not complete a saved route stage, so there is nothing to synchronize.
+    if path in {"/api/wip/update", "/api/wip/subcontract"}:
+        old_stage = str(response_data.get("old_stage") or "").strip()
+        new_stage = str(response_data.get("new_stage") or "").strip()
+        # NMTG_SFG_AUTO_APPROVAL_PARTIAL_TRIGGER_FIX01
+        # Partial WIP response keeps old_stage == new_stage for legacy UI.
+        # A zero source balance means the actual saved source stage closed.
+        partial_saved = response_data.get("pq_sfg_movement_saved") is True
+        if partial_saved:
+            try:
+                source_remaining = int(response_data.get("source_remaining"))
+            except (TypeError, ValueError):
+                return response
+            if source_remaining != 0:
+                return response
+        elif not old_stage or not new_stage or old_stage == new_stage:
+            return response
+        if path == "/api/wip/subcontract" and old_stage.casefold() == "pending":
+            return response
+
+    data = request.get_json(silent=True) or {}
+
+    if not isinstance(data, dict):
+        return response
+
+    jc_no = str(data.get("job_card_no") or "").strip()
+
+    if not jc_no:
+        return response
+
+    conn = None
+
+    try:
+        from routes.dispatch_auto_approval import (
+            synchronize_automatic_approvals
+        )
+
+        conn = get_connection()
+
+        count = synchronize_automatic_approvals(
+            conn,
+            job_card_no=jc_no
+        )
+
+        if count:
+            current_app.logger.info(
+                "Auto Approval V2.2: %s approvals for JC %s",
+                count,
+                jc_no
+            )
+
+    except Exception:
+        current_app.logger.exception(
+            "Auto Approval V2.2 failed for JC %s",
+            jc_no
+        )
+
+    finally:
+        if conn:
+            conn.close()
+
+    return response
 
 
 @quality_check_bp.route("/api/wip/subcontract_complete", methods=["POST"])
@@ -5647,6 +5964,28 @@ def complete_subcontract():
                         WHERE job_card_no = %s AND id = %s
                     """, (job_card_no, next_proc_id))
 
+        # LEDGER_FOLLOWS_MAP_SUBCON_V1
+        # Material back from the vendor moves on to the next
+        # process, so the register follows it.
+        cursor.execute("""
+            SELECT id
+            FROM job_card_items
+            WHERE job_card_no = %s
+              AND TRIM(item_name) = TRIM(%s)
+            LIMIT 1
+        """, (job_card_no, item_name.strip()))
+
+        _sc_item = cursor.fetchone() or {}
+
+        if _sc_item.get("id") and new_wip:
+            carry_stage_quantity_forward(
+                cursor,
+                job_card_item_id=int(_sc_item["id"]),
+                job_card_no=job_card_no,
+                from_process=process,
+                to_process=new_wip,
+            )
+
         cursor.execute("""
             INSERT INTO audit_trail
             (job_card_no, item_name, old_stage, new_stage, changed_by, changed_at)
@@ -5768,6 +6107,146 @@ def rollback_wip_stage():
             WHERE job_card_no = %s
               AND TRIM(item_name) = TRIM(%s)
         """, (target_stage, job_card_no, item_name))
+
+        # OEE_ROLLBACK_STAGE_QTY_V1
+        # Rollback predates the split-quantity ledger, so it
+        # moved the timeline back and left the pieces parked at
+        # the stage they had reached. Everything sitting after
+        # the target is pulled back to it, and the stages that
+        # had passed those pieces forward stop counting them.
+        # Scrap is not resurrected: a rollback does not un-reject.
+        cursor.execute(
+            """
+            SELECT id
+            FROM job_card_items
+            WHERE job_card_no = %s
+              AND TRIM(item_name) = TRIM(%s)
+            LIMIT 1
+            """,
+            (job_card_no, item_name),
+        )
+
+        rb_item = cursor.fetchone() or {}
+        rb_item_id = rb_item.get("id")
+
+        if rb_item_id:
+
+            target_name = str(
+                rows[target_idx].get("process_name") or ""
+            ).strip()
+
+            forward_names = [
+                str(r.get("process_name") or "").strip()
+                for r in rows[target_idx + 1:]
+                if str(r.get("process_name") or "").strip()
+            ]
+
+            moved_back = 0
+
+            if forward_names:
+
+                fwd_ph = ",".join(
+                    ["LOWER(TRIM(%s))"] * len(forward_names)
+                )
+
+                cursor.execute(
+                    """
+                    SELECT
+                        COALESCE(SUM(qty_available), 0) AS av,
+                        COALESCE(SUM(qty_hold), 0)      AS hd
+                    FROM job_card_stage_qty
+                    WHERE job_card_item_id = %s
+                      AND LOWER(TRIM(process_name)) IN (
+                    """ + fwd_ph + """
+                      )
+                    """,
+                    tuple([rb_item_id] + forward_names),
+                )
+
+                tot = cursor.fetchone() or {}
+
+                moved_back = (
+                    int(tot.get("av") or 0)
+                    + int(tot.get("hd") or 0)
+                )
+
+                if moved_back > 0:
+
+                    cursor.execute(
+                        """
+                        UPDATE job_card_stage_qty
+                        SET qty_available = 0,
+                            qty_hold = 0
+                        WHERE job_card_item_id = %s
+                          AND LOWER(TRIM(process_name)) IN (
+                        """ + fwd_ph + """
+                          )
+                        """,
+                        tuple([rb_item_id] + forward_names),
+                    )
+
+            if moved_back > 0:
+
+                chain_names = [
+                    str(r.get("process_name") or "").strip()
+                    for r in rows[target_idx:]
+                    if str(r.get("process_name") or "").strip()
+                ]
+
+                chain_ph = ",".join(
+                    ["LOWER(TRIM(%s))"] * len(chain_names)
+                )
+
+                cursor.execute(
+                    """
+                    UPDATE job_card_stage_qty
+                    SET qty_moved_out = GREATEST(
+                            COALESCE(qty_moved_out, 0) - %s,
+                            0
+                        )
+                    WHERE job_card_item_id = %s
+                      AND LOWER(TRIM(process_name)) IN (
+                    """ + chain_ph + """
+                      )
+                    """,
+                    tuple(
+                        [moved_back, rb_item_id]
+                        + chain_names
+                    ),
+                )
+
+                cursor.execute(
+                    """
+                    UPDATE job_card_stage_qty
+                    SET qty_available =
+                            COALESCE(qty_available, 0) + %s
+                    WHERE job_card_item_id = %s
+                      AND LOWER(TRIM(process_name)) =
+                          LOWER(TRIM(%s))
+                    """,
+                    (moved_back, rb_item_id, target_name),
+                )
+
+                if cursor.rowcount == 0:
+
+                    cursor.execute(
+                        """
+                        INSERT INTO job_card_stage_qty
+                        (
+                            job_card_item_id,
+                            job_card_no,
+                            process_name,
+                            qty_available
+                        )
+                        VALUES (%s, %s, %s, %s)
+                        """,
+                        (
+                            rb_item_id,
+                            job_card_no,
+                            target_name,
+                            moved_back,
+                        ),
+                    )
 
         cursor.execute("""
             INSERT INTO audit_trail
@@ -8545,11 +9024,11 @@ def oee_machine_selection_v1():
             conn.close()
 
 # MACHINE_OEE_OPERATOR_PAGE_V1
-@quality_check_bp.route(
-    "/oee-machine/operator",
-    methods=["GET"]
-)
-def machine_oee_operator_page_v1():
+# MACHINE_OEE_OPERATOR_VUE_PARALLEL_V1
+def _machine_oee_operator_page_impl_v1(
+    template_name,
+    endpoint_name,
+):
     """
     Dedicated CNC/VMC Machine OEE operator page.
 
@@ -8618,7 +9097,7 @@ def machine_oee_operator_page_v1():
                     if _first:
                         return redirect(
                             _url_for(
-                                "quality_check.machine_oee_operator_page_v1",
+                                endpoint_name,
                                 machine_id=_first["id"]
                             )
                         )
@@ -8890,7 +9369,7 @@ def machine_oee_operator_page_v1():
             }]
 
         return render_template(
-            "oee_machine_operator.html",
+            template_name,
             machine=machine,
             operator_name=operator_name,
             zone_login=zone_login,
@@ -8916,6 +9395,39 @@ def machine_oee_operator_page_v1():
             conn.close()
 
 
+# ============================================================
+# MACHINE OEE STANDARD PAGE
+# ============================================================
+
+@quality_check_bp.route(
+    "/oee-machine/operator",
+    methods=["GET"],
+)
+def machine_oee_operator_page_v1():
+
+    return _machine_oee_operator_page_impl_v1(
+        "oee_machine_operator.html",
+        "quality_check.machine_oee_operator_page_v1",
+    )
+
+
+# ============================================================
+# MACHINE OEE VUE PILOT
+#
+# Parallel endpoint.
+# Original HTML/CSS/JS endpoint remains available.
+# ============================================================
+
+@quality_check_bp.route(
+    "/oee-machine/operator-vue",
+    methods=["GET"],
+)
+def machine_oee_operator_vue_page_v1():
+
+    return _machine_oee_operator_page_impl_v1(
+        "oee_machine_operator_vue.html",
+        "quality_check.machine_oee_operator_vue_page_v1",
+    )
 
 # OEE_SELECTED_MACHINE_SUPERVISOR_UI_V98
 # Selected Machine OEE page now carries
@@ -9749,6 +10261,174 @@ def machine_oee_start_run_v1():
         )
 
 
+        # OEE_LEDGER_CATCHUP_V1
+        # A job card can advance through paths that never touch
+        # the split-quantity ledger, leaving the pieces parked
+        # at an earlier stage while the timeline has moved on.
+        # The OEE start then refuses, because the stage it is
+        # asked to run holds nothing.
+        #
+        # So before the balance is read, quantity is carried
+        # forward from the nearest UPSTREAM stage that the
+        # timeline has already closed. Total is conserved: the
+        # source is debited and credited as moved_out. Nothing
+        # is created, and an open upstream stage is never
+        # touched, so a genuine split is left alone.
+        _cu_target = str(
+            requested_process
+            or legacy_process
+            or ""
+        ).strip()
+
+        if _cu_target:
+
+            cursor.execute(
+                """
+                SELECT
+                    process_name,
+                    COALESCE(is_completed, 0) AS is_completed,
+                    out_time
+                FROM job_card_process_days
+                WHERE job_card_no = %s
+                  AND process_name IS NOT NULL
+                  AND TRIM(process_name) <> ''
+                ORDER BY id
+                """,
+                (job_card_no,),
+            )
+
+            _cu_rows = cursor.fetchall() or []
+
+            _cu_idx = None
+
+            for _i, _r in enumerate(_cu_rows):
+                if _match_processes(
+                    _r.get("process_name"),
+                    _cu_target,
+                ):
+                    _cu_idx = _i
+                    break
+
+            if _cu_idx is not None:
+
+                _cu_item_id = jc_row.get("job_card_item_id")
+
+                cursor.execute(
+                    """
+                    SELECT
+                        COALESCE(qty_available, 0) AS av,
+                        COALESCE(qty_hold, 0)      AS hd
+                    FROM job_card_stage_qty
+                    WHERE job_card_item_id = %s
+                      AND LOWER(TRIM(process_name))
+                          = LOWER(TRIM(%s))
+                    LIMIT 1
+                    FOR UPDATE
+                    """,
+                    (_cu_item_id, _cu_target),
+                )
+
+                _cu_cur = cursor.fetchone()
+
+                _cu_balance = (
+                    int((_cu_cur or {}).get("av") or 0)
+                    + int((_cu_cur or {}).get("hd") or 0)
+                )
+
+                if _cu_balance <= 0:
+
+                    for _j in range(_cu_idx - 1, -1, -1):
+
+                        _src = _cu_rows[_j]
+
+                        _src_closed = (
+                            int(_src.get("is_completed") or 0) == 1
+                            or _src.get("out_time") is not None
+                        )
+
+                        if not _src_closed:
+                            continue
+
+                        _src_name = str(
+                            _src.get("process_name") or ""
+                        ).strip()
+
+                        cursor.execute(
+                            """
+                            SELECT
+                                id,
+                                COALESCE(qty_available, 0) AS av,
+                                COALESCE(qty_hold, 0)      AS hd
+                            FROM job_card_stage_qty
+                            WHERE job_card_item_id = %s
+                              AND LOWER(TRIM(process_name))
+                                  = LOWER(TRIM(%s))
+                            LIMIT 1
+                            FOR UPDATE
+                            """,
+                            (_cu_item_id, _src_name),
+                        )
+
+                        _src_row = cursor.fetchone()
+
+                        if not _src_row:
+                            continue
+
+                        _carry = (
+                            int(_src_row.get("av") or 0)
+                            + int(_src_row.get("hd") or 0)
+                        )
+
+                        if _carry <= 0:
+                            continue
+
+                        cursor.execute(
+                            """
+                            UPDATE job_card_stage_qty
+                            SET qty_available = 0,
+                                qty_hold = 0,
+                                qty_moved_out =
+                                    COALESCE(qty_moved_out, 0) + %s
+                            WHERE id = %s
+                            """,
+                            (_carry, _src_row["id"]),
+                        )
+
+                        cursor.execute(
+                            """
+                            UPDATE job_card_stage_qty
+                            SET qty_available =
+                                    COALESCE(qty_available, 0) + %s
+                            WHERE job_card_item_id = %s
+                              AND LOWER(TRIM(process_name))
+                                  = LOWER(TRIM(%s))
+                            """,
+                            (_carry, _cu_item_id, _cu_target),
+                        )
+
+                        if cursor.rowcount == 0:
+
+                            cursor.execute(
+                                """
+                                INSERT INTO job_card_stage_qty
+                                (
+                                    job_card_item_id,
+                                    job_card_no,
+                                    process_name,
+                                    qty_available
+                                )
+                                VALUES (%s, %s, %s, %s)
+                                """,
+                                (
+                                    _cu_item_id,
+                                    job_card_no,
+                                    _cu_target,
+                                    _carry,
+                                ),
+                            )
+
+                        break
+
         split_stage_available_qty = None
 
 
@@ -9837,11 +10517,607 @@ def machine_oee_start_run_v1():
                 }), 409
 
 
+        # OEE_PROCESS_CHANGE_V1_APPLY
+        #
+        # Operator selected a different current process
+        # via the process-change dropdown. Apply the swap
+        # immediately to job_card_process_days so the run
+        # records the new process.
+
+        # OEE_PM_DRAFT_NORMAL_JC_V1
+        # Track only route edits actually applied by the OEE Start flow.
+        # An unchanged normal JC must never create a Process Master draft.
+        _pm_route_changed = False
+
+        _pc_raw = data.get("process_changes")
+
+        if isinstance(_pc_raw, dict):
+
+            _change_current = _pc_raw.get(
+                "change_current"
+            )
+
+            if (
+                isinstance(_change_current, list)
+                and len(_change_current) > 0
+            ):
+
+                _new_current = str(
+                    _change_current[0] or ""
+                ).strip()
+
+                if (
+                    _new_current
+                    and _new_current.lower().strip()
+                    != current_process.lower().strip()
+                ):
+
+                    # Multi-item JCs share one route.
+                    cursor.execute(
+                        """
+                        SELECT COUNT(*) AS item_count
+                        FROM job_card_items
+                        WHERE job_card_no = %s
+                          AND COALESCE(is_deleted, 0) = 0
+                        """,
+                        (job_card_no,),
+                    )
+
+                    _pc_item_count = int(
+                        (cursor.fetchone() or {}).get(
+                            "item_count"
+                        )
+                        or 0
+                    )
+
+                    if _pc_item_count > 1:
+                        conn.rollback()
+                        return jsonify({
+                            "success": False,
+                            "error": (
+                                f"{job_card_no} has "
+                                f"{_pc_item_count} items "
+                                "sharing one route. "
+                                "Cannot change the process."
+                            )
+                        }), 409
+
+                    # Operator must be allotted.
+                    cursor.execute(
+                        """
+                        SELECT process_name
+                        FROM supervisor_process_access
+                        WHERE user_id = %s
+                        """,
+                        (
+                            session.get("user_id"),
+                        ),
+                    )
+
+                    _pc_allotted = {
+                        str(
+                            r.get("process_name")
+                            or ""
+                        ).strip().lower()
+                        for r in (
+                            cursor.fetchall() or []
+                        )
+                    }
+
+                    if (
+                        _new_current.lower()
+                        not in _pc_allotted
+                    ):
+                        conn.rollback()
+                        return jsonify({
+                            "success": False,
+                            "error": (
+                                "You are not allotted "
+                                f"'{_new_current}'."
+                            )
+                        }), 403
+
+                    # OEE_PROCESS_CURRENT_PROMOTION_V2
+                    # If the selected Current Process already exists later
+                    # in this JC route, promote it instead of leaving a
+                    # duplicate occurrence as the next process.
+                    cursor.execute(
+                        """
+                        SELECT id, process_name, in_time, out_time,
+                               COALESCE(is_completed, 0) AS is_completed
+                        FROM job_card_process_days
+                        WHERE job_card_no = %s
+                        ORDER BY id
+                        FOR UPDATE
+                        """,
+                        (job_card_no,),
+                    )
+                    _pc_route_rows = cursor.fetchall() or []
+
+                    _pc_cur_idx = None
+                    for _i, _r in enumerate(_pc_route_rows):
+                        if _match_processes(
+                            _r.get("process_name"),
+                            current_process,
+                        ):
+                            _pc_cur_idx = _i
+                            if (
+                                _r.get("out_time") is None
+                                and int(_r.get("is_completed") or 0) == 0
+                            ):
+                                break
+
+                    if _pc_cur_idx is None:
+                        conn.rollback()
+                        return jsonify({
+                            "success": False,
+                            "error": (
+                                f"'{current_process}' not found "
+                                "on this Job Card route."
+                            )
+                        }), 409
+
+                    _pc_current_row = _pc_route_rows[_pc_cur_idx]
+                    _pc_promote_row = None
+
+                    for _i, _r in enumerate(_pc_route_rows):
+                        if _i == _pc_cur_idx:
+                            continue
+
+                        if not _match_processes(
+                            _r.get("process_name"),
+                            _new_current,
+                        ):
+                            continue
+
+                        if _i < _pc_cur_idx:
+                            conn.rollback()
+                            return jsonify({
+                                "success": False,
+                                "error": (
+                                    f"'{_new_current}' already exists "
+                                    "earlier on this Job Card route."
+                                )
+                            }), 409
+
+                        _pc_promote_row = _r
+                        break
+
+                    if _pc_promote_row is not None:
+
+                        if (
+                            _pc_promote_row.get("in_time") is not None
+                            or _pc_promote_row.get("out_time") is not None
+                            or int(
+                                _pc_promote_row.get("is_completed")
+                                or 0
+                            ) == 1
+                        ):
+                            conn.rollback()
+                            return jsonify({
+                                "success": False,
+                                "error": (
+                                    "The selected future process has "
+                                    "already started and cannot be promoted."
+                                )
+                            }), 409
+
+                        _pc_future_name = str(
+                            _pc_promote_row.get("process_name") or ""
+                        ).strip()
+
+                        # Future stage-qty placeholders with zero activity
+                        # can be removed. Any real quantity activity blocks
+                        # promotion so the split-WIP ledger stays safe.
+                        cursor.execute(
+                            """
+                            SELECT 1
+                            FROM job_card_stage_qty
+                            WHERE job_card_item_id = %s
+                              AND LOWER(TRIM(process_name))
+                                  = LOWER(TRIM(%s))
+                              AND (
+                                    COALESCE(qty_available, 0) > 0
+                                 OR COALESCE(qty_hold, 0) > 0
+                                 OR COALESCE(qty_rejected, 0) > 0
+                                 OR COALESCE(qty_moved_out, 0) > 0
+                              )
+                            LIMIT 1
+                            FOR UPDATE
+                            """,
+                            (
+                                jc_row.get("job_card_item_id"),
+                                _pc_future_name,
+                            ),
+                        )
+
+                        if cursor.fetchone():
+                            conn.rollback()
+                            return jsonify({
+                                "success": False,
+                                "error": (
+                                    "Quantity activity already exists at "
+                                    f"'{_pc_future_name}'. Cannot promote it."
+                                )
+                            }), 409
+
+                        cursor.execute(
+                            """
+                            DELETE FROM job_card_stage_qty
+                            WHERE job_card_item_id = %s
+                              AND LOWER(TRIM(process_name))
+                                  = LOWER(TRIM(%s))
+                            """,
+                            (
+                                jc_row.get("job_card_item_id"),
+                                _pc_future_name,
+                            ),
+                        )
+
+                    # Rename only the CURRENT route occurrence.
+                    cursor.execute(
+                        """
+                        UPDATE job_card_process_days
+                        SET process_name = %s
+                        WHERE id = %s
+                          AND job_card_no = %s
+                        """,
+                        (
+                            _new_current,
+                            _pc_current_row.get("id"),
+                            job_card_no,
+                        ),
+                    )
+
+                    if cursor.rowcount != 1:
+                        conn.rollback()
+                        return jsonify({
+                            "success": False,
+                            "error": "Current process could not be changed."
+                        }), 409
+
+                    # If this process already existed later in the route,
+                    # remove that future occurrence. This is the important
+                    # duplicate-prevention step.
+                    if _pc_promote_row is not None:
+                        cursor.execute(
+                            """
+                            DELETE FROM job_card_process_days
+                            WHERE id = %s
+                              AND job_card_no = %s
+                            """,
+                            (
+                                _pc_promote_row.get("id"),
+                                job_card_no,
+                            ),
+                        )
+
+                    # Move the current quantity ledger to the newly
+                    # selected Current Process.
+                    cursor.execute(
+                        """
+                        UPDATE job_card_stage_qty
+                        SET process_name = %s
+                        WHERE job_card_item_id = %s
+                          AND LOWER(TRIM(process_name))
+                              = LOWER(TRIM(%s))
+                        """,
+                        (
+                            _new_current,
+                            jc_row.get("job_card_item_id"),
+                            current_process,
+                        ),
+                    )
+
+                    # Update WIP status so completion
+                    # context can match the run process.
+                    cursor.execute(
+                        """
+                        UPDATE job_card_items
+                        SET wip_status = %s
+                        WHERE id = %s
+                          AND job_card_no = %s
+                        """,
+                        (
+                            _new_current,
+                            jc_row.get(
+                                "job_card_item_id"
+                            ),
+                            job_card_no,
+                        ),
+                    )
+
+                    current_process = _new_current
+                    _pm_route_changed = True
+
+            # --- change_next: insert next processes ---
+
+            _change_next = _pc_raw.get(
+                "change_next"
+            )
+
+            if (
+                isinstance(_change_next, list)
+                and len(_change_next) > 0
+            ):
+
+                # De-duplicate and filter trivial entries.
+                _cn_wanted = []
+
+                for _cn_raw_name in _change_next:
+                    _cn_name = str(
+                        _cn_raw_name or ""
+                    ).strip()
+
+                    if not _cn_name:
+                        continue
+
+                    # Skip if same as current process.
+                    if _match_processes(
+                        _cn_name,
+                        current_process,
+                    ):
+                        continue
+
+                    # Skip duplicates within the list.
+                    if any(
+                        _cn_name.lower() == _e.lower()
+                        for _e in _cn_wanted
+                    ):
+                        continue
+
+                    _cn_wanted.append(_cn_name)
+
+                if _cn_wanted:
+
+                    # Reuse allotted set if change_current
+                    # already fetched it; otherwise fetch now.
+                    if "_pc_allotted" not in locals():
+                        cursor.execute(
+                            """
+                            SELECT process_name
+                            FROM supervisor_process_access
+                            WHERE user_id = %s
+                            """,
+                            (
+                                session.get("user_id"),
+                            ),
+                        )
+
+                        _pc_allotted = {
+                            str(
+                                r.get("process_name")
+                                or ""
+                            ).strip().lower()
+                            for r in (
+                                cursor.fetchall()
+                                or []
+                            )
+                        }
+
+                    # Validate each selected process.
+                    for _cn_name in _cn_wanted:
+                        if (
+                            _cn_name.lower()
+                            not in _pc_allotted
+                        ):
+                            conn.rollback()
+                            return jsonify({
+                                "success": False,
+                                "error": (
+                                    "You are not allotted "
+                                    f"'{_cn_name}'."
+                                )
+                            }), 403
+
+                    # Fetch current route.
+                    cursor.execute(
+                        """
+                        SELECT id, process_name
+                        FROM job_card_process_days
+                        WHERE job_card_no = %s
+                        ORDER BY id
+                        """,
+                        (job_card_no,),
+                    )
+
+                    _cn_all_rows = (
+                        cursor.fetchall() or []
+                    )
+
+                    _cn_routed = {
+                        str(
+                            r.get("process_name")
+                            or ""
+                        ).strip().lower()
+                        for r in _cn_all_rows
+                    }
+
+                    for _cn_name in _cn_wanted:
+                        if (
+                            _cn_name.lower()
+                            in _cn_routed
+                        ):
+                            conn.rollback()
+                            return jsonify({
+                                "success": False,
+                                "error": (
+                                    f"'{_cn_name}' is "
+                                    "already on this "
+                                    "job card's route."
+                                )
+                            }), 409
+
+                    # Find current process row id.
+                    _cn_cur_id = None
+
+                    for r in _cn_all_rows:
+                        if _match_processes(
+                            r.get("process_name"),
+                            current_process,
+                        ):
+                            _cn_cur_id = int(
+                                r.get("id") or 0
+                            )
+                            break
+
+                    if not _cn_cur_id:
+                        conn.rollback()
+                        return jsonify({
+                            "success": False,
+                            "error": (
+                                f"'{current_process}' "
+                                "not found on this "
+                                "job card's route."
+                            )
+                        }), 409
+
+                    # Tail rows = everything after
+                    # the current process in the route.
+                    cursor.execute(
+                        """
+                        SELECT *
+                        FROM job_card_process_days
+                        WHERE job_card_no = %s
+                          AND id > %s
+                        ORDER BY id
+                        """,
+                        (
+                            job_card_no,
+                            _cn_cur_id,
+                        ),
+                    )
+
+                    _cn_tail = (
+                        cursor.fetchall() or []
+                    )
+
+                    # Guard: refuse if any later stage
+                    # has already started or completed.
+                    for r in _cn_tail:
+                        if (
+                            r.get("in_time")
+                            is not None
+                            or int(
+                                r.get("is_completed")
+                                or 0
+                            ) == 1
+                        ):
+                            conn.rollback()
+                            return jsonify({
+                                "success": False,
+                                "error": (
+                                    "A later process "
+                                    "has already "
+                                    "started ("
+                                    + str(
+                                        r.get(
+                                            "process_name"
+                                        )
+                                    )
+                                    + "). Cannot insert "
+                                    "ahead of it."
+                                )
+                            }), 409
+
+                    # Delete tail rows so new inserts
+                    # get IDs between current and tail.
+                    if _cn_tail:
+                        cursor.execute(
+                            """
+                            DELETE FROM
+                                job_card_process_days
+                            WHERE job_card_no = %s
+                              AND id > %s
+                            """,
+                            (
+                                job_card_no,
+                                _cn_cur_id,
+                            ),
+                        )
+
+                    # Insert new processes (they get
+                    # the next auto-increment IDs).
+                    cursor.executemany(
+                        """
+                        INSERT INTO
+                            job_card_process_days
+                            (job_card_no,
+                             process_name,
+                             days,
+                             is_completed)
+                        VALUES (%s, %s, 0, 0)
+                        """,
+                        [
+                            (job_card_no, _cn_n)
+                            for _cn_n in _cn_wanted
+                        ],
+                    )
+
+                    # Re-insert tail rows (they get
+                    # even higher IDs, preserving
+                    # route order).
+                    if _cn_tail:
+                        _cn_tcols = [
+                            c
+                            for c
+                            in _cn_tail[0].keys()
+                            if c != "id"
+                        ]
+
+                        if _cn_tcols:
+                            _cn_tsql = (
+                                "INSERT INTO "
+                                "job_card_process_days"
+                                " ("
+                                + ", ".join(
+                                    _cn_tcols
+                                )
+                                + ") VALUES ("
+                                + ", ".join(
+                                    ["%s"]
+                                    * len(_cn_tcols)
+                                )
+                                + ")"
+                            )
+
+                            cursor.executemany(
+                                _cn_tsql,
+                                [
+                                    tuple(
+                                        r[c]
+                                        for c
+                                        in _cn_tcols
+                                    )
+                                    for r in _cn_tail
+                                ],
+                            )
+
+                    _pm_route_changed = True
+
         current_process_lower = (
             current_process.lower()
         )
 
 
+        # OEE_ANY_MACHINE_ANY_PROCESS_V1
+        # Shopfloor rule: any machine may run any process the
+        # operator is allotted.
+        #
+        # Two refusals used to live here:
+        #
+        #   1. the process name had to begin with "CNC Machining"
+        #      or "VMC Machining", so a stage such as
+        #      Drilling & Tapping could never be started;
+        #   2. the machine category had to equal the category
+        #      derived from that name.
+        #
+        # Both are gone. What still gates the start is the
+        # operator's process access and the available quantity at
+        # the stage, both checked below.
+        #
+        # required_category is still derived because the run record
+        # and the logs read better with it, but it decides nothing.
         if current_process_lower.startswith(
             "cnc machining"
         ):
@@ -9853,30 +11129,7 @@ def machine_oee_start_run_v1():
             required_category = "VMC"
 
         else:
-
-            return jsonify({
-                "success": False,
-
-                "error": (
-                    f"{job_card_no} is currently at "
-                    f"{current_process or 'Unknown Process'}, "
-                    f"not CNC/VMC."
-                )
-            }), 400
-
-
-        if required_category != machine_category:
-
-            return jsonify({
-                "success": False,
-
-                "error": (
-                    f"{job_card_no} requires a "
-                    f"{required_category} machine, "
-                    f"but {machine.get('machine_no')} "
-                    f"is {machine_category}."
-                )
-            }), 400
+            required_category = ""
 
 
         # ----------------------------------------------------
@@ -9925,6 +11178,44 @@ def machine_oee_start_run_v1():
         #   "Tapping"
         # ]
         #
+        # OEE_ENTRY_BACKDATE_V1_VALIDATE
+        # The operator may record a run against an earlier date
+        # using the date picker. Today stays the default and a
+        # future date is refused.
+        requested_entry_date = None
+
+        raw_entry_date = str(
+            data.get("entry_date")
+            or ""
+        ).strip()
+
+        if raw_entry_date:
+
+            try:
+                parsed_entry_date = datetime.strptime(
+                    raw_entry_date,
+                    "%Y-%m-%d",
+                ).date()
+            except ValueError:
+                return jsonify({
+                    "success": False,
+                    "error": (
+                        "Entry date must be a valid date "
+                        "in YYYY-MM-DD format."
+                    )
+                }), 400
+
+            if parsed_entry_date > date_cls.today():
+                return jsonify({
+                    "success": False,
+                    "error": (
+                        "Entry date cannot be in the future."
+                    )
+                }), 400
+
+            if parsed_entry_date != date_cls.today():
+                requested_entry_date = parsed_entry_date
+
         combined_processes_raw = data.get(
             "combined_processes"
         )
@@ -10310,9 +11601,24 @@ def machine_oee_start_run_v1():
         ))
 
         run_id = cursor.lastrowid
+
+        # OEE_ENTRY_BACKDATE_V1_APPLY
+        # The INSERT stamps CURDATE(). Override it only when the
+        # operator chose an earlier date. created_at keeps the
+        # real system timestamp for audit.
+        if requested_entry_date is not None:
+            cursor.execute(
+                """
+                UPDATE oee_entries
+                SET entry_date = %s
+                WHERE id = %s
+                """,
+                (
+                    requested_entry_date,
+                    run_id,
+                ),
+            )
         machine_session_id = run_id   # kept as an alias so downstream code doesn't break
-
-
         # COMBINED_SETUP_START_V1_PERSIST
         #
         # oee_entries.process_name remains the first/current
@@ -10451,7 +11757,135 @@ def machine_oee_start_run_v1():
             }), 500
 
 
+        # Capture the final manufacturing route before commit.
+        # Quality Check / Store are JC workflow tail stages and are not
+        # part of the Process Master manufacturing route.
+        _pm_draft_item_code = ""
+        _pm_draft_item_name = str(
+            item_name
+            or jc_row.get("item_name")
+            or ""
+        ).strip()
+        _pm_draft_final_route = []
+
+        if _pm_route_changed:
+            cursor.execute(
+                """
+                SELECT child_code
+                FROM job_cards
+                WHERE job_card_no = %s
+                LIMIT 1
+                """,
+                (job_card_no,),
+            )
+
+            _pm_item_row = cursor.fetchone() or {}
+            _pm_draft_item_code = str(
+                _pm_item_row.get("child_code")
+                or ""
+            ).strip()
+
+            if (
+                not _pm_draft_item_code
+                and _pm_draft_item_name
+            ):
+                cursor.execute(
+                    """
+                    SELECT item_code
+                    FROM items
+                    WHERE TRIM(item_description) = TRIM(%s)
+                    ORDER BY item_code
+                    LIMIT 1
+                    """,
+                    (_pm_draft_item_name,),
+                )
+                _pm_fallback_item = cursor.fetchone() or {}
+                _pm_draft_item_code = str(
+                    _pm_fallback_item.get("item_code")
+                    or ""
+                ).strip()
+
+            cursor.execute(
+                """
+                SELECT process_name
+                FROM job_card_process_days
+                WHERE job_card_no = %s
+                  AND process_name IS NOT NULL
+                  AND TRIM(process_name) <> ''
+                ORDER BY id
+                """,
+                (job_card_no,),
+            )
+
+            for _pm_route_row in (cursor.fetchall() or []):
+                _pm_route_name = str(
+                    _pm_route_row.get("process_name")
+                    or ""
+                ).strip()
+
+                if not _pm_route_name:
+                    continue
+
+                if (
+                    _match_processes(
+                        _pm_route_name,
+                        "Quality Check",
+                    )
+                    or _is_store_stage(
+                        _pm_route_name
+                    )
+                ):
+                    continue
+
+                _pm_draft_final_route.append(
+                    _pm_route_name
+                )
+
         conn.commit()
+
+        # Draft creation is deliberately post-commit and non-blocking.
+        # A Process Master draft failure must never cancel a valid OEE run.
+        process_master_draft = None
+
+        if _pm_route_changed:
+            if (
+                _pm_draft_item_code
+                and _pm_draft_final_route
+            ):
+                try:
+                    process_master_draft = (
+                        create_or_reuse_process_master_route_draft_v1(
+                            item_code=_pm_draft_item_code,
+                            item_name=_pm_draft_item_name,
+                            proposed_route=_pm_draft_final_route,
+                            source_type="OEE_ROUTE_CHANGE",
+                            source_job_card_no=job_card_no,
+                            machine_no=str(
+                                machine.get("machine_no")
+                                or ""
+                            ).strip(),
+                            created_by=(
+                                username
+                                or operator_name
+                                or "system"
+                            ),
+                        )
+                    )
+                except Exception as draft_error:
+                    process_master_draft = {
+                        "success": False,
+                        "status": "DRAFT_ERROR",
+                        "error": str(draft_error),
+                    }
+            else:
+                process_master_draft = {
+                    "success": False,
+                    "status": "DRAFT_SKIPPED",
+                    "error": (
+                        "Process Master item code or final route "
+                        "could not be resolved."
+                    ),
+                }
 
 
         for key in (
@@ -10488,6 +11922,9 @@ def machine_oee_start_run_v1():
 
             "database_name":
                 active_database,
+
+            "process_master_draft":
+                process_master_draft,
         })
 
 
@@ -10565,14 +12002,25 @@ def machine_oee_void_run_v1(run_id):
             + int(run.get("hold_qty") or 0)
         )
 
-        if total_qty > 0:
-            return jsonify({
-                "success": False,
-                "error": (
-                    "Production already recorded on this entry. "
-                    "Contact supervisor to correct."
-                )
-            }), 409
+        # MACHINE_OEE_VOID_NO_QTY_GUARD_V1
+        # The production guard is removed by design.
+        #
+        # A RUNNING entry has never touched the stage quantity
+        # ledger. Quantity only moves at completion, so voiding
+        # a RUNNING entry changes no WIP and no stock.
+        #
+        # Whatever was saved is stamped into remarks first, so a
+        # cancelled run still shows what was discarded.
+        void_note = (
+            (
+                "CANCELLED_WITH_PRODUCTION | "
+                f"OK={int(run.get('ok_qty') or 0)}, "
+                f"REJ={int(run.get('rejected_qty') or 0)}, "
+                f"HOLD={int(run.get('hold_qty') or 0)}"
+            )
+            if total_qty > 0
+            else "CANCELLED_NO_PRODUCTION"
+        )
 
         cursor.execute(
             """
@@ -10580,12 +12028,21 @@ def machine_oee_void_run_v1(run_id):
             SET
                 entry_state   = 'VOID',
                 record_status = 'void',
+                remarks       = CONCAT(
+                    COALESCE(NULLIF(remarks, ''), ''),
+                    CASE
+                        WHEN COALESCE(remarks, '') = ''
+                        THEN ''
+                        ELSE ' | '
+                    END,
+                    %s
+                ),
                 updated_at    = CURRENT_TIMESTAMP
             WHERE id = %s
               AND activity_type IS NULL
               AND UPPER(TRIM(entry_state)) = 'RUNNING'
             """,
-            (run_id,)
+            (void_note, run_id)
         )
         conn.commit()
 
@@ -10950,7 +12407,7 @@ def machine_oee_run_production_v1(run_id):
                 item.get("hold_qty")
                 or 0
             )
-            
+
             if pending_qty > 0 or hold_qty > 0:
                 required_qty = (
                     pending_qty
@@ -15072,7 +16529,6 @@ def machine_oee_tool_uid_generate_v113():
         # TOOL ISSUE V1: resolve machine + operator, insert movement
         # ---------------------------------------------
         issued_status = "AVAILABLE"
-        issued_movement_id = None
         machine_row = None
         operator_row = None
 
@@ -15144,7 +16600,6 @@ def machine_oee_tool_uid_generate_v113():
                     user_id,
                 )
             )
-            issued_movement_id = cursor.lastrowid
 
             cursor.execute(
                 "UPDATE oee_tool_uid SET status = 'IN_USE' "
@@ -17648,6 +19103,179 @@ def machine_oee_run_completion_context_v2(run_id):
             item = cursor.fetchone()
 
 
+        # OEE_EXT_COMPLETION_CONTEXT_V1
+        # Outside job card: uploaded sheet, no job_card_items row.
+        # Build the item from the sheet so the running view gets a
+        # context instead of a 404 polling loop.
+        if not run.get("job_card_item_id"):  # OEE_ONLY_CONTEXT_V1
+
+            _ext_ctx_row = None
+
+            try:
+                _ensure_oee_external_jc_table_v1(cursor)
+
+                cursor.execute(
+                    """
+                    SELECT
+                        id,
+                        job_card_no,
+                        item_name,
+                        item_size,
+                        qty
+                    FROM oee_external_job_cards
+                    WHERE TRIM(job_card_no) = TRIM(%s)
+                      AND is_active = 1
+                    LIMIT 1
+                    """,
+                    (str(run.get("job_card_no") or "").strip(),),
+                )
+
+                _ext_ctx_row = cursor.fetchone()
+
+            except Exception:
+                _ext_ctx_row = None
+
+            # OEE_ONLY_CONTEXT_FALLBACK_V1
+            # Not on the uploaded sheet, so this is an OEE-only
+            # run against a real job card. The item was already
+            # read from job_card_items above.
+            if not _ext_ctx_row and item:
+                _ext_ctx_row = {
+                    "qty": (
+                        item.get("job_card_qty")
+                        or item.get("so_qty")
+                        or 0
+                    ),
+                    "item_name": item.get("item_name") or "",
+                    "item_size": "",
+                }
+
+            if _ext_ctx_row:
+
+                try:
+                    _ext_sheet_qty = int(
+                        float(_ext_ctx_row.get("qty") or 0)
+                    )
+                except Exception:
+                    _ext_sheet_qty = 0
+
+                _ext_done_qty = 0
+
+                try:
+                    cursor.execute("""
+                        SELECT
+                            COALESCE(SUM(
+                                COALESCE(e.ok_qty, 0)
+                                + COALESCE(e.rejected_qty, 0)
+                                + COALESCE(e.rework_qty, 0)
+                            ), 0) AS booked
+                        FROM oee_entries e
+                        WHERE TRIM(e.job_card_no) = TRIM(%s)
+                          AND e.job_card_item_id IS NULL
+                          AND e.activity_type IS NULL
+                          AND e.id <> %s
+                    """, (
+                        str(run.get("job_card_no") or "").strip(),
+                        run_id,
+                    ))
+
+                    _ext_done_row = cursor.fetchone()
+
+                    _ext_done_qty = int(
+                        float(
+                            (_ext_done_row or {}).get("booked") or 0
+                        )
+                    )
+
+                except Exception:
+                    _ext_done_qty = 0
+
+                _ext_left_qty = _ext_sheet_qty - _ext_done_qty
+
+                if _ext_left_qty < 0:
+                    _ext_left_qty = 0
+
+                _ext_label = str(
+                    _ext_ctx_row.get("item_name") or ""
+                ).strip() or "OUTSIDE JOB CARD"
+
+                _ext_size = str(
+                    _ext_ctx_row.get("item_size") or ""
+                ).strip()
+
+                if _ext_size:
+                    _ext_label = f"{_ext_label} ({_ext_size})"
+
+                item = {
+                    "id": 0,
+                    "job_card_no": run.get("job_card_no"),
+                    "item_name": _ext_label,
+                    "wip_status": run.get("process_name"),
+                    "job_card_qty": _ext_sheet_qty,
+                    "so_qty": _ext_sheet_qty,
+                    "actual_qty": _ext_done_qty,
+                    "rejected_qty": 0,
+                    "hold_qty": 0,
+                    "pending_qty": _ext_left_qty,
+                    "is_external_jc": 1,
+                }
+
+                # OEE_EXT_COMPLETION_CONTEXT_RETURN_V1
+                # An outside job card has no route timeline, so the
+                # route checks below cannot run for it. Answer here
+                # with the same payload shape the screen expects.
+                return jsonify({
+                    "success": True,
+
+                    "card": {
+                        "job_card_no":
+                            run.get("job_card_no"),
+
+                        "job_card_item_id": None,
+
+                        "item_name":
+                            item.get("item_name") or "",
+
+                        "current_process":
+                            run.get("process_name"),
+
+                        "next_process": None,
+
+                        "is_combined_run": False,
+                        "combined_processes": [],
+                        "combined_auto_processes": [],
+                        "combined_span_processes": [],
+                        "combined_end_process": None,
+
+                        "job_card_qty": _ext_sheet_qty,
+                        "so_qty": _ext_sheet_qty,
+                        "available_qty": _ext_left_qty,
+                        "actual_qty": _ext_done_qty,
+                        "rejected_qty": 0,
+                        "hold_qty": 0,
+                        "pending_qty": _ext_left_qty,
+
+                        "is_external_jc": True,
+                    },
+
+                    "run": {
+                        "run_id":
+                            run.get("run_id"),
+
+                        "machine_id":
+                            run.get("machine_id"),
+
+                        "machine_no":
+                            run.get("machine_no"),
+
+                        "process_name":
+                            run.get("process_name"),
+
+                        "run_status":
+                            run_status,
+                    }
+                })
+
         if not item:
 
             return jsonify({
@@ -18015,6 +19643,109 @@ def machine_oee_run_completion_context_v2(run_id):
         )
 
 
+        # OEE_LEGACY_VERIFIED_OPENING_QTY_V1
+        # Correct a legacy quantity fallback only when the
+        # uploaded and internal JC totals agree and there is
+        # no recorded production or stage movement.
+        verified_opening_qty = None
+
+        if (
+            split_stage_available_qty is None
+            and pending_qty == 0
+            and hold_qty == 0
+            and run_process
+            and _match_processes(legacy_process, run_process)
+        ):
+            cursor.execute(
+                "SELECT is_auto_oee FROM job_card_items "
+                "WHERE id = %s LIMIT 1",
+                (item.get("id"),),
+            )
+            auto_row = cursor.fetchone() or {}
+
+            if int(auto_row.get("is_auto_oee") or 0) == 1:
+                cursor.execute(
+                    "SELECT COUNT(*) AS n "
+                    "FROM job_card_stage_qty "
+                    "WHERE job_card_item_id = %s",
+                    (item.get("id"),),
+                )
+                stage_rows = int(
+                    (cursor.fetchone() or {}).get("n") or 0
+                )
+
+                if stage_rows == 0:
+                    cursor.execute(
+                        '''
+                        SELECT COUNT(*) AS n
+                        FROM oee_entries
+                        WHERE (
+                            job_card_item_id = %s
+                            OR TRIM(LEADING '0' FROM TRIM(job_card_no))
+                               = TRIM(LEADING '0' FROM TRIM(%s))
+                        )
+                          AND activity_type IS NULL
+                          AND NOT (
+                              UPPER(COALESCE(entry_state, '')) = 'VOID'
+                              AND LOWER(COALESCE(record_status, '')) = 'void'
+                          )
+                          AND NOT (
+                              UPPER(COALESCE(entry_state, '')) = 'RUNNING'
+                              AND LOWER(COALESCE(record_status, '')) = 'draft'
+                              AND COALESCE(ok_qty, 0) = 0
+                              AND COALESCE(rejected_qty, 0) = 0
+                              AND COALESCE(hold_qty, 0) = 0
+                          )
+                        ''',
+                        (item.get("id"), run.get("job_card_no")),
+                    )
+                    recorded_rows = int(
+                        (cursor.fetchone() or {}).get("n") or 0
+                    )
+
+                    if recorded_rows == 0:
+                        cursor.execute(
+                            '''
+                            SELECT qty
+                            FROM oee_external_job_cards
+                            WHERE
+                                TRIM(LEADING '0' FROM TRIM(job_card_no))
+                                = TRIM(LEADING '0' FROM TRIM(%s))
+                              AND is_active = 1
+                            ''',
+                            (run.get("job_card_no"),),
+                        )
+                        upload_rows = cursor.fetchall() or []
+
+                        if len(upload_rows) == 1:
+                            upload_qty = int(
+                                upload_rows[0].get("qty") or 0
+                            )
+                            jc_qty = int(
+                                item.get("job_card_qty")
+                                or item.get("so_qty")
+                                or 0
+                            )
+                            so_qty = int(
+                                item.get("so_qty") or 0
+                            )
+
+                            if upload_qty > 0:
+                                if (
+                                    upload_qty != jc_qty
+                                    or upload_qty != so_qty
+                                ):
+                                    return jsonify({
+                                        "success": False,
+                                        "error": (
+                                            "Uploaded quantity and JMS "
+                                            "Job Card quantity differ. "
+                                            "Reconciliation required."
+                                        ),
+                                    }), 409
+
+                                verified_opening_qty = upload_qty
+
         if split_stage_available_qty is not None:
 
             required_qty = int(
@@ -18027,6 +19758,10 @@ def machine_oee_run_completion_context_v2(run_id):
                 pending_qty
                 + hold_qty
             )
+
+        elif verified_opening_qty is not None:
+
+            required_qty = verified_opening_qty
 
         elif (
             actual_qty > 0
@@ -19139,6 +20874,335 @@ def machine_oee_shift1_override_set_v1():
 # ==========================================================================
 
 
+# ==========================================================================
+# PREV END AS START V1: last end_time for (machine, date, shift)
+# ==========================================================================
+
+@quality_check_bp.route(
+    "/api/oee-machine/last-end-time",
+    methods=["GET"]
+)
+def machine_oee_last_end_time_get_v1():
+    """
+    Latest end_time for (machine, date, shift) across ALL entry types.
+
+    Feeds the Start Time of the next entry on this machine so the machine
+    clock stays continuous. No activity_type filter: machine losses, tool
+    room and tooling all occupy the machine, so any of them may supply the
+    next start time.
+
+    Shift 2 runs 19:00 -> 06:00 under a single entry_date, so an entry
+    ending 02:00 is LATER than one ending 23:50 even though it is the
+    smaller value. Ranking therefore uses minutes-from-shift-start, not
+    the raw time.
+    """
+    conn = None
+    cursor = None
+    try:
+        role = str(session.get("role") or "").strip().lower()
+        if role not in ("operator", "supervisor", "admin", "plant_head"):
+            return jsonify({"success": False, "error": "OEE access denied."}), 403
+
+        try:
+            machine_id = int(str(request.args.get("machine_id") or "").strip())
+        except Exception:
+            return jsonify({"success": False, "error": "machine_id required."}), 400
+
+        entry_date = str(request.args.get("entry_date") or "").strip()
+        if not entry_date:
+            return jsonify({"success": False, "error": "entry_date required."}), 400
+
+        shift_name = str(request.args.get("shift_name") or "").strip()
+        if not shift_name:
+            return jsonify({"success": False, "error": "shift_name required."}), 400
+
+        s_norm = shift_name.lower()
+        if s_norm in ("shift 2", "2nd", "2", "night"):
+            shift_aliases = ("shift 2", "2nd", "2", "night")
+            shift_start_min = 19 * 60
+        else:
+            shift_aliases = ("shift 1", "1st", "1", "day")
+            shift_start_min = 8 * 60
+
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            """
+            SELECT end_time, job_card_no
+            FROM oee_entries
+            WHERE machine_id = %s
+              AND entry_date = %s
+              AND LOWER(TRIM(shift_name)) IN (%s, %s, %s, %s)
+              AND end_time IS NOT NULL
+              AND COALESCE(record_status, 'active') = 'active'
+            """,
+            (machine_id, entry_date) + shift_aliases
+        )
+        rows = cursor.fetchall() or []
+
+        def _to_min(v):
+            if v is None:
+                return None
+            if hasattr(v, "total_seconds"):
+                return int(v.total_seconds()) // 60
+            s = str(v).strip()
+            if not s:
+                return None
+            parts = s.split(":")
+            try:
+                return int(parts[0]) * 60 + int(parts[1])
+            except Exception:
+                return None
+
+        def _fmt(v):
+            if v is None:
+                return None
+            if hasattr(v, "total_seconds"):
+                t = int(v.total_seconds())
+                return "%02d:%02d:%02d" % (
+                    (t // 3600) % 24, (t % 3600) // 60, t % 60
+                )
+            s = str(v).strip()
+            if len(s) == 7:
+                s = "0" + s
+            return s
+
+        best_rank = None
+        best_row = None
+        for r in rows:
+            m = _to_min(r.get("end_time"))
+            if m is None:
+                continue
+            rank = m + 1440 if m < shift_start_min else m
+            if best_rank is None or rank > best_rank:
+                best_rank = rank
+                best_row = r
+
+        if best_row is None:
+            return jsonify({
+                "success": True,
+                "last_end": None,
+                "last_end_hhmm": None,
+                "source_jc": None
+            })
+
+        full = _fmt(best_row.get("end_time"))
+
+        return jsonify({
+            "success": True,
+            "last_end": full,
+            "last_end_hhmm": (full or "")[:5] or None,
+            "source_jc":
+                str(best_row.get("job_card_no") or "").strip() or None
+        })
+    except Exception as ex:
+        return jsonify({"success": False, "error": str(ex)}), 500
+    finally:
+        try:
+            if cursor: cursor.close()
+        except Exception:
+            pass
+        try:
+            if conn: conn.close()
+        except Exception:
+            pass
+
+
+# ==========================================================================
+# /PREV END AS START V1
+# ==========================================================================
+
+
+# ==========================================================================
+# CYCLE LOAD CARRY V1: cycle / load-unload from the previous entry
+# ==========================================================================
+
+@quality_check_bp.route(
+    "/api/oee-machine/last-cycle-load",
+    methods=["GET"]
+)
+def machine_oee_last_cycle_load_get_v1():
+    """
+    Cycle time and load/unload time taken from the most recent prior entry.
+
+    Tier 1 - same job card, same process, same machine.
+             The split-quantity case: 20 of 40 booked, the rest inherit.
+
+    Tier 2 - same item, same process, same machine, any job card.
+             The learned standard, used when this JC has no prior entry.
+
+    Read only. The caller decides whether to apply the values.
+    """
+    conn = None
+    cursor = None
+    try:
+        role = str(session.get("role") or "").strip().lower()
+        if role not in ("operator", "supervisor", "admin", "plant_head"):
+            return jsonify({"success": False, "error": "OEE access denied."}), 403
+
+        try:
+            machine_id = int(str(request.args.get("machine_id") or "").strip())
+        except Exception:
+            return jsonify({"success": False, "error": "machine_id required."}), 400
+
+        job_card_no = str(request.args.get("job_card_no") or "").strip()
+        item_name = str(request.args.get("item_name") or "").strip().lower()
+        process_name = str(request.args.get("process_name") or "").strip().lower()
+
+        if not process_name:
+            return jsonify({"success": False, "error": "process_name required."}), 400
+
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cols = (
+            "SELECT COALESCE(cycle_minutes,0)       AS cyc_min, "
+            "       COALESCE(cycle_seconds,0)       AS cyc_sec, "
+            "       COALESCE(load_unload_minutes,0) AS load_min, "
+            "       COALESCE(load_unload_seconds,0) AS load_sec, "
+            "       job_card_no, entry_date, machine_name, process_name "
+            "FROM oee_entries "
+        )
+
+        has_value = (
+            "AND (COALESCE(cycle_minutes,0) > 0 "
+            "  OR COALESCE(cycle_seconds,0) > 0 "
+            "  OR COALESCE(load_unload_minutes,0) > 0 "
+            "  OR COALESCE(load_unload_seconds,0) > 0) "
+        )
+
+        row = None
+        tier = None
+
+        # ---- DERIVE ITEM FROM JOB CARD ----
+        # The operator page cannot always supply item_name. Without it
+        # tiers 2, 3 and 4 are all skipped, so a job card whose history
+        # sits on another machine finds nothing at all.
+        if not item_name and job_card_no:
+            cursor.execute(
+                "SELECT item_name FROM oee_entries "
+                "WHERE TRIM(job_card_no) = %s "
+                "  AND COALESCE(item_name,'') <> '' "
+                "  AND COALESCE(record_status,'active') = 'active' "
+                "ORDER BY entry_date DESC, id DESC LIMIT 1",
+                (job_card_no,)
+            )
+            seed = cursor.fetchone()
+            if seed:
+                item_name = str(
+                    seed.get("item_name") or ""
+                ).strip().lower()
+
+        # ---- Tier 1: same job card on this machine, same process ----
+        if job_card_no:
+            sql = (
+                cols +
+                "WHERE machine_id = %s "
+                "  AND TRIM(job_card_no) = %s "
+                "  AND LOWER(TRIM(COALESCE(process_name,''))) = %s "
+                "  AND COALESCE(record_status,'active') = 'active' "
+            )
+            args = [machine_id, job_card_no, process_name]
+
+            if item_name:
+                sql += "  AND LOWER(TRIM(COALESCE(item_name,''))) = %s "
+                args.append(item_name)
+
+            sql += has_value + "ORDER BY entry_date DESC, id DESC LIMIT 1"
+
+            cursor.execute(sql, tuple(args))
+            row = cursor.fetchone()
+            if row:
+                tier = "job_card"
+
+        # ---- Tier 2: same item + process on this machine, any JC ----
+        if not row and item_name:
+            cursor.execute(
+                cols +
+                "WHERE machine_id = %s "
+                "  AND LOWER(TRIM(COALESCE(item_name,''))) = %s "
+                "  AND LOWER(TRIM(COALESCE(process_name,''))) = %s "
+                "  AND COALESCE(record_status,'active') = 'active' " +
+                has_value +
+                "ORDER BY entry_date DESC, id DESC LIMIT 1",
+                (machine_id, item_name, process_name)
+            )
+            row = cursor.fetchone()
+            if row:
+                tier = "item_machine"
+
+        # ---- Tier 3: same item + process, ANY machine ----
+        if not row and item_name:
+            cursor.execute(
+                cols +
+                "WHERE LOWER(TRIM(COALESCE(item_name,''))) = %s "
+                "  AND LOWER(TRIM(COALESCE(process_name,''))) = %s "
+                "  AND COALESCE(record_status,'active') = 'active' " +
+                has_value +
+                "ORDER BY entry_date DESC, id DESC LIMIT 1",
+                (item_name, process_name)
+            )
+            row = cursor.fetchone()
+            if row:
+                tier = "item_any_machine"
+
+        # ---- Tier 4: same item, ANY process, ANY machine ----
+        if not row and item_name:
+            cursor.execute(
+                cols +
+                "WHERE LOWER(TRIM(COALESCE(item_name,''))) = %s "
+                "  AND COALESCE(record_status,'active') = 'active' " +
+                has_value +
+                "ORDER BY entry_date DESC, id DESC LIMIT 1",
+                (item_name,)
+            )
+            row = cursor.fetchone()
+            if row:
+                tier = "item_only"
+
+        if not row:
+            return jsonify({
+                "success": True,
+                "found": False,
+                "tier": None
+            })
+
+        return jsonify({
+            "success": True,
+            "found": True,
+            "tier": tier,
+            "cycle_minutes": int(row["cyc_min"]),
+            "cycle_seconds": int(row["cyc_sec"]),
+            "load_minutes": int(row["load_min"]),
+            "load_seconds": int(row["load_sec"]),
+            "load_unload_minutes": int(row["load_min"]),
+            "load_unload_seconds": int(row["load_sec"]),
+            "source_jc":
+                str(row.get("job_card_no") or "").strip() or None,
+            "source_date": str(row.get("entry_date") or ""),
+            "source_machine":
+                str(row.get("machine_name") or "").strip() or None,
+            "source_process":
+                str(row.get("process_name") or "").strip() or None
+        })
+    except Exception as ex:
+        return jsonify({"success": False, "error": str(ex)}), 500
+    finally:
+        try:
+            if cursor: cursor.close()
+        except Exception:
+            pass
+        try:
+            if conn: conn.close()
+        except Exception:
+            pass
+
+
+# ==========================================================================
+# /CYCLE LOAD CARRY V1
+# ==========================================================================
+
+
 
 @quality_check_bp.route(
     "/api/oee-machine/machine/lookup",
@@ -19910,4 +21974,3239 @@ def machine_oee_shift_capacity_v1(machine_id):
             conn.close()
 
 
+# ============================================================
+# OEE_PROCESS_CHANGE_OPTIONS_V1
+#
+# Returns the list of processes the operator may change to or
+# add, based on supervisor allotment minus the current route.
+#
+# Read-only. Writes nothing.
+# ============================================================
 
+@quality_check_bp.route(
+    "/api/oee-machine/process-change-options",
+    methods=["GET"],
+)
+def oee_machine_process_change_options_v1():
+
+    conn = None
+    cursor = None
+
+    try:
+        role = str(
+            session.get("role")
+            or ""
+        ).strip().lower()
+
+        if role != "operator":
+            return jsonify({
+                "success": False,
+                "error": "Operator login required.",
+            }), 403
+
+        job_card_no = str(
+            request.args.get("job_card_no")
+            or ""
+        ).strip()
+
+        if not job_card_no:
+            return jsonify({
+                "success": False,
+                "error": "job_card_no is required.",
+            }), 400
+
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT process_name
+            FROM supervisor_process_access
+            WHERE user_id = %s
+            """,
+            (session.get("user_id"),),
+        )
+
+        allotted = []
+        allotted_seen = set()
+
+        for row in (cursor.fetchall() or []):
+
+            name = str(
+                row.get("process_name")
+                or ""
+            ).strip()
+
+            if not name:
+                continue
+
+            if name.lower() in allotted_seen:
+                continue
+
+            allotted_seen.add(name.lower())
+            allotted.append(name)
+
+        cursor.execute(
+            """
+            SELECT
+                id,
+                process_name,
+                in_time,
+                out_time,
+                COALESCE(is_completed, 0)   AS is_completed,
+                COALESCE(is_subcontract, 0) AS is_subcontract
+            FROM job_card_process_days
+            WHERE job_card_no = %s
+              AND process_name IS NOT NULL
+              AND TRIM(process_name) <> ''
+            ORDER BY id
+            """,
+            (job_card_no,),
+        )
+
+        route_rows = cursor.fetchall() or []
+
+        routed = {
+            str(row.get("process_name") or "").strip().lower()
+            for row in route_rows
+        }
+
+        # OEE_ROUTE_VISIBILITY_V1
+        # The operator could not see what the job card already
+        # carries, so an existing process looked like a new one
+        # and the insert path refused it. The saved route now
+        # travels with the options, each step carrying its
+        # position and state.
+        allotted_lower = {
+            name.lower()
+            for name in allotted
+        }
+
+        route = []
+        current_marked = False
+
+        for index, row in enumerate(route_rows):
+
+            name = str(
+                row.get("process_name") or ""
+            ).strip()
+
+            if not name:
+                continue
+
+            completed = (
+                int(row.get("is_completed") or 0) == 1
+                or row.get("out_time") is not None
+            )
+
+            started = row.get("in_time") is not None
+
+            subcontract = (
+                int(row.get("is_subcontract") or 0) == 1
+            )
+
+            if completed:
+                state = "completed"
+
+            elif started and not current_marked:
+                state = "current"
+                current_marked = True
+
+            else:
+                state = "pending"
+
+            route.append({
+                "position": index + 1,
+                "process_name": name,
+                "state": state,
+                "is_subcontract": subcontract,
+                "allotted": name.lower() in allotted_lower,
+                "selectable": (
+                    not completed
+                    and not subcontract
+                    and name.lower() in allotted_lower
+                ),
+            })
+
+        # Nothing started yet means the first pending step is the
+        # one the operator is about to run.
+        if not current_marked:
+            for item in route:
+                if item["state"] == "pending":
+                    item["state"] = "current"
+                    break
+
+        # OEE_ROUTE_CURRENT_WIP_V1
+        # What runs if the operator touches nothing. The route
+        # state above is inferred from in/out times; this is the
+        # job card's own WIP field, which is the authority the
+        # start endpoint actually uses.
+        cursor.execute(
+            """
+            SELECT id, wip_status
+            FROM job_card_items
+            WHERE job_card_no = %s
+              AND COALESCE(is_deleted, 0) = 0
+            ORDER BY id
+            LIMIT 1
+            """,
+            (job_card_no,),
+        )
+
+        wip_row = cursor.fetchone() or {}
+
+        wip_status = str(
+            wip_row.get("wip_status") or ""
+        ).strip()
+
+        wip_key = wip_status.lower()
+
+        # Split quantity means several stages can hold qty at
+        # once, so the page must know which of them are live.
+        stage_qty = {}
+
+        if wip_row.get("id"):
+
+            cursor.execute(
+                """
+                SELECT
+                    process_name,
+                    COALESCE(qty_available, 0) AS qty_available
+                FROM job_card_stage_qty
+                WHERE job_card_item_id = %s
+                """,
+                (wip_row.get("id"),),
+            )
+
+            for qty_row in (cursor.fetchall() or []):
+
+                stage_qty[
+                    str(
+                        qty_row.get("process_name") or ""
+                    ).strip().lower()
+                ] = int(
+                    qty_row.get("qty_available") or 0
+                )
+
+        for item in route:
+
+            key = item["process_name"].lower()
+
+            item["is_wip"] = (key == wip_key)
+            item["stage_qty"] = stage_qty.get(key)
+
+            # OEE_ROUTE_RUNNABLE_V2
+            # A step marked completed in the timeline can still
+            # hold quantity: a split run closes the row while
+            # pieces remain at that stage. Quantity decides what
+            # is runnable, not the completed flag.
+            qty = int(item.get("stage_qty") or 0)
+
+            if item["is_wip"]:
+                item["state"] = "current"
+
+            elif qty > 0:
+                item["state"] = "available"
+
+            # OEE_ROUTE_RUNNABLE_V3
+            # A later step is combinable even with no quantity
+            # at it yet, because the combined setup is how the
+            # quantity gets there. Only a finished step holding
+            # nothing is excluded.
+            item["selectable"] = bool(
+                item.get("allotted")
+                and not item.get("is_subcontract")
+                and item.get("state") != "completed"
+            )
+
+        options = list(allotted)
+        options.sort(key=lambda value: value.lower())
+
+        # Allotted processes NOT on the route are the only
+        # genuine "add to route" candidates.
+        add_options = [
+            name
+            for name in options
+            if name.lower() not in routed
+        ]
+
+        return jsonify({
+            "success": True,
+            "job_card_no": job_card_no,
+            "options": options,
+            "add_options": add_options,
+            "route": route,
+            "wip_status": wip_status,
+            "current_process": wip_status,
+            "allotted_count": len(allotted),
+            "routed_count": len(routed),
+        })
+
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": str(exc),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+
+# ============================================================
+# OEE_JC_PREVIOUS_ENTRIES_V1_START
+#
+# Read-only history for the OEE operator page.
+#
+# Shows only genuine completed production entries for the
+# requested Job Card.
+#
+# VOID / draft / running entries are excluded.
+# No database writes.
+# ============================================================
+
+@quality_check_bp.route(
+    "/api/oee-machine/jc-previous-entries",
+    methods=["GET"],
+)
+def oee_machine_jc_previous_entries_v1():
+
+    conn = None
+    cursor = None
+
+    try:
+
+        role = str(
+            session.get("role")
+            or ""
+        ).strip().lower()
+
+        if role != "operator":
+
+            return jsonify({
+                "success": False,
+                "error": "Operator login required.",
+            }), 403
+
+
+        job_card_no = str(
+            request.args.get("job_card_no")
+            or ""
+        ).strip()
+
+
+        if not job_card_no:
+
+            return jsonify({
+                "success": False,
+                "error": "job_card_no is required.",
+            }), 400
+
+
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+
+        cursor.execute(
+            """
+            SELECT
+                id,
+                job_card_no,
+                item_name,
+                process_name,
+                machine_no,
+                operator_name,
+                entry_date,
+                created_at,
+
+                COALESCE(ok_qty, 0) AS ok_qty,
+                COALESCE(rejected_qty, 0) AS rejected_qty,
+                COALESCE(hold_qty, 0) AS hold_qty,
+
+                (
+                    COALESCE(ok_qty, 0)
+                    + COALESCE(rejected_qty, 0)
+                    + COALESCE(hold_qty, 0)
+                ) AS qty,
+
+                COALESCE(cycle_minutes, 0)
+                    AS cycle_minutes,
+
+                COALESCE(cycle_seconds, 0)
+                    AS cycle_seconds,
+
+                COALESCE(load_unload_minutes, 0)
+                    AS load_unload_minutes,
+
+                COALESCE(load_unload_seconds, 0)
+                    AS load_unload_seconds
+
+            FROM oee_entries
+
+            WHERE job_card_no = %s
+
+              AND activity_type IS NULL
+
+              AND UPPER(
+                    TRIM(
+                        COALESCE(
+                            entry_state,
+                            ''
+                        )
+                    )
+                  ) = 'COMPLETED'
+
+              AND LOWER(
+                    TRIM(
+                        COALESCE(
+                            record_status,
+                            ''
+                        )
+                    )
+                  ) = 'active'
+
+            ORDER BY
+                COALESCE(
+                    updated_at,
+                    created_at
+                ) DESC,
+                id DESC
+
+            LIMIT 20
+            """,
+            (
+                job_card_no,
+            ),
+        )
+
+
+        rows = cursor.fetchall() or []
+
+
+        entries = []
+
+        for row in rows:
+
+            cycle_minutes = int(
+                row.get("cycle_minutes")
+                or 0
+            )
+
+            cycle_seconds = int(
+                row.get("cycle_seconds")
+                or 0
+            )
+
+            load_minutes = int(
+                row.get("load_unload_minutes")
+                or 0
+            )
+
+            load_seconds = int(
+                row.get("load_unload_seconds")
+                or 0
+            )
+
+
+            entry_date = row.get(
+                "entry_date"
+            )
+
+            created_at = row.get(
+                "created_at"
+            )
+
+
+            entries.append({
+
+                "id":
+                    row.get("id"),
+
+                "job_card_no":
+                    row.get("job_card_no"),
+
+                "model_name":
+                    row.get("item_name")
+                    or "",
+
+                "qty":
+                    int(
+                        row.get("qty")
+                        or 0
+                    ),
+
+                "ok_qty":
+                    int(
+                        row.get("ok_qty")
+                        or 0
+                    ),
+
+                "rejected_qty":
+                    int(
+                        row.get("rejected_qty")
+                        or 0
+                    ),
+
+                "hold_qty":
+                    int(
+                        row.get("hold_qty")
+                        or 0
+                    ),
+
+                "cycle_minutes":
+                    cycle_minutes,
+
+                "cycle_seconds":
+                    cycle_seconds,
+
+                "cycle_time":
+                    (
+                        f"{cycle_minutes:02d}:"
+                        f"{cycle_seconds:02d}"
+                    ),
+
+                "load_unload_minutes":
+                    load_minutes,
+
+                "load_unload_seconds":
+                    load_seconds,
+
+                "load_unload_time":
+                    (
+                        f"{load_minutes:02d}:"
+                        f"{load_seconds:02d}"
+                    ),
+
+                "process_name":
+                    row.get("process_name")
+                    or "",
+
+                "machine_no":
+                    row.get("machine_no")
+                    or "",
+
+                "operator_name":
+                    row.get("operator_name")
+                    or "",
+
+                "entry_date":
+                    (
+                        entry_date.isoformat()
+                        if entry_date
+                        and hasattr(
+                            entry_date,
+                            "isoformat",
+                        )
+                        else str(
+                            entry_date
+                            or ""
+                        )
+                    ),
+
+                "created_at":
+                    (
+                        created_at.isoformat(
+                            sep=" "
+                        )
+                        if created_at
+                        and hasattr(
+                            created_at,
+                            "isoformat",
+                        )
+                        else str(
+                            created_at
+                            or ""
+                        )
+                    ),
+            })
+
+
+        return jsonify({
+            "success": True,
+            "job_card_no": job_card_no,
+            "count": len(entries),
+            "entries": entries,
+        })
+
+
+    except Exception as exc:
+
+        return jsonify({
+            "success": False,
+            "error": str(exc),
+        }), 500
+
+
+    finally:
+
+        if cursor:
+            cursor.close()
+
+        if conn:
+            conn.close()
+
+
+# OEE_JC_PREVIOUS_ENTRIES_V1_END
+
+
+# ============================================================
+# OEE_EXTERNAL_JC_V1
+#
+# Job cards that live outside the normal JMS flow: development
+# work, tool room jobs, anything machined without a job card
+# having been raised. The sheet supplies the details so the OEE
+# screen can record a run against them.
+#
+# Deliberately OEE-only. No job_cards row, no route, no WIP.
+# A JC number that already exists in job_cards is refused, so
+# an upload can never shadow a real job card.
+# ============================================================
+
+
+def _ensure_oee_external_jc_table_v1(cursor):
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS oee_external_job_cards (
+            id BIGINT NOT NULL AUTO_INCREMENT,
+
+            job_card_no VARCHAR(50) NOT NULL,
+            item_name VARCHAR(1000) NOT NULL,
+            item_size VARCHAR(1000) NULL,
+            qty INT NOT NULL DEFAULT 0,
+
+            batch_id VARCHAR(64) NULL,
+            source_file VARCHAR(255) NULL,
+
+            uploaded_by_user_id INT NULL,
+            uploaded_by VARCHAR(100) NULL,
+            uploaded_at DATETIME NOT NULL
+                DEFAULT CURRENT_TIMESTAMP,
+
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_oee_external_jc (job_card_no),
+            INDEX idx_oee_external_jc_batch (batch_id)
+        )
+        ENGINE=InnoDB
+        DEFAULT CHARSET=utf8mb4
+        COLLATE=utf8mb4_unicode_ci
+    """)
+
+
+def _ext_header_key_v1(value):
+    return re.sub(
+        r"[^a-z0-9]",
+        "",
+        str(value or "").strip().lower(),
+    )
+
+
+# Accepted spellings for each column, normalised.
+_EXT_COLUMN_MAP_V1 = {
+    "job_card_no": (
+        "jcno", "jobcardno", "jobcard", "jc",
+        "jcnumber", "jobcardnumber",
+    ),
+    "item_name": (
+        "itemname", "item", "model", "modelname",
+        "itemdescription", "description",
+    ),
+    "item_size": (
+        "size", "itemsize", "dimension", "dimensions",
+    ),
+    "qty": (
+        "qty", "quantity", "jcqty", "jobcardqty", "pcs",
+    ),
+}
+
+
+@quality_check_bp.route(
+    "/api/oee-machine/external-jc/upload",
+    methods=["POST"],
+)
+def oee_external_jc_upload_v1():
+    """
+    Upload the sheet of outside job cards.
+
+    Columns, in any order, header row first:
+        JC No | Item Name | Size | Qty
+    """
+
+    import openpyxl
+    import uuid
+
+    conn = None
+    cursor = None
+
+    try:
+
+        role = str(
+            session.get("role") or ""
+        ).strip().lower()
+
+        if role not in ("admin", "supervisor"):
+            return jsonify({
+                "success": False,
+                "error": (
+                    "Admin or Supervisor access is required "
+                    "to upload job cards."
+                ),
+            }), 403
+
+        upload = request.files.get("file")
+
+        if not upload or not upload.filename:
+            return jsonify({
+                "success": False,
+                "error": "Select an Excel file to upload.",
+            }), 400
+
+        # OEE_EXT_UPLOAD_FORMATS_V1
+        # The exports are not always a real .xlsx. A true .xlsx
+        # is a zip, an old .xls is OLE2 and needs xlrd, and some
+        # ERP exports are CSV or an HTML table carrying an .xls
+        # name. The first bytes pick the reader, not the
+        # extension, so the operator never has to re-save a file
+        # by hand.
+        raw = upload.read()
+
+        if not raw:
+            return jsonify({
+                "success": False,
+                "error": "That file is empty.",
+            }), 400
+
+        rows = []
+        read_error = None
+        head = raw[:8]
+
+        try:
+
+            if head[:4] == b"PK\x03\x04":
+
+                import io as _io
+
+                workbook = openpyxl.load_workbook(
+                    _io.BytesIO(raw),
+                    data_only=True,
+                )
+
+                rows = list(
+                    workbook.active.iter_rows(values_only=True)
+                )
+
+            elif head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+
+                try:
+                    import xlrd
+                except ImportError:
+                    return jsonify({
+                        "success": False,
+                        "error": (
+                            "This is an old-format .xls file "
+                            "and the xlrd reader is not "
+                            "installed here. Install xlrd, or "
+                            "save the file as .xlsx and upload "
+                            "it again."
+                        ),
+                    }), 400
+
+                def _xv(value):
+                    if (
+                        isinstance(value, float)
+                        and value.is_integer()
+                    ):
+                        return int(value)
+                    return value
+
+                book = xlrd.open_workbook(file_contents=raw)
+                sh = book.sheet_by_index(0)
+
+                rows = [
+                    tuple(_xv(v) for v in sh.row_values(r))
+                    for r in range(sh.nrows)
+                ]
+
+            else:
+
+                text = raw.decode("utf-8", "ignore")
+                lowered = text.lstrip().lower()
+
+                if (
+                    lowered.startswith("<")
+                    or "<table" in lowered[:4000]
+                ):
+
+                    import re as _re
+                    import html as _html
+
+                    for tr in _re.findall(
+                        r"<tr[^>]*>(.*?)</tr>",
+                        text,
+                        _re.I | _re.S,
+                    ):
+                        cells = _re.findall(
+                            r"<t[dh][^>]*>(.*?)</t[dh]>",
+                            tr,
+                            _re.I | _re.S,
+                        )
+                        rows.append(tuple(
+                            _html.unescape(
+                                _re.sub(r"<[^>]+>", "", c)
+                            ).strip()
+                            for c in cells
+                        ))
+
+                else:
+
+                    import csv as _csv
+                    import io as _io
+
+                    try:
+                        delim = _csv.Sniffer().sniff(
+                            text[:4000], ",;\t|"
+                        ).delimiter
+                    except Exception:
+                        delim = ","
+
+                    rows = [
+                        tuple(r)
+                        for r in _csv.reader(
+                            _io.StringIO(text),
+                            delimiter=delim,
+                        )
+                    ]
+
+        except Exception as exc:
+            read_error = exc
+
+        rows = [
+            r for r in rows
+            if any(
+                str(c).strip()
+                for c in r
+                if c is not None
+            )
+        ]
+
+        if read_error is not None or not rows:
+            return jsonify({
+                "success": False,
+                "error": (
+                    "That file could not be read: "
+                    + (
+                        str(read_error)
+                        if read_error is not None
+                        else "no rows were found in it."
+                    )
+                ),
+            }), 400
+
+        if len(rows) < 2:
+            return jsonify({
+                "success": False,
+                "error": (
+                    "The sheet needs a header row and at "
+                    "least one job card."
+                ),
+            }), 400
+
+        # ---- map the header row -------------------------------
+        header = rows[0]
+        column_index = {}
+
+        for position, cell in enumerate(header):
+
+            key = _ext_header_key_v1(cell)
+
+            if not key:
+                continue
+
+            for field, spellings in _EXT_COLUMN_MAP_V1.items():
+                if key in spellings and field not in column_index:
+                    column_index[field] = position
+
+        missing = [
+            field
+            for field in ("job_card_no", "item_name", "qty")
+            if field not in column_index
+        ]
+
+        if missing:
+            return jsonify({
+                "success": False,
+                "error": (
+                    "These columns were not found in the "
+                    "header row: "
+                    + ", ".join(missing)
+                    + ". Found: "
+                    + ", ".join(
+                        str(h) for h in header if h is not None
+                    )
+                ),
+            }), 400
+
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        _ensure_oee_external_jc_table_v1(cursor)
+
+        batch_id = uuid.uuid4().hex[:16]
+
+        uploaded_by = (
+            session.get("full_name")
+            or session.get("username")
+            or "System"
+        )
+
+        inserted = 0
+        updated = 0
+        skipped_real = []
+        errors = []
+
+        for line_no, row in enumerate(rows[1:], start=2):
+
+            def cell_at(field):
+                index = column_index.get(field)
+                if index is None or index >= len(row):
+                    return ""
+                return str(row[index] or "").strip()
+
+            # OEE_EXTERNAL_JC_WIDE_V1
+            # Size and description cells come straight off a
+            # hand-kept sheet and can be long. Trim them rather
+            # than let one cell reject the whole upload.
+            job_card_no = cell_at("job_card_no")[:50]
+            item_name = cell_at("item_name")[:1000]
+            item_size = cell_at("item_size")[:1000]
+            raw_qty = cell_at("qty")
+
+            if not job_card_no and not item_name and not raw_qty:
+                continue
+
+            if not job_card_no:
+                errors.append(
+                    f"Row {line_no}: JC No is blank."
+                )
+                continue
+
+            if not item_name:
+                errors.append(
+                    f"Row {line_no}: Item Name is blank."
+                )
+                continue
+
+            try:
+                qty = int(float(raw_qty or 0))
+            except (TypeError, ValueError):
+                errors.append(
+                    f"Row {line_no}: Qty '{raw_qty}' "
+                    "is not a number."
+                )
+                continue
+
+            if qty <= 0:
+                errors.append(
+                    f"Row {line_no}: Qty must be more than 0."
+                )
+                continue
+
+            # A real job card always wins.
+            cursor.execute(
+                """
+                SELECT 1
+                FROM job_cards
+                WHERE TRIM(LEADING '0' FROM TRIM(job_card_no)) = TRIM(LEADING '0' FROM TRIM(%s))
+                LIMIT 1
+                """,
+                (job_card_no,),
+            )
+
+            if cursor.fetchone():
+                skipped_real.append(job_card_no)
+                continue
+
+            cursor.execute(
+                """
+                SELECT id
+                FROM oee_external_job_cards
+                WHERE TRIM(LEADING '0' FROM TRIM(job_card_no)) = TRIM(LEADING '0' FROM TRIM(%s))
+                LIMIT 1
+                """,
+                (job_card_no,),
+            )
+
+            existing = cursor.fetchone()
+
+            if existing:
+
+                cursor.execute(
+                    """
+                    UPDATE oee_external_job_cards
+                    SET item_name = %s,
+                        item_size = %s,
+                        qty = %s,
+                        batch_id = %s,
+                        source_file = %s,
+                        uploaded_by_user_id = %s,
+                        uploaded_by = %s,
+                        uploaded_at = NOW(),
+                        is_active = 1
+                    WHERE id = %s
+                    """,
+                    (
+                        item_name,
+                        item_size or None,
+                        qty,
+                        batch_id,
+                        upload.filename[:255],
+                        session.get("user_id"),
+                        uploaded_by,
+                        existing["id"],
+                    ),
+                )
+
+                updated += 1
+
+            else:
+
+                cursor.execute(
+                    """
+                    INSERT INTO oee_external_job_cards
+                    (
+                        job_card_no,
+                        item_name,
+                        item_size,
+                        qty,
+                        batch_id,
+                        source_file,
+                        uploaded_by_user_id,
+                        uploaded_by
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        job_card_no,
+                        item_name,
+                        item_size or None,
+                        qty,
+                        batch_id,
+                        upload.filename[:255],
+                        session.get("user_id"),
+                        uploaded_by,
+                    ),
+                )
+
+                inserted += 1
+
+        conn.commit()
+
+        return jsonify({
+            "success": True,
+            "batch_id": batch_id,
+            "inserted": inserted,
+            "updated": updated,
+            "skipped_existing_job_cards": skipped_real,
+            "errors": errors,
+            "message": (
+                f"{inserted} added, {updated} updated, "
+                f"{len(skipped_real)} skipped because they "
+                "already exist as real job cards."
+            ),
+        })
+
+    except Exception as error:
+        if conn:
+            conn.rollback()
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+@quality_check_bp.route(
+    "/api/oee-machine/external-jc/list",
+    methods=["GET"],
+)
+def oee_external_jc_list_v1():
+
+    conn = None
+    cursor = None
+
+    try:
+
+        role = str(
+            session.get("role") or ""
+        ).strip().lower()
+
+        if role not in ("admin", "supervisor", "operator"):
+            return jsonify({
+                "success": False,
+                "error": "OEE access is required.",
+            }), 403
+
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        _ensure_oee_external_jc_table_v1(cursor)
+        conn.commit()
+
+        cursor.execute(
+            """
+            SELECT
+                id,
+                job_card_no,
+                item_name,
+                item_size,
+                qty,
+                uploaded_by,
+                uploaded_at,
+                source_file
+            FROM oee_external_job_cards
+            WHERE is_active = 1
+            ORDER BY uploaded_at DESC, id DESC
+            LIMIT 500
+            """
+        )
+
+        rows = cursor.fetchall() or []
+
+        for row in rows:
+            value = row.get("uploaded_at")
+            if value is not None and hasattr(value, "isoformat"):
+                row["uploaded_at"] = value.isoformat(sep=" ")
+
+        return jsonify({
+            "success": True,
+            "count": len(rows),
+            "job_cards": rows,
+        })
+
+    except Exception as error:
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+@quality_check_bp.route(
+    "/oee-external-jc",
+    methods=["GET"],
+)
+def oee_external_jc_page_v1():
+    """
+    OEE_EXTERNAL_JC_PAGE_V1
+
+    Small supervisor page for the outside-job-card sheet.
+    Served inline rather than as a template, because it is used
+    once every few weeks and does not warrant a file of its own
+    in the deployment set.
+    """
+
+    role = str(
+        session.get("role") or ""
+    ).strip().lower()
+
+    if role not in ("admin", "supervisor"):
+        return (
+            "Admin or Supervisor access is required.",
+            403,
+        )
+
+    return """<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Outside Job Cards</title>
+<style>
+  body { font-family: system-ui, Segoe UI, Arial, sans-serif;
+         margin: 32px; color: #0f172a; background: #f8fafc; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.sub { color: #64748b; font-size: 13px; margin: 0 0 20px; }
+  .card { background:#fff; border:1px solid #e2e8f0;
+          border-radius:10px; padding:18px; max-width:900px;
+          margin-bottom:18px; }
+  code { background:#f1f5f9; padding:1px 5px; border-radius:4px; }
+  button { padding:8px 16px; border-radius:6px; border:0;
+           background:#2490ef; color:#fff; font-weight:600;
+           cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  table { border-collapse: collapse; width: 100%;
+          font-size: 13px; margin-top: 10px; }
+  th, td { text-align:left; padding:7px 10px;
+           border-bottom:1px solid #f1f5f9; }
+  th { font-size:11px; text-transform:uppercase;
+       letter-spacing:.05em; color:#64748b; }
+  .ok { color:#166534; } .bad { color:#b91c1c; }
+  pre { background:#f8fafc; border:1px solid #e2e8f0;
+        border-radius:6px; padding:12px; font-size:12px;
+        white-space:pre-wrap; }
+</style>
+</head>
+<body>
+
+<h1>Outside Job Cards</h1>
+<p class="sub">
+  Job cards machined without a JMS job card. Columns, in any
+  order: <code>JC No</code>, <code>Item Name</code>,
+  <code>Size</code>, <code>Qty</code>. A JC number that already
+  exists in JMS is skipped, never overwritten.
+</p>
+
+<div class="card">
+  <input type="file" id="f" accept=".xlsx,.xlsm">
+  <button id="go">Upload</button>
+  <div id="out"></div>
+</div>
+
+<div class="card">
+  <strong>Currently loaded</strong>
+  <div id="list"></div>
+</div>
+
+<script>
+function esc(s){var d=document.createElement("div");
+  d.appendChild(document.createTextNode(s==null?"":s));
+  return d.innerHTML;}
+
+function load(){
+  fetch("/api/oee-machine/external-jc/list")
+    .then(function(r){return r.json();})
+    .then(function(j){
+      var el=document.getElementById("list");
+      if(!j.success){el.innerHTML="<p class='bad'>"+esc(j.error)+"</p>";return;}
+      if(!j.count){el.innerHTML="<p class='sub'>Nothing uploaded yet.</p>";return;}
+      var h="<table><tr><th>JC No</th><th>Item</th><th>Size</th>"+
+            "<th>Qty</th><th>Uploaded by</th><th>When</th></tr>";
+      j.job_cards.forEach(function(r){
+        h+="<tr><td>"+esc(r.job_card_no)+"</td><td>"+esc(r.item_name)+
+           "</td><td>"+esc(r.item_size)+"</td><td>"+esc(r.qty)+
+           "</td><td>"+esc(r.uploaded_by)+"</td><td>"+
+           esc(r.uploaded_at)+"</td></tr>";
+      });
+      el.innerHTML=h+"</table>";
+    });
+}
+
+document.getElementById("go").addEventListener("click",function(){
+  var f=document.getElementById("f").files[0];
+  var out=document.getElementById("out");
+  if(!f){out.innerHTML="<p class='bad'>Choose a file first.</p>";return;}
+  var btn=this; btn.disabled=true;
+  out.innerHTML="<p class='sub'>Uploading...</p>";
+  var fd=new FormData(); fd.append("file",f);
+  fetch("/api/oee-machine/external-jc/upload",
+        {method:"POST",body:fd})
+    .then(function(r){return r.json();})
+    .then(function(j){
+      btn.disabled=false;
+      if(!j.success){
+        out.innerHTML="<p class='bad'>"+esc(j.error)+"</p>";return;}
+      var h="<p class='ok'>"+esc(j.message)+"</p>";
+      if(j.skipped_existing_job_cards && j.skipped_existing_job_cards.length){
+        h+="<p class='sub'>Skipped, already real job cards: "+
+           esc(j.skipped_existing_job_cards.join(", "))+"</p>";}
+      if(j.errors && j.errors.length){
+        h+="<pre>"+esc(j.errors.join("\\n"))+"</pre>";}
+      out.innerHTML=h; load();
+    })
+    .catch(function(e){
+      btn.disabled=false;
+      out.innerHTML="<p class='bad'>"+esc(e.message)+"</p>";});
+});
+
+load();
+</script>
+</body>
+</html>"""
+
+
+@quality_check_bp.route(
+    "/api/oee-machine/external-jc/lookup",
+    methods=["GET"],
+)
+def oee_external_jc_lookup_v1():
+    """
+    One outside job card by number. The OEE screen calls this
+    when the normal job card lookup finds nothing.
+    """
+
+    conn = None
+    cursor = None
+
+    try:
+
+        role = str(
+            session.get("role") or ""
+        ).strip().lower()
+
+        if role not in ("admin", "supervisor", "operator"):
+            return jsonify({
+                "success": False,
+                "error": "OEE access is required.",
+            }), 403
+
+        job_card_no = str(
+            request.args.get("job_card_no") or ""
+        ).strip()
+
+        if not job_card_no:
+            return jsonify({
+                "success": False,
+                "error": "job_card_no is required.",
+            }), 400
+
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        _ensure_oee_external_jc_table_v1(cursor)
+        conn.commit()
+
+        cursor.execute(
+            """
+            SELECT
+                id,
+                job_card_no,
+                item_name,
+                item_size,
+                qty
+            FROM oee_external_job_cards
+            WHERE TRIM(job_card_no) = TRIM(%s)
+              AND is_active = 1
+            LIMIT 1
+            """,
+            (job_card_no,),
+        )
+
+        row = cursor.fetchone()
+
+        if not row:
+            # A miss is a normal answer here, not an error. A
+            # 404 only filled the operator's console with red.
+            return jsonify({
+                "success": True,
+                "found": False,
+                "card": None,
+            })
+
+        return jsonify({
+            "success": True,
+            "found": True,
+            "is_external": True,
+            "card": row,
+        })
+
+    except Exception as error:
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+@quality_check_bp.route(
+    "/api/oee-machine/external-jc/start-run",
+    methods=["POST"],
+)
+def oee_external_jc_start_run_v1():
+    """
+    OEE_EXTERNAL_JC_START_V1
+
+    Start a run against an outside job card.
+
+    Deliberately separate from machine_oee_start_run_v1. That
+    endpoint resolves a route, a WIP status and a stage ledger,
+    none of which an outside job card has. Branching inside it
+    would put every real job card at risk for the sake of a
+    sheet uploaded once a fortnight.
+
+    Writes the same oee_entries row, with job_card_item_id left
+    null, so losses, timings and the OEE maths are unchanged.
+    """
+
+    conn = None
+    cursor = None
+
+    try:
+
+        role = str(
+            session.get("role") or ""
+        ).strip().lower()
+
+        if role != "operator":
+            return jsonify({
+                "success": False,
+                "error": "Operator access required.",
+            }), 403
+
+        data = request.json or {}
+
+        try:
+            machine_id = int(data.get("machine_id") or 0)
+        except (TypeError, ValueError):
+            machine_id = 0
+
+        job_card_no = str(
+            data.get("job_card_no") or ""
+        ).strip()
+
+        process_name = str(
+            data.get("process_name") or ""
+        ).strip()
+
+        shift_name = str(
+            data.get("shift_name") or ""
+        ).strip()
+
+        from datetime import date as _oee_date
+
+        entry_date = str(
+            data.get("entry_date") or ""
+        ).strip()
+
+        try:
+            if (
+                len(entry_date) != 10
+                or entry_date[4] != "-"
+                or entry_date[7] != "-"
+            ):
+                raise ValueError("Invalid date format")
+            _oee_date.fromisoformat(entry_date)
+        except ValueError:
+            return jsonify({
+                "success": False,
+                "error": "Select a valid production date (YYYY-MM-DD).",
+            }), 400
+        if machine_id <= 0:
+            return jsonify({
+                "success": False,
+                "error": "Invalid machine.",
+            }), 400
+
+        if not job_card_no:
+            return jsonify({
+                "success": False,
+                "error": "Job Card is required.",
+            }), 400
+
+        if not process_name:
+            return jsonify({
+                "success": False,
+                "error": (
+                    "Select the process you are running."
+                ),
+            }), 400
+
+        if shift_name not in ("Shift 1", "Shift 2"):
+            return jsonify({
+                "success": False,
+                "error": "Please select a valid Shift.",
+            }), 400
+
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        _ensure_oee_external_jc_table_v1(cursor)
+
+        # ---- the outside job card --------------------------
+        cursor.execute(
+            """
+            SELECT job_card_no, item_name, item_size, qty
+            FROM oee_external_job_cards
+            WHERE TRIM(job_card_no) = TRIM(%s)
+              AND is_active = 1
+            LIMIT 1
+            """,
+            (job_card_no,),
+        )
+
+        ext = cursor.fetchone()
+
+        if not ext:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "Outside Job Card "
+                    + job_card_no
+                    + " was not found."
+                ),
+            }), 404
+
+        # A real job card must never be started through here.
+        cursor.execute(
+            """
+            SELECT 1 FROM job_cards
+            WHERE TRIM(job_card_no) = TRIM(%s)
+            LIMIT 1
+            """,
+            (job_card_no,),
+        )
+
+        if cursor.fetchone():
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "This is a real Job Card. Start it the "
+                    "normal way."
+                ),
+            }), 409
+
+        # ---- machine ---------------------------------------
+        cursor.execute(
+            """
+            SELECT id, machine_no, machine_name,
+                   machine_category, zone, is_active
+            FROM oee_machines
+            WHERE id = %s
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (machine_id,),
+        )
+
+        machine = cursor.fetchone()
+
+        if not machine or not int(
+            machine.get("is_active") or 0
+        ):
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": "Machine not found or inactive.",
+            }), 404
+
+        cursor.execute(
+            """
+            SELECT id, job_card_no
+            FROM oee_entries
+            WHERE machine_id = %s
+              AND activity_type IS NULL
+              AND UPPER(TRIM(entry_state)) IN (
+                    'RUNNING', 'HANDOVER_PENDING')
+            ORDER BY id DESC
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (machine_id,),
+        )
+
+        busy = cursor.fetchone()
+
+        if busy:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    str(machine.get("machine_no") or "Machine")
+                    + " already has active JC "
+                    + str(busy.get("job_card_no") or "")
+                    + "."
+                ),
+            }), 409
+
+        # ---- operator identity -----------------------------
+        user_id = session.get("user_id")
+
+        operator_name = str(
+            session.get("full_name")
+            or session.get("username")
+            or "Operator"
+        ).strip()
+
+        operator_master_id = None
+        operator_employee_no = None
+
+        zone_login = _get_oee_zone_login_v1(cursor)
+
+        if zone_login:
+
+            master = _oee_operator_master_resolve_v24(
+                cursor,
+                data.get("operator_master_id"),
+                data.get("operator_employee_no"),
+            )
+
+            operator_master_id = master.get("id")
+            operator_employee_no = master.get("employee_no")
+            operator_name = (
+                master.get("operator_name") or "Operator"
+            )
+
+            login_zone = str(
+                zone_login.get("zone") or ""
+            ).strip().upper()
+
+            machine_zone = str(
+                machine.get("zone") or ""
+            ).strip().upper()
+
+            if login_zone != machine_zone:
+                conn.rollback()
+                return jsonify({
+                    "success": False,
+                    "error": (
+                        "This login is for Zone "
+                        + login_zone
+                        + "."
+                    ),
+                }), 403
+
+        if not user_id:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "Logged-in operator could not be resolved."
+                ),
+            }), 401
+
+        # ---- allotment -------------------------------------
+        cursor.execute(
+            """
+            SELECT 1
+            FROM supervisor_process_access
+            WHERE user_id = %s
+              AND LOWER(TRIM(process_name))
+                  = LOWER(TRIM(%s))
+            LIMIT 1
+            """,
+            (user_id, process_name),
+        )
+
+        if not cursor.fetchone():
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "You are not assigned to "
+                    + process_name
+                    + "."
+                ),
+            }), 403
+
+        # ---- the run ---------------------------------------
+        cursor.execute(
+            """
+            INSERT INTO oee_entries (
+                machine_id,
+                operator_user_id, operator_master_id,
+                operator_employee_no, operator_name,
+                entry_date, shift_name,
+                job_card_no, job_card_item_id,
+                item_name, item_qty, process_name,
+                machine_no, machine_name,
+                machine_category, zone,
+                cycle_minutes, cycle_seconds,
+                load_unload_minutes, load_unload_seconds,
+                ok_qty, rejected_qty, hold_qty,
+                entry_state, record_status, remarks
+            )
+            VALUES (
+                %s, %s, %s, %s, %s,
+                %s, %s,
+                %s, NULL,
+                %s, %s, %s,
+                %s, %s, %s, %s,
+                0, 0, 0, 0,
+                0, 0, 0,
+                'RUNNING', 'draft', %s
+            )
+            """,
+            (
+                machine_id,
+                user_id,
+                operator_master_id,
+                operator_employee_no,
+                operator_name,
+                entry_date,
+                shift_name,
+                job_card_no,
+                ext.get("item_name"),
+                int(ext.get("qty") or 0),
+                process_name,
+                machine.get("machine_no"),
+                machine.get("machine_name"),
+                machine.get("machine_category"),
+                machine.get("zone"),
+                "OUTSIDE JOB CARD",
+            ),
+        )
+
+        run_id = cursor.lastrowid
+
+        conn.commit()
+
+        return jsonify({
+            "success": True,
+            "run": {
+                "run_id": run_id,
+                "machine_id": machine_id,
+                "job_card_no": job_card_no,
+                "item_name": ext.get("item_name"),
+                "item_size": ext.get("item_size"),
+                "available_qty": int(ext.get("qty") or 0),
+                "process_name": process_name,
+                "run_status": "RUNNING",
+                "is_external": True,
+            },
+            "message": (
+                job_card_no
+                + " started on "
+                + str(machine.get("machine_no") or "")
+                + "."
+            ),
+        })
+
+    except ValueError as error:
+        if conn:
+            conn.rollback()
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 400
+
+    except Exception as error:
+        if conn:
+            conn.rollback()
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+@quality_check_bp.route(
+    "/api/oee-machine/external-jc/complete",
+    methods=["POST"],
+)
+def oee_external_jc_complete_v1(_payload=None):
+    """
+    OEE_EXTERNAL_JC_COMPLETE_V1
+
+    Close a run against an outside job card.
+
+    There is no traceability movement here by design: an
+    outside job card has no route, no WIP status and no stage
+    ledger, so there is nothing to advance. The run is closed,
+    the quantities and losses are kept, and the OEE maths runs
+    exactly as it does for a normal entry.
+
+    Partial runs are supported. The cap is the sheet quantity
+    less whatever has already been booked against this job
+    card, so a job can be run over several sittings.
+    """
+
+    conn = None
+    cursor = None
+
+    try:
+
+        role = str(
+            session.get("role") or ""
+        ).strip().lower()
+
+        # OEE_EXT_INPROCESS_PAYLOAD_V1
+        # _payload is set when /api/wip/update hands an outside
+        # job card to this function in-process. That caller has
+        # already checked the role, so the operator-only gate
+        # applies to direct HTTP calls only.
+        if role != "operator" and _payload is None:
+            return jsonify({
+                "success": False,
+                "error": "Operator access required.",
+            }), 403
+
+        data = (
+            _payload
+            if _payload is not None
+            else (request.json or {})
+        )
+
+        try:
+            run_id = int(data.get("run_id") or 0)
+        except (TypeError, ValueError):
+            run_id = 0
+
+        if run_id <= 0:
+            return jsonify({
+                "success": False,
+                "error": "A valid run is required.",
+            }), 400
+
+        def whole(name):
+            try:
+                return int(data.get(name) or 0)
+            except (TypeError, ValueError):
+                return -1
+
+        ok_qty = whole("ok_qty")
+        rejected_qty = whole("rejected_qty")
+        hold_qty = whole("hold_qty")
+
+        if min(ok_qty, rejected_qty, hold_qty) < 0:
+            return jsonify({
+                "success": False,
+                "error": "Quantities must be whole and not negative.",
+            }), 400
+
+        submitted = ok_qty + rejected_qty + hold_qty
+
+        if submitted <= 0:
+            return jsonify({
+                "success": False,
+                "error": "Enter at least one quantity.",
+            }), 400
+
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT
+                id,
+                job_card_no,
+                job_card_item_id,
+                process_name,
+                entry_state
+            FROM oee_entries
+            WHERE id = %s
+              AND activity_type IS NULL
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (run_id,),
+        )
+
+        run = cursor.fetchone()
+
+        if not run:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": "Machine Run not found.",
+            }), 404
+
+        if run.get("job_card_item_id"):
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "This run belongs to a real Job Card. "
+                    "Complete it the normal way."
+                ),
+            }), 409
+
+        state = str(
+            run.get("entry_state") or ""
+        ).strip().upper()
+
+        if state != "RUNNING":
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "Machine Run is already "
+                    + (state or "closed")
+                    + "."
+                ),
+            }), 409
+
+        job_card_no = str(run.get("job_card_no") or "").strip()
+
+        _ensure_oee_external_jc_table_v1(cursor)
+
+        cursor.execute(
+            """
+            SELECT qty, item_name
+            FROM oee_external_job_cards
+            WHERE TRIM(job_card_no) = TRIM(%s)
+              AND is_active = 1
+            LIMIT 1
+            """,
+            (job_card_no,),
+        )
+
+        ext = cursor.fetchone() or {}
+
+        sheet_qty = int(ext.get("qty") or 0)
+
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(
+                       COALESCE(ok_qty, 0)
+                     + COALESCE(rejected_qty, 0)
+                     + COALESCE(hold_qty, 0)
+                   ), 0) AS booked
+            FROM oee_entries
+            WHERE TRIM(job_card_no) = TRIM(%s)
+              AND activity_type IS NULL
+              AND job_card_item_id IS NULL
+              AND record_status = 'active'
+              AND UPPER(TRIM(entry_state)) = 'COMPLETED'
+            """,
+            (job_card_no,),
+        )
+
+        booked = int(
+            (cursor.fetchone() or {}).get("booked") or 0
+        )
+
+        remaining = sheet_qty - booked
+
+        if sheet_qty > 0 and submitted > remaining:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "Quantity exceeded. "
+                    + str(remaining)
+                    + " of "
+                    + str(sheet_qty)
+                    + " remain on this job card, "
+                    + str(submitted)
+                    + " submitted."
+                ),
+            }), 400
+
+        cursor.execute(
+            """
+            UPDATE oee_entries
+            SET ok_qty = %s,
+                rejected_qty = %s,
+                hold_qty = %s,
+                entry_state = 'COMPLETED',
+                record_status = 'active',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = %s
+              AND activity_type IS NULL
+              AND UPPER(TRIM(entry_state)) = 'RUNNING'
+            """,
+            (ok_qty, rejected_qty, hold_qty, run_id),
+        )
+
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "The run could not be closed safely."
+                ),
+            }), 409
+
+        from .oee_persistence import finalize_completed_entry
+        finalize_completed_entry(cursor, run_id)
+
+        conn.commit()
+
+        left = (
+            (sheet_qty - booked - submitted)
+            if sheet_qty > 0
+            else None
+        )
+
+        message = (
+            str(ok_qty)
+            + " OK recorded against "
+            + job_card_no
+            + "."
+        )
+
+        if left is not None:
+            message += " " + str(left) + " remaining."
+
+        return jsonify({
+            "success": True,
+            "run_id": run_id,
+            "job_card_no": job_card_no,
+            "ok_qty": ok_qty,
+            "rejected_qty": rejected_qty,
+            "hold_qty": hold_qty,
+            "sheet_qty": sheet_qty,
+            "remaining_qty": left,
+            "is_external": True,
+            "message": message,
+        })
+
+    except Exception as error:
+        if conn:
+            conn.rollback()
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+# OEE_ROUTE_ADD_PROCESS_V1
+#
+# An operator must be able to run an OEE entry on any job card,
+# on any machine, even one whose route carries none of his
+# processes. The old screen sent him to Process Master for that.
+# This adds the row directly instead.
+#
+# Placement is the rule change_next already uses: the process
+# goes immediately after the job card's current position and the
+# later entries shift down. Where a later entry has already
+# started, the insertion point moves past it rather than
+# refusing, so nothing blocks the operator.
+@quality_check_bp.route(
+    "/api/oee-machine/route/add-process",
+    methods=["POST"],
+)
+def oee_route_add_process_v1():
+
+    conn = None
+    cursor = None
+
+    try:
+
+        role = str(session.get("role") or "").strip().lower()
+
+        if role != "operator":
+            return jsonify({
+                "success": False,
+                "error": "Operator access required.",
+            }), 403
+
+        data = request.json or {}
+
+        job_card_no = str(
+            data.get("job_card_no") or ""
+        ).strip()
+
+        process_name = str(
+            data.get("process_name") or ""
+        ).strip()
+
+        if not job_card_no or not process_name:
+            return jsonify({
+                "success": False,
+                "error": "Job card and process are both required.",
+            }), 400
+
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        actual_jc = _resolve_job_card_no(cursor, job_card_no)
+
+        if not actual_jc:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": "Job Card not found: " + job_card_no,
+            }), 404
+
+        job_card_no = actual_jc
+
+        cursor.execute(
+            """
+            SELECT process_name
+            FROM supervisor_process_access
+            WHERE user_id = %s
+            """,
+            (session.get("user_id"),),
+        )
+
+        allotted = {
+            str(r.get("process_name") or "").strip().lower()
+            for r in (cursor.fetchall() or [])
+        }
+
+        if process_name.lower() not in allotted:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "You are not allotted '"
+                    + process_name
+                    + "'."
+                ),
+            }), 403
+
+        cursor.execute(
+            """
+            SELECT
+                id,
+                process_name,
+                in_time,
+                COALESCE(is_completed, 0) AS is_completed
+            FROM job_card_process_days
+            WHERE job_card_no = %s
+            ORDER BY id
+            """,
+            (job_card_no,),
+        )
+
+        rows = cursor.fetchall() or []
+
+        for r in rows:
+            if _match_processes(
+                r.get("process_name"), process_name
+            ):
+                conn.rollback()
+                return jsonify({
+                    "success": False,
+                    "error": (
+                        "'"
+                        + process_name
+                        + "' is already on this job card's route."
+                    ),
+                }), 409
+
+        cursor.execute(
+            """
+            SELECT wip_status
+            FROM job_card_items
+            WHERE job_card_no = %s
+              AND COALESCE(is_deleted, 0) = 0
+            ORDER BY id
+            LIMIT 1
+            """,
+            (job_card_no,),
+        )
+
+        wip_status = str(
+            (cursor.fetchone() or {}).get("wip_status") or ""
+        ).strip()
+
+        anchor_id = None
+
+        if wip_status:
+            for r in rows:
+                if _match_processes(
+                    r.get("process_name"), wip_status
+                ):
+                    anchor_id = int(r.get("id") or 0)
+                    break
+
+        if not anchor_id and rows:
+            anchor_id = int(rows[0].get("id") or 0)
+
+        if anchor_id:
+            for r in rows:
+                if int(r.get("id") or 0) <= anchor_id:
+                    continue
+
+                started = (
+                    r.get("in_time") is not None
+                    or int(r.get("is_completed") or 0) == 1
+                )
+
+                if not started:
+                    break
+
+                anchor_id = int(r.get("id") or 0)
+
+        tail = []
+
+        if anchor_id:
+            cursor.execute(
+                """
+                SELECT *
+                FROM job_card_process_days
+                WHERE job_card_no = %s
+                  AND id > %s
+                ORDER BY id
+                """,
+                (job_card_no, anchor_id),
+            )
+
+            tail = cursor.fetchall() or []
+
+            cursor.execute(
+                """
+                DELETE FROM job_card_process_days
+                WHERE job_card_no = %s
+                  AND id > %s
+                """,
+                (job_card_no, anchor_id),
+            )
+
+        cursor.execute(
+            """
+            INSERT INTO job_card_process_days
+                (job_card_no, process_name, days, is_completed)
+            VALUES (%s, %s, 0, 0)
+            """,
+            (job_card_no, process_name),
+        )
+
+        if tail:
+            cols = [c for c in tail[0].keys() if c != "id"]
+
+            if cols:
+                sql = (
+                    "INSERT INTO job_card_process_days ("
+                    + ", ".join(cols)
+                    + ") VALUES ("
+                    + ", ".join(["%s"] * len(cols))
+                    + ")"
+                )
+
+                cursor.executemany(
+                    sql,
+                    [
+                        tuple(r[c] for c in cols)
+                        for r in tail
+                    ],
+                )
+
+        conn.commit()
+
+        return jsonify({
+            "success": True,
+            "job_card_no": job_card_no,
+            "process_name": process_name,
+            "inserted_after": wip_status or "start of route",
+            "message": (
+                process_name
+                + " added to "
+                + job_card_no
+                + "."
+            ),
+        })
+
+    except Exception as error:
+        if conn:
+            conn.rollback()
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+# OEE_ONLY_RUN_V1
+#
+# A machine entry against a real job card that must not touch
+# traceability. The operator is running a process the job card
+# does not currently sit at, so there is no quantity to claim
+# and nothing to advance. Time, output, losses and the OEE
+# maths are recorded; WIP, the route and the stage ledger are
+# left exactly as they were.
+#
+# job_card_item_id is left null, which is the same shape the
+# outside job cards use, so the completion context and the
+# traceability bypass built for them cover this too.
+@quality_check_bp.route(
+    "/api/oee-machine/start-run-oee-only",
+    methods=["POST"],
+)
+def oee_only_start_run_v1():
+
+    conn = None
+    cursor = None
+
+    try:
+
+        role = str(session.get("role") or "").strip().lower()
+
+        if role != "operator":
+            return jsonify({
+                "success": False,
+                "error": "Operator access required.",
+            }), 403
+
+        data = request.json or {}
+
+        try:
+            machine_id = int(data.get("machine_id") or 0)
+        except (TypeError, ValueError):
+            machine_id = 0
+
+        job_card_no = str(
+            data.get("job_card_no") or ""
+        ).strip()
+
+        process_name = str(
+            data.get("process_name") or ""
+        ).strip()
+
+        shift_name = str(
+            data.get("shift_name") or ""
+        ).strip()
+
+        from datetime import date as _oee_date
+
+        entry_date = str(
+            data.get("entry_date") or ""
+        ).strip()
+
+        try:
+            if (
+                len(entry_date) != 10
+                or entry_date[4] != "-"
+                or entry_date[7] != "-"
+            ):
+                raise ValueError("Invalid date format")
+            _oee_date.fromisoformat(entry_date)
+        except ValueError:
+            return jsonify({
+                "success": False,
+                "error": "Select a valid production date (YYYY-MM-DD).",
+            }), 400
+        if machine_id <= 0:
+            return jsonify({
+                "success": False,
+                "error": "Invalid machine.",
+            }), 400
+
+        if not job_card_no:
+            return jsonify({
+                "success": False,
+                "error": "Job Card is required.",
+            }), 400
+
+        if not process_name:
+            return jsonify({
+                "success": False,
+                "error": "Select the process you are running.",
+            }), 400
+
+        if shift_name not in ("Shift 1", "Shift 2"):
+            return jsonify({
+                "success": False,
+                "error": "Please select a valid Shift.",
+            }), 400
+
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        actual_jc = _resolve_job_card_no(cursor, job_card_no)
+
+        if not actual_jc:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": "Job Card not found: " + job_card_no,
+            }), 404
+
+        job_card_no = actual_jc
+
+        cursor.execute(
+            """
+            SELECT
+                item_name,
+                job_card_qty,
+                so_qty
+            FROM job_card_items
+            WHERE job_card_no = %s
+              AND COALESCE(is_deleted, 0) = 0
+            ORDER BY id
+            LIMIT 1
+            """,
+            (job_card_no,),
+        )
+
+        jc_item = cursor.fetchone() or {}
+
+        item_name = str(
+            jc_item.get("item_name") or ""
+        ).strip()
+
+        try:
+            item_qty = int(
+                float(
+                    jc_item.get("job_card_qty")
+                    or jc_item.get("so_qty")
+                    or 0
+                )
+            )
+        except (TypeError, ValueError):
+            item_qty = 0
+
+        cursor.execute(
+            """
+            SELECT id, machine_no, machine_name,
+                   machine_category, zone, is_active
+            FROM oee_machines
+            WHERE id = %s
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (machine_id,),
+        )
+
+        machine = cursor.fetchone()
+
+        if not machine or not int(
+            machine.get("is_active") or 0
+        ):
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": "Machine not found or inactive.",
+            }), 404
+
+        cursor.execute(
+            """
+            SELECT id, job_card_no
+            FROM oee_entries
+            WHERE machine_id = %s
+              AND activity_type IS NULL
+              AND UPPER(TRIM(entry_state)) IN (
+                    'RUNNING', 'HANDOVER_PENDING')
+            ORDER BY id DESC
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (machine_id,),
+        )
+
+        busy = cursor.fetchone()
+
+        if busy:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    str(machine.get("machine_no") or "Machine")
+                    + " already has active JC "
+                    + str(busy.get("job_card_no") or "")
+                    + "."
+                ),
+            }), 409
+
+        user_id = session.get("user_id")
+
+        operator_name = str(
+            session.get("full_name")
+            or session.get("username")
+            or "Operator"
+        ).strip()
+
+        operator_master_id = None
+        operator_employee_no = None
+
+        zone_login = _get_oee_zone_login_v1(cursor)
+
+        if zone_login:
+
+            master = _oee_operator_master_resolve_v24(
+                cursor,
+                data.get("operator_master_id"),
+                data.get("operator_employee_no"),
+            )
+
+            operator_master_id = master.get("id")
+            operator_employee_no = master.get("employee_no")
+            operator_name = (
+                master.get("operator_name") or "Operator"
+            )
+
+            login_zone = str(
+                zone_login.get("zone") or ""
+            ).strip().upper()
+
+            machine_zone = str(
+                machine.get("zone") or ""
+            ).strip().upper()
+
+            if login_zone != machine_zone:
+                conn.rollback()
+                return jsonify({
+                    "success": False,
+                    "error": (
+                        "This login is for Zone "
+                        + login_zone
+                        + "."
+                    ),
+                }), 403
+
+        if not user_id:
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "Logged-in operator could not be resolved."
+                ),
+            }), 401
+
+        cursor.execute(
+            """
+            SELECT 1
+            FROM supervisor_process_access
+            WHERE user_id = %s
+              AND LOWER(TRIM(process_name))
+                  = LOWER(TRIM(%s))
+            LIMIT 1
+            """,
+            (user_id, process_name),
+        )
+
+        if not cursor.fetchone():
+            conn.rollback()
+            return jsonify({
+                "success": False,
+                "error": (
+                    "You are not assigned to "
+                    + process_name
+                    + "."
+                ),
+            }), 403
+
+        cursor.execute(
+            """
+            INSERT INTO oee_entries (
+                machine_id,
+                operator_user_id, operator_master_id,
+                operator_employee_no, operator_name,
+                entry_date, shift_name,
+                job_card_no, job_card_item_id,
+                item_name, item_qty, process_name,
+                machine_no, machine_name,
+                machine_category, zone,
+                cycle_minutes, cycle_seconds,
+                load_unload_minutes, load_unload_seconds,
+                ok_qty, rejected_qty, hold_qty,
+                entry_state, record_status, remarks
+            )
+            VALUES (
+                %s, %s, %s, %s, %s,
+                %s, %s,
+                %s, NULL,
+                %s, %s, %s,
+                %s, %s, %s, %s,
+                0, 0, 0, 0,
+                0, 0, 0,
+                'RUNNING', 'draft', %s
+            )
+            """,
+            (
+                machine_id,
+                user_id,
+                operator_master_id,
+                operator_employee_no,
+                operator_name,
+                entry_date,
+                shift_name,
+                job_card_no,
+                item_name,
+                item_qty,
+                process_name,
+                machine.get("machine_no"),
+                machine.get("machine_name"),
+                machine.get("machine_category"),
+                machine.get("zone"),
+                "OEE ONLY",
+            ),
+        )
+
+        run_id = cursor.lastrowid
+
+        conn.commit()
+
+        return jsonify({
+            "success": True,
+            "run": {
+                "run_id": run_id,
+                "machine_id": machine_id,
+                "job_card_no": job_card_no,
+                "item_name": item_name,
+                "available_qty": item_qty,
+                "process_name": process_name,
+                "run_status": "RUNNING",
+                "is_oee_only": True,
+            },
+            "message": (
+                job_card_no
+                + " started on "
+                + str(machine.get("machine_no") or "")
+                + " as an OEE entry only."
+            ),
+        })
+
+    except Exception as error:
+        if conn:
+            conn.rollback()
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+# OEE_VUE_ACTIVE_RUN_V1
+#
+# The Vue operator page needs the id of the run currently open
+# on a machine. The legacy script keeps it in a module-scoped
+# variable, which no other code should reach into, so the Vue
+# components ask the server instead. Read only.
+@quality_check_bp.route(
+    "/api/oee-machine/active-run/<int:machine_id>",
+    methods=["GET"],
+)
+def oee_vue_active_run_v1(machine_id):
+
+    conn = None
+    cursor = None
+
+    try:
+
+        role = str(session.get("role") or "").strip().lower()
+
+        if role != "operator":
+            return jsonify({
+                "success": False,
+                "error": "Operator access required.",
+            }), 403
+
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT
+                id,
+                job_card_no,
+                job_card_item_id,
+                item_name,
+                item_qty,
+                process_name,
+                entry_state,
+                shift_name,
+                entry_date,
+                operator_name,
+                remarks
+            FROM oee_entries
+            WHERE machine_id = %s
+              AND activity_type IS NULL
+              AND UPPER(TRIM(entry_state)) IN (
+                    'RUNNING', 'HANDOVER_PENDING'
+                  )
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (machine_id,),
+        )
+
+        row = cursor.fetchone()
+
+        if not row:
+            return jsonify({
+                "success": True,
+                "run": None,
+            })
+
+        return jsonify({
+            "success": True,
+            "run": {
+                "run_id": row.get("id"),
+                "job_card_no": row.get("job_card_no"),
+                "job_card_item_id": row.get("job_card_item_id"),
+                "item_name": row.get("item_name"),
+                "item_qty": row.get("item_qty"),
+                "process_name": row.get("process_name"),
+                "entry_state": row.get("entry_state"),
+                "shift_name": row.get("shift_name"),
+                "operator_name": row.get("operator_name"),
+                "is_outside_or_oee_only": (
+                    row.get("job_card_item_id") is None
+                ),
+            },
+        })
+
+    except Exception as error:
+        return jsonify({
+            "success": False,
+            "error": str(error),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+# OEE_EXTERNAL_JC_V1_END
+
+
+# OEE_ALLOWED_PROCESSES_V1
+@quality_check_bp.route("/api/oee-machine/oee-allowed-processes", methods=["GET"])
+def oee_allowed_processes_v1():
+    """
+    Processes permitted for OEE entry.
+
+    Source of truth is User Management: the process access assigned to the
+    users holding an active OEE zone login. Deliberately independent of any
+    job card route, so the list is identical on every JC and every machine.
+    """
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT DISTINCT TRIM(spa.process_name) AS process_name
+            FROM supervisor_process_access spa
+            JOIN oee_zone_logins ozl
+              ON ozl.user_id = spa.user_id
+             AND ozl.is_active = 1
+            WHERE TRIM(COALESCE(spa.process_name, '')) <> ''
+            ORDER BY process_name
+            """
+        )
+
+        rows = cursor.fetchall() or []
+        names = []
+        seen = set()
+
+        for row in rows:
+            name = (row.get("process_name") or "").strip()
+            key = " ".join(name.lower().split())
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            names.append(name)
+
+        return jsonify({
+            "success": True,
+            "processes": names,
+            "count": len(names),
+        })
+
+    except Exception as error:
+        return jsonify({
+            "success": False,
+            "error": (
+                "Allowed process list failed: "
+                f"{type(error).__name__}: {error}"
+            ),
+        }), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+# NMTG_PQ04_SFG_AUTO_TEST_CANDIDATE_V1
+# NMTG_PQ05_TEST_CANDIDATE_NUMERIC_JOIN_V1
+# Use the unique numeric item ID to join the stage ledger.
+# Avoid redundant cross-collation Job Card text comparison.
+# Read-only LOCAL SFG test-record discovery.
+@quality_check_bp.route(
+    "/api/wip/partial/test-candidate",
+    methods=["GET"]
+)
+def pq_sfg_partial_test_candidate_v1():
+    if not session.get("user_id"):
+        return jsonify(
+            success=False, error="Login required"
+        ), 401
+
+    role = str(session.get("role") or "").strip().lower()
+    special = is_gaurang_special_user()
+
+    if role not in ("admin", "supervisor") and not special:
+        return jsonify(
+            success=False,
+            error="Supervisor or Admin required"
+        ), 403
+
+    conn = None
+    cur = None
+
+    try:
+        conn = get_connection()
+        cur = conn.cursor(dictionary=True)
+
+        cur.execute("""
+            SELECT
+                sq.job_card_item_id AS item_id,
+                sq.job_card_no,
+                sq.process_name AS source_process,
+                sq.qty_available,
+                sq.qty_hold,
+                ji.item_name,
+                ji.wip_status
+            FROM job_card_stage_qty sq
+            JOIN job_card_items ji
+              ON ji.id = sq.job_card_item_id
+            WHERE COALESCE(ji.is_deleted, 0) = 0
+              AND sq.qty_available >= 2
+            ORDER BY sq.updated_at DESC, sq.id DESC
+            LIMIT 300
+        """)
+
+        candidates = cur.fetchall() or []
+
+        for row in candidates:
+            if str(
+                row.get("wip_status") or ""
+            ).strip().casefold() in (
+                "store", "completed", "complete"
+            ):
+                continue
+
+            source = str(
+                row.get("source_process") or ""
+            ).strip()
+
+            jc_no = str(
+                row.get("job_card_no") or ""
+            ).strip()
+
+            item_id = int(row.get("item_id") or 0)
+            available = int(row.get("qty_available") or 0)
+
+            if not source or not jc_no or item_id <= 0:
+                continue
+
+            if role == "supervisor" and not special:
+                if not supervisor_has_process_access(
+                    cur, session.get("user_id"), source
+                ):
+                    continue
+
+                if not can_user_edit_field(
+                    cur,
+                    role,
+                    session.get("user_id"),
+                    PAGE3_TRACEABILITY,
+                    "actual_qty"
+                ):
+                    continue
+
+            cur.execute("""
+                SELECT process_name
+                FROM job_card_process_days
+                WHERE job_card_no=%s
+                ORDER BY id
+            """, (jc_no,))
+
+            route = [
+                str(r.get("process_name") or "").strip()
+                for r in (cur.fetchall() or [])
+            ]
+
+            keys = [
+                " ".join(p.casefold().split())
+                for p in route
+            ]
+
+            source_key = " ".join(
+                source.casefold().split()
+            )
+
+            if (
+                len(keys) < 2
+                or len(set(keys)) != len(keys)
+                or keys.count(source_key) != 1
+            ):
+                continue
+
+            index = keys.index(source_key)
+
+            if index >= len(route) - 1:
+                continue
+
+            target = route[index + 1]
+
+            if not target:
+                continue
+
+            cur.execute("""
+                SELECT
+                    process_name,
+                    COALESCE(qty_available,0)
+                        AS qty_available
+                FROM job_card_stage_qty
+                WHERE job_card_item_id=%s
+            """, (item_id,))
+
+            balances = {
+                " ".join(
+                    str(r.get("process_name") or "")
+                    .strip().casefold().split()
+                ): int(r.get("qty_available") or 0)
+                for r in (cur.fetchall() or [])
+            }
+
+            timeline = [
+                {
+                    "process_name": process,
+                    "stage_qty": balances.get(key)
+                }
+                for process, key in zip(route, keys)
+            ]
+
+            move_qty = min(
+                30, max(1, available // 2)
+            )
+
+            return jsonify(
+                success=True,
+                read_only=True,
+                candidate={
+                    "job_card_no": jc_no,
+                    "job_card_item_id": item_id,
+                    "item_name": str(
+                        row.get("item_name") or ""
+                    ),
+                    "source_process": source,
+                    "next_process": target,
+                    "available_qty": available,
+                    "hold_qty": int(
+                        row.get("qty_hold") or 0
+                    ),
+                    "suggested_move_qty": move_qty,
+                    "remaining_after_preview":
+                        available - move_qty,
+                    "process_timeline": timeline,
+                }
+            )
+
+        return jsonify(
+            success=True,
+            read_only=True,
+            candidate=None,
+            inspected_rows=len(candidates),
+            error=(
+                "No eligible JC with available quantity, "
+                "valid next process and user access was found."
+            )
+        )
+
+    except Exception:
+        from flask import current_app
+        current_app.logger.exception(
+            "SFG partial test-candidate inspection failed"
+        )
+        return jsonify(
+            success=False,
+            error="Could not inspect the SFG quantity ledger"
+        ), 500
+
+    finally:
+        if cur is not None:
+            cur.close()
+        if conn is not None:
+            conn.close()
+
+
+
+# NMTG_PQ06_SFG_SERVER_PREVIEW_V1
+# Read-only verification; no stock or stage updates.
+@quality_check_bp.route(
+    "/api/wip/partial/validate",
+    methods=["POST"]
+)
+def pq06_sfg_partial_validate():
+    from flask import current_app
+
+    if not session.get("user_id"):
+        return jsonify(
+            success=False, error="Login required"
+        ), 401
+
+    role = str(
+        session.get("role") or ""
+    ).strip().lower()
+
+    special = is_gaurang_special_user()
+
+    if role not in ("admin", "supervisor") and not special:
+        return jsonify(
+            success=False,
+            error="Supervisor/Admin access required"
+        ), 403
+
+    data = request.get_json(silent=True) or {}
+
+    try:
+        item_id = int(data.get("item_id"))
+        qty = int(data.get("qty"))
+
+        if (
+            isinstance(data.get("qty"), bool)
+            or str(data.get("qty")).strip() != str(qty)
+            or item_id <= 0
+            or qty <= 0
+        ):
+            raise ValueError
+
+    except (ValueError, TypeError, OverflowError):
+        return jsonify(
+            success=False,
+            error="Valid item ID and positive whole quantity required"
+        ), 400
+
+    source = str(
+        data.get("source_process") or ""
+    ).strip()
+
+    jc_requested = str(
+        data.get("job_card_no") or ""
+    ).strip()
+
+    if not source or not jc_requested:
+        return jsonify(
+            success=False,
+            error="Job Card and source process required"
+        ), 400
+
+    conn = None
+    cur = None
+
+    try:
+        conn = get_connection()
+        cur = conn.cursor(dictionary=True)
+
+        cur.execute("""
+            SELECT
+                id, job_card_no, item_name,
+                COALESCE(is_deleted,0) AS is_deleted,
+                wip_status
+            FROM job_card_items
+            WHERE id=%s
+            LIMIT 1
+        """, (item_id,))
+
+        item = cur.fetchone() or {}
+
+        if not item or int(item.get("is_deleted") or 0):
+            return jsonify(
+                success=False,
+                error="Active Job Card item not found"
+            ), 404
+
+        jc_no = str(
+            item.get("job_card_no") or ""
+        ).strip()
+
+        if jc_no != jc_requested:
+            return jsonify(
+                success=False,
+                error="Job Card identity changed; refresh"
+            ), 409
+
+        if str(
+            item.get("wip_status") or ""
+        ).strip().lower() in (
+            "store", "completed", "complete"
+        ):
+            return jsonify(
+                success=False,
+                error="Job Card is already at a terminal stage"
+            ), 409
+
+        # The saved Job Card process order is authoritative.
+        cur.execute("""
+            SELECT id, process_name,
+                   COALESCE(is_completed,0) AS is_completed
+            FROM job_card_process_days
+            WHERE job_card_no=%s
+            ORDER BY id
+        """, (jc_no,))
+
+        route = cur.fetchall() or []
+
+        def norm(value):
+            return " ".join(
+                str(value or "").strip().casefold().split()
+            )
+
+        names = [
+            norm(row.get("process_name"))
+            for row in route
+        ]
+
+        if (
+            len(names) < 2
+            or any(not name for name in names)
+            or len(set(names)) != len(names)
+        ):
+            return jsonify(
+                success=False,
+                error="Saved Job Card route is ambiguous"
+            ), 409
+
+        source_key = norm(source)
+
+        if source_key not in names:
+            return jsonify(
+                success=False,
+                error="Source is not in saved Job Card route"
+            ), 409
+
+        index = names.index(source_key)
+
+        if index >= len(route) - 1:
+            return jsonify(
+                success=False,
+                error="Source is the final process"
+            ), 409
+
+        from_process = str(
+            route[index]["process_name"]
+        ).strip()
+
+        to_process = str(
+            route[index + 1]["process_name"]
+        ).strip()
+
+        # Check source-process supervisor authorization.
+        if role == "supervisor" and not special:
+            user_id = session.get("user_id")
+
+            if not supervisor_has_process_access(
+                cur, user_id, from_process
+            ):
+                return jsonify(
+                    success=False,
+                    error="Source process not assigned to supervisor"
+                ), 403
+
+            if not can_user_edit_field(
+                cur, role, user_id,
+                PAGE3_TRACEABILITY, "actual_qty"
+            ):
+                return jsonify(
+                    success=False,
+                    error="Quantity movement permission required"
+                ), 403
+
+        cur.execute("""
+            SELECT
+                process_name, qty_available,
+                qty_hold, qty_rejected, qty_moved_out
+            FROM job_card_stage_qty
+            WHERE job_card_item_id=%s
+        """, (item_id,))
+
+        balances = cur.fetchall() or []
+
+        source_rows = [
+            row for row in balances
+            if norm(row.get("process_name")) == source_key
+        ]
+
+        target_rows = [
+            row for row in balances
+            if norm(row.get("process_name")) == names[index + 1]
+        ]
+
+        if len(source_rows) != 1 or len(target_rows) > 1:
+            return jsonify(
+                success=False,
+                error="Stage ledger is missing or ambiguous"
+            ), 409
+
+        available = int(
+            source_rows[0].get("qty_available") or 0
+        )
+
+        hold = int(
+            source_rows[0].get("qty_hold") or 0
+        )
+
+        target_before = (
+            int(target_rows[0].get("qty_available") or 0)
+            if target_rows else 0
+        )
+
+        if min(available, hold, target_before) < 0:
+            return jsonify(
+                success=False,
+                error="Invalid negative stage quantity"
+            ), 409
+
+        if qty > available:
+            return jsonify(
+                success=False,
+                error="Requested quantity exceeds source balance",
+                available=available
+            ), 409
+
+        return jsonify(
+            success=True,
+            read_only=True,
+            movement_saved=False,
+            job_card_no=jc_no,
+            item_id=item_id,
+            source_process=from_process,
+            target_process=to_process,
+            source_available_before=available,
+            requested_qty=qty,
+            source_available_after=available - qty,
+            target_available_before=target_before,
+            target_available_after=target_before + qty,
+            source_hold_unchanged=hold,
+            source_process_completed=bool(
+                int(route[index].get("is_completed") or 0)
+            ),
+            warning=(
+                "Validation only. Production/OEE checks and "
+                "database movement are not yet enabled."
+            )
+        )
+
+    except Exception:
+        current_app.logger.exception(
+            "DEV-PQ06 SFG validation failed"
+        )
+
+        return jsonify(
+            success=False,
+            error="SFG validation failed; inspect Flask error log"
+        ), 500
+
+    finally:
+        if cur is not None:
+            cur.close()
+
+        if conn is not None:
+            conn.close()

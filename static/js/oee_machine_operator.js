@@ -1,3 +1,206 @@
+/*
+ * OEE_EXTERNAL_JC_SESSION_CACHE_PASS9
+ * Short-lived cache across full-page machine switches.
+ * GET /api/oee-machine/external-jc/list only.
+ * TTL: 15 seconds.
+ */
+(function () {
+    "use strict";
+
+    if (window.__oeeExternalJcCachePass9) {
+        return;
+    }
+
+    window.__oeeExternalJcCachePass9 = true;
+
+    var KEY = "nmtg_oee_external_jc_cache_pass9";
+    var TARGET = "/api/oee-machine/external-jc/list";
+    var TTL = 15000;
+    var originalFetch = window.fetch.bind(window);
+
+    window.fetch = function (input, init) {
+        var raw = typeof input === "string"
+            ? input
+            : (input && input.url) || "";
+
+        var method = String(
+            (init && init.method) ||
+            (input && input.method) ||
+            "GET"
+        ).toUpperCase();
+
+        var url;
+
+        try {
+            url = new URL(raw, window.location.href);
+        } catch (_) {
+            return originalFetch(input, init);
+        }
+
+        if (
+            method !== "GET" ||
+            url.origin !== window.location.origin ||
+            url.pathname !== TARGET ||
+            url.search ||
+            (init && init.cache === "no-store")
+        ) {
+            return originalFetch(input, init);
+        }
+
+        try {
+            var saved = JSON.parse(
+                sessionStorage.getItem(KEY) || "null"
+            );
+
+            if (
+                saved &&
+                typeof saved.at === "number" &&
+                typeof saved.body === "string" &&
+                Date.now() >= saved.at &&
+                Date.now() - saved.at < TTL
+            ) {
+                return Promise.resolve(
+                    new Response(saved.body, {
+                        status: 200,
+                        headers: {
+                            "Content-Type": "application/json"
+                        }
+                    })
+                );
+            }
+        } catch (_) {}
+
+        return originalFetch(input, init).then(function (response) {
+            if (
+                response.ok &&
+                String(
+                    response.headers.get("content-type") || ""
+                ).toLowerCase().includes("json")
+            ) {
+                response.clone().text().then(function (body) {
+                    try {
+                        JSON.parse(body);
+
+                        sessionStorage.setItem(
+                            KEY,
+                            JSON.stringify({
+                                at: Date.now(),
+                                body: body
+                            })
+                        );
+                    } catch (_) {}
+                }).catch(function () {});
+            }
+
+            return response;
+        });
+    };
+})();
+
+/*
+ * OEE_LOSS_MASTER_SESSION_CACHE_V1
+ *
+ * Reuse stable loss-master data across full-page machine switches.
+ * Cache duration: 30 seconds.
+ * Only successful GET responses are stored.
+ * Machine-specific APIs are never intercepted.
+ */
+(function () {
+    "use strict";
+
+    if (window.__oeeLossMasterSessionCacheV1) {
+        return;
+    }
+
+    window.__oeeLossMasterSessionCacheV1 = true;
+
+    var KEY = "nmtg_oee_loss_master_cache_v1";
+    var TTL = 30000;
+    var TARGET = "/api/oee-machine/loss-master";
+    var originalFetch = window.fetch.bind(window);
+
+    window.fetch = function (input, init) {
+        var rawUrl = typeof input === "string"
+            ? input
+            : (input && input.url) || "";
+
+        var method = String(
+            (init && init.method) ||
+            (input && input.method) ||
+            "GET"
+        ).toUpperCase();
+
+        var parsed;
+
+        try {
+            parsed = new URL(rawUrl, window.location.href);
+        } catch (_) {
+            return originalFetch(input, init);
+        }
+
+        if (
+            method !== "GET" ||
+            parsed.origin !== window.location.origin ||
+            parsed.pathname !== TARGET ||
+            parsed.search ||
+            (init && init.cache === "no-store")
+        ) {
+            return originalFetch(input, init);
+        }
+
+        try {
+            var saved = JSON.parse(
+                window.sessionStorage.getItem(KEY) || "null"
+            );
+
+            if (
+                saved &&
+                typeof saved.at === "number" &&
+                typeof saved.body === "string" &&
+                Date.now() >= saved.at &&
+                Date.now() - saved.at < TTL
+            ) {
+                return Promise.resolve(
+                    new Response(saved.body, {
+                        status: 200,
+                        headers: {
+                            "Content-Type": "application/json"
+                        }
+                    })
+                );
+            }
+        } catch (_) {
+            // Storage is optional.
+        }
+
+        return originalFetch(input, init).then(function (response) {
+            if (
+                response.ok &&
+                response.headers.get("content-type") &&
+                response.headers.get("content-type")
+                    .toLowerCase().indexOf("json") >= 0
+            ) {
+                response.clone().text().then(function (body) {
+                    try {
+                        JSON.parse(body);
+
+                        window.sessionStorage.setItem(
+                            KEY,
+                            JSON.stringify({
+                                at: Date.now(),
+                                body: body
+                            })
+                        );
+                    } catch (_) {
+                        // Never interrupt a normal API response.
+                    }
+                }).catch(function () {});
+            }
+
+            return response;
+        });
+    };
+})();
 const jcInput =
     document.getElementById(
         "machine-oee-jc-input"
@@ -762,46 +965,12 @@ async function machineOeeFetchJcV1() {
             fetchData.success === false
         ) {
 
-            /* AUTO_OEE_JC_FALLBACK_TRIGGER_V1_START */
-            const notFoundMessageV1 =
-                String(
-                    fetchData.error
-                    || fetchData.message
-                    || ""
-                ).toLowerCase();
-
-
-            const isNotFoundV1 =
-                fetchResponse.status === 404
-                ||
-                notFoundMessageV1.includes("not found")
-                ||
-                notFoundMessageV1.includes("no job card");
-
-
-            if (
-                isNotFoundV1
-                &&
-                typeof machineOeeAutoJcFallbackV1
-                === "function"
-            ) {
-
-                await machineOeeAutoJcFallbackV1(
-                    enteredJc,
-                    resultHost,
-                    input
-                );
-
-                return;
-            }
-
-
+            /* OEE_LEGACY_ITEM_CODE_FALLBACK_REMOVED_V1 */
             throw new Error(
                 fetchData.error
                 || fetchData.message
                 || "Job Card not found."
             );
-            /* AUTO_OEE_JC_FALLBACK_TRIGGER_V1_END */
         }
 
 
@@ -957,28 +1126,16 @@ async function machineOeeFetchJcV1() {
                 `;
 
 
-            const requiredCategory =
-                machineOeeProcessCategoryV1(
-                    currentProcess
-                );
-
-
-            if (
-                requiredCategory
-                &&
-                requiredCategory
-                !== String(
-                    context.machine_category
-                    || ""
-                ).trim().toUpperCase()
-            ) {
-
-                throw new Error(
-                    `${actualJc} is at ${currentProcess}. `
-                    +
-                    `Please select a ${requiredCategory} machine.`
-                );
-            }
+            /* OEE_ANY_MACHINE_ANY_PROCESS_V1
+             * The machine-category check that stood here refused the
+             * JC lookup before any request was sent, so a JC parked
+             * at a non CNC/VMC stage could not even be fetched.
+             *
+             * Any machine may now run any process the operator is
+             * allotted. The backend still checks process access and
+             * available quantity, so a wrong pick is refused there
+             * with a specific reason instead of here with a guess.
+             */
 
 
             machineOeeCurrentFetchedJcV1 =
@@ -1012,16 +1169,9 @@ async function machineOeeFetchJcV1() {
 
                     <div class="jc-state-grid-v1">
 
-                        <div class="jc-info-v1">
-                            <span>Job Card</span>
-                            <strong>
-                                ${machineOeeEscapeV1(
-                                    actualJc
-                                )}
-                            </strong>
-                        </div>
-
-
+                        <!-- OEE_JC_CARD_TRIM_V1
+                             Job Card tile removed: the number is already
+                             in the input directly above this card. -->
                         <div class="jc-info-v1">
                             <span>Item</span>
                             <strong>
@@ -1046,19 +1196,9 @@ async function machineOeeFetchJcV1() {
                         </div>
 
 
-                        <div class="jc-info-v1">
-                            <span>Next Process</span>
-                            <strong
-                                id="machine-oee-next-process-v1"
-                            >
-                                ${machineOeeEscapeV1(
-                                    currentCard.next_process
-                                    || "Store"
-                                )}
-                            </strong>
-                        </div>
-
-
+                        <!-- OEE_JC_CARD_TRIM_V1
+                             Next Process tile removed: the operator books
+                             the current process, the next one is noise. -->
                         <div class="jc-info-v1">
                             <span>Available Qty</span>
                             <strong
@@ -1076,17 +1216,17 @@ async function machineOeeFetchJcV1() {
                             </strong>
                         </div>
 
-
-                        <div class="jc-info-v1">
-                            <span>Selected Machine</span>
-                            <strong>
-                                ${machineOeeEscapeV1(
-                                    context.machine_no
-                                )}
-                            </strong>
-                        </div>
+                        <!-- OEE_JC_CARD_TRIM_V1
+                             Selected Machine tile removed: the machine is
+                             already shown in the switcher at the top. -->
 
                     </div>
+
+
+                    <!-- OEE_PROCESS_CHANGE_V1 -->
+                    <div
+                        id="machine-oee-process-change-v1"
+                    ></div>
 
 
                     <div class="jc-action-v1">
@@ -1110,6 +1250,17 @@ async function machineOeeFetchJcV1() {
 
                 </div>
             `;
+
+
+            // OEE_PROCESS_CHANGE_V1
+            if (
+                typeof machineOeeLoadProcessChangeV1
+                === "function"
+            ) {
+                machineOeeLoadProcessChangeV1(
+                    currentCard.job_card_no || ""
+                );
+            }
 
 
             const stageSelect =
@@ -1204,28 +1355,11 @@ async function machineOeeFetchJcV1() {
                 ).trim();
 
 
-            const requiredCategory =
-                machineOeeProcessCategoryV1(
-                    incomingProcess
-                );
-
-
-            if (
-                requiredCategory
-                &&
-                requiredCategory
-                !== String(
-                    context.machine_category
-                    || ""
-                ).trim().toUpperCase()
-            ) {
-
-                throw new Error(
-                    `${actualJc} is incoming for ${incomingProcess}. `
-                    +
-                    `Please select a ${requiredCategory} machine.`
-                );
-            }
+            /* OEE_ANY_MACHINE_ANY_PROCESS_V1
+             * Same on the incoming-material path: the machine you
+             * are standing at no longer has to match the category
+             * of the process the material is arriving for.
+             */
 
 
             machineOeeCurrentFetchedJcV1 =
@@ -1376,11 +1510,477 @@ async function machineOeeFetchJcV1() {
         }
 
 
-        throw new Error(
-            `${actualJc} is not currently available `
-            +
-            `for your CNC/VMC operator process.`
-        );
+        /* OEE_NO_ZONE_PROCESS_PM_PROMPT_V1_START */
+        /*
+         * No CURRENT or INCOMING operator card was found.
+         *
+         * Before showing the old hard-stop, confirm whether this
+         * JC has ZERO processes allotted to this CNC/VMC operator.
+         *
+         * process-change-options returns:
+         *   options = allotted processes MINUS routed processes
+         *
+         * Therefore:
+         *   options.length === allotted_count
+         *
+         * means NONE of the operator's allotted processes are
+         * present anywhere in this JC route.
+         *
+         * Example:
+         *   Cutting -> Forging -> Normalising -> Rough Turning
+         *   -> Heat Treatment -> ID Grinding -> OD Grinding
+         *
+         * In that case offer Process Master editing instead of
+         * blocking the operator.
+         */
+        const noZoneItemCodeV1 =
+            String(
+                fetchData?.job_card?.child_code
+                || ""
+            ).trim();
+
+
+        let noZoneRouteV1 =
+            false;
+
+
+        if (noZoneItemCodeV1) {
+
+            try {
+
+                const optionResponseV1 =
+                    await fetch(
+                        "/api/oee-machine/process-change-options"
+                        + "?job_card_no="
+                        + encodeURIComponent(
+                            actualJc
+                        ),
+                        {
+                            cache:
+                                "no-store"
+                        }
+                    );
+
+
+                const optionDataV1 =
+                    await optionResponseV1.json();
+
+
+                const allottedCountV1 =
+                    Number(
+                        optionDataV1?.allotted_count
+                        || 0
+                    );
+
+
+                const availableOptionCountV1 =
+                    Array.isArray(
+                        optionDataV1?.options
+                    )
+                    ?
+                    optionDataV1.options.length
+                    :
+                    0;
+
+
+                noZoneRouteV1 =
+                    (
+                        optionResponseV1.ok
+                        &&
+                        optionDataV1?.success
+                            !== false
+                        &&
+                        allottedCountV1 > 0
+                        &&
+                        availableOptionCountV1
+                            === allottedCountV1
+                    );
+
+            } catch (_) {
+
+                noZoneRouteV1 =
+                    false;
+            }
+        }
+
+
+        if (false && /* OEE_NO_ZONE_TAKEOVER_OFF_V1 */ noZoneRouteV1) {
+
+            machineOeeCurrentFetchedJcV1 =
+                null;
+
+            machineOeeIncomingCardV1 =
+                null;
+
+
+            if (input) {
+
+                input.value =
+                    actualJc;
+            }
+
+
+            const noZoneItemV1 =
+                (
+                    Array.isArray(
+                        fetchData?.items
+                    )
+                    &&
+                    fetchData.items.length
+                )
+                ?
+                fetchData.items[0]
+                :
+                {};
+
+
+            const noZoneItemNameV1 =
+                String(
+                    noZoneItemV1?.item_name
+                    ||
+                    noZoneItemV1?.item_description
+                    ||
+                    "-"
+                ).trim();
+
+
+            const noZoneWipV1 =
+                String(
+                    noZoneItemV1?.wip_status
+                    || "-"
+                ).trim();
+
+
+            resultHost.innerHTML = `
+
+                <div class="jc-state-v1 warning">
+
+                    <div class="jc-state-head-v1">
+
+                        <strong>
+                            No CNC/VMC Process Found
+                        </strong>
+
+                        <span class="jc-status-chip-v1">
+                            PROCESS ROUTE REQUIRED
+                        </span>
+
+                    </div>
+
+
+                    <div
+                        class="jc-state-grid-v1"
+                    >
+
+                        <div class="jc-info-v1">
+
+                            <span>
+                                Job Card
+                            </span>
+
+                            <strong>
+                                ${machineOeeEscapeV1(
+                                    actualJc
+                                )}
+                            </strong>
+
+                        </div>
+
+
+                        <div class="jc-info-v1">
+
+                            <span>
+                                Item Code
+                            </span>
+
+                            <strong>
+                                ${machineOeeEscapeV1(
+                                    noZoneItemCodeV1
+                                )}
+                            </strong>
+
+                        </div>
+
+
+                        <div class="jc-info-v1">
+
+                            <span>
+                                Item / Model
+                            </span>
+
+                            <strong>
+                                ${machineOeeEscapeV1(
+                                    noZoneItemNameV1
+                                )}
+                            </strong>
+
+                        </div>
+
+
+                        <!-- OEE_NO_ZONE_ARROW_UI_V2_START -->
+                        <div
+                            class="jc-info-v1"
+                            id="machine-oee-no-zone-route-v2"
+                            style="
+                                cursor:pointer;
+                                position:relative;
+                            "
+                            title="Edit Process Route"
+                        >
+
+                            <span>
+                                Current WIP
+                            </span>
+
+                            <div
+                                style="
+                                    display:flex;
+                                    align-items:center;
+                                    justify-content:space-between;
+                                    gap:10px;
+                                "
+                            >
+
+                                <strong>
+                                    ${machineOeeEscapeV1(
+                                        noZoneWipV1
+                                    )}
+                                </strong>
+
+                                <i
+                                    class="fa fa-arrow-right"
+                                    aria-hidden="true"
+                                    style="
+                                        color:#64748b;
+                                        font-size:16px;
+                                    "
+                                ></i>
+
+                            </div>
+
+                        </div>
+                        <!-- OEE_NO_ZONE_ARROW_UI_V2_END -->
+
+                    </div>
+
+
+                    <div
+                        style="
+                            margin-top:12px;
+                            padding:11px 13px;
+                            border:1px solid #f5d08a;
+                            border-radius:8px;
+                            background:#fffaf0;
+                            color:#7c4a03;
+                            font-size:12px;
+                            line-height:1.5;
+                        "
+                    >
+
+                        This Job Card does not contain any
+                        CNC/VMC Zone process assigned to you.
+
+                        <br>
+
+                        Do you want to add the required process
+                        through Process Master?
+
+                    </div>
+
+
+                    <div
+                        class="jc-action-v1"
+                        style="
+                            margin-top:12px;
+                            display:flex;
+                            justify-content:flex-end;
+                            gap:10px;
+                        "
+                    >
+
+                        <button
+                            type="button"
+                            id="machine-oee-no-zone-cancel-v1"
+                            style="
+                                border:1px solid #cbd5e1;
+                                background:#ffffff;
+                                color:#475569;
+                                border-radius:7px;
+                                padding:8px 14px;
+                                font-weight:700;
+                                cursor:pointer;
+                            "
+                        >
+                            Cancel
+                        </button>
+
+
+
+
+                    </div>
+
+                </div>
+            `;
+
+
+            const editRouteTileV2 =
+                document.getElementById(
+                    "machine-oee-no-zone-route-v2"
+                );
+
+
+            /* OEE_PM_REDIRECT_OFF_V1 */
+            if (false && editRouteTileV2) {
+
+                editRouteTileV2.addEventListener(
+                    "click",
+                    function() {
+
+                        const paramsV1 =
+                            new URLSearchParams();
+
+
+                        paramsV1.set(
+                            "oee_process_edit",
+                            noZoneItemCodeV1
+                        );
+
+
+                        paramsV1.set(
+                            "jc",
+                            actualJc
+                        );
+
+
+                        /*
+                         * Zero-zone flow:
+                         * Process Master must know the JC's
+                         * current WIP so a newly-added CNC/VMC
+                         * process can be inserted AFTER it.
+                         */
+                        paramsV1.set(
+                            "oee_current_wip",
+                            noZoneWipV1
+                        );
+
+
+                        paramsV1.set(
+                            "oee_no_zone",
+                            "1"
+                        );
+
+
+                        paramsV1.set(
+                            "return_to",
+                            window.location.pathname
+                            +
+                            window.location.search
+                            +
+                            window.location.hash
+                        );
+
+
+                        window.location.href =
+                            "/page2?"
+                            +
+                            paramsV1.toString();
+                    }
+                );
+            }
+
+
+            const cancelRouteButtonV1 =
+                document.getElementById(
+                    "machine-oee-no-zone-cancel-v1"
+                );
+
+
+            if (cancelRouteButtonV1) {
+
+                cancelRouteButtonV1.addEventListener(
+                    "click",
+                    function() {
+
+                        resultHost.innerHTML =
+                            "";
+
+                        if (input) {
+
+                            input.value =
+                                "";
+
+                            input.focus();
+                        }
+                    }
+                );
+            }
+
+
+            return;
+        }
+        /* OEE_NO_ZONE_PROCESS_PM_PROMPT_V1_END */
+
+
+        /* OEE_ROUTE_RUN_ANY_STAGE_V1
+         *
+         * The old hard-stop refused every job card whose
+         * material is not sitting at one of this operator's
+         * processes. The operator may legitimately be running
+         * that process right now, so instead of refusing, the
+         * screen offers the ordinary Process / Setup dropdown.
+         * The run that follows is an OEE entry only: it records
+         * time, output, losses and OEE, and leaves the route,
+         * the WIP status and the quantity ledger untouched.
+         */
+        const fallbackItemV1 =
+            (
+                Array.isArray(fetchData?.items)
+                && fetchData.items.length
+            )
+                ? fetchData.items[0]
+                : {};
+
+        const fallbackNameV1 =
+            String(
+                fallbackItemV1?.item_name
+                || fallbackItemV1?.item_description
+                || ""
+            ).trim();
+
+        try {
+            resultHost.style.display = "";
+        } catch (_) {}
+
+        resultHost.innerHTML =
+            '<div id="oee-anystage-v1">'
+            + '<div id="machine-oee-process-change-v1"></div>'
+            + '</div>';
+
+        try {
+            const itemCellA1 =
+                document.getElementById(
+                    "machine-oee-jc-item-v2"
+                );
+
+            if (itemCellA1) {
+                itemCellA1.textContent =
+                    fallbackNameV1 || "\u2014";
+            }
+        } catch (_) {}
+
+        try {
+            if (
+                typeof machineOeeLoadProcessChangeV1
+                === "function"
+            ) {
+                machineOeeLoadProcessChangeV1(
+                    actualJc,
+                    "current"
+                );
+            }
+        } catch (_) {}
+
+        return;
 
     } catch (error) {
 
@@ -1642,33 +2242,113 @@ async function machineOeeItemLookupV1(itemCode, resultHost, input) {
         }
 
 
+        const machineNo =
+            String(
+                (window.NMTG_MACHINE_OEE_CONTEXT
+                    && window.NMTG_MACHINE_OEE_CONTEXT.machine_no)
+                || "Machine"
+            );
+
+        /* Strip a repeated "Size:" prefix if present in the DB value */
+        const cleanSize =
+            String(itemSize || "").replace(/^\s*Size\s*:\s*/i, "");
+
+        const inlineInputStyle =
+            "width:100%;border:0;background:transparent;padding:0;margin:0;"
+            + "font-family:inherit;font-size:12px;font-weight:700;color:#172235;outline:none;";
+
         if (!autoProcessName) {
 
-            const chainText =
-                processes
-                    .map(function (p, idx) {
-                        const nm = typeof p === "string" ? p : (p.process_name || p.name || "");
-                        return `${idx + 1}. ${machineOeeEscapeV1(nm)}`;
-                    })
-                    .join(" &rarr; ");
+            /* OEE_NO_MATCHING_PROCESS_DROPDOWN_V1
+             * No CNC/VMC process on the item's chain.
+             * Instead of blocking, show a card with the
+             * process-change dropdown so the operator
+             * can pick any allotted process and start.
+             */
+
+            /* No matching CNC/VMC process:
+             * Auto-JC route must start empty and be built only
+             * from the operator's process selections.
+             */
 
             resultHost.innerHTML = `
-                <div class="jc-state-v1 warning">
+                <div class="jc-state-v1 success">
+
                     <div class="jc-state-head-v1">
-                        <strong>Item ${machineOeeEscapeV1(trimmedCode)} has no ${machineOeeEscapeV1(machineCategory)} process in its chain.</strong>
-                        <span class="jc-status-chip-v1">WRONG MACHINE</span>
+                        <strong>Item ${machineOeeEscapeV1(trimmedCode)} found. Select process and start.</strong>
+                        <span class="jc-status-chip-v1">AUTO-JC READY</span>
                     </div>
-                    <div class="upcoming">
-                        <span>This item's chain has no ${machineOeeEscapeV1(machineCategory)}-category stage. Run it on a suitable machine or ask your supervisor.</span>
-                        <div style="margin-top:6px;font-size:0.85em;color:#666;">Chain: ${chainText}</div>
-                        <div style="margin-top:10px;">
-                            <a href="#" id="machine-oee-item-cancel-v1" style="color:#0d6efd;text-decoration:underline;font-size:0.9em;">Cancel and enter a different Job Card</a>
+
+                    <div class="jc-state-grid-v1">
+
+                        <div class="jc-info-v1">
+                            <span>Item</span>
+                            <strong>${machineOeeEscapeV1(itemDesc || "-")}</strong>
                         </div>
+
+                        <div class="jc-info-v1">
+                            <span>Size</span>
+                            <strong>${machineOeeEscapeV1(cleanSize || "-")}</strong>
+                        </div>
+
+                        <div class="jc-info-v1">
+                            <span>Process Route</span>
+                            <strong id="machine-oee-auto-route-v1" style="font-size:0.85em;">-</strong>
+                        </div>
+
+                        <div class="jc-info-v1">
+                            <span>JC No</span>
+                            <strong><input type="text" id="machine-oee-auto-jc-v1" value="${machineOeeEscapeV1(paddedJc)}" style="${inlineInputStyle}" /></strong>
+                        </div>
+
+                        <div class="jc-info-v1">
+                            <span>Quantity</span>
+                            <strong><input type="number" id="machine-oee-auto-qty-v1" min="1" step="1" placeholder="Enter qty" style="${inlineInputStyle}" /></strong>
+                        </div>
+
+                        <div class="jc-info-v1">
+                            <span>Machine</span>
+                            <strong>${machineOeeEscapeV1(machineNo)}</strong>
+                        </div>
+
                     </div>
+
+                    <input type="hidden" id="machine-oee-auto-process-v1" value="" />
+
+                    <!-- OEE_PROCESS_CHANGE_V1 -->
+                    <div id="machine-oee-process-change-v1"></div>
+
+                    <div class="jc-action-v1">
+                        <a href="#" id="machine-oee-item-cancel-v1" style="align-self:center;color:#64748b;text-decoration:underline;font-size:11px;font-weight:700;">Cancel</a>
+                        <button type="button" id="machine-oee-auto-submit-v1" class="machine-start-btn-v1">
+                            <i class="fa fa-play-circle" style="margin-right:6px;" aria-hidden="true"></i>Start on ${machineOeeEscapeV1(machineNo)}
+                        </button>
+                    </div>
+
                 </div>
             `;
 
+            const noMatchSubmitBtn =
+                document.getElementById("machine-oee-auto-submit-v1");
+            if (noMatchSubmitBtn) {
+                noMatchSubmitBtn.addEventListener("click", function () {
+                    machineOeeAutoJcSubmitV1();
+                });
+            }
+
             machineOeeBindItemCancelV1();
+
+            // OEE_PROCESS_CHANGE_V1
+            if (typeof machineOeeLoadProcessChangeV1 === "function") {
+                machineOeeLoadProcessChangeV1(paddedJc, "auto_route");
+            }
+
+            const noMatchQtyInput =
+                document.getElementById("machine-oee-auto-qty-v1");
+            if (noMatchQtyInput) {
+                noMatchQtyInput.focus();
+            }
+
             return;
         }
 
@@ -1687,20 +2367,6 @@ async function machineOeeItemLookupV1(itemCode, resultHost, input) {
                 : "None";
 
 
-        const machineNo =
-            String(
-                (window.NMTG_MACHINE_OEE_CONTEXT
-                    && window.NMTG_MACHINE_OEE_CONTEXT.machine_no)
-                || "Machine"
-            );
-
-        /* Strip a repeated "Size:" prefix if present in the DB value */
-        const cleanSize =
-            String(itemSize || "").replace(/^\s*Size\s*:\s*/i, "");
-
-        const inlineInputStyle =
-            "width:100%;border:0;background:transparent;padding:0;margin:0;"
-            + "font-family:inherit;font-size:12px;font-weight:700;color:#172235;outline:none;";
 
 
         resultHost.innerHTML = `
@@ -1748,6 +2414,9 @@ async function machineOeeItemLookupV1(itemCode, resultHost, input) {
 
                 <input type="hidden" id="machine-oee-auto-process-v1" value="${machineOeeEscapeV1(autoProcessName)}" />
 
+                <!-- OEE_PROCESS_CHANGE_V1 -->
+                <div id="machine-oee-process-change-v1"></div>
+
                 <div class="jc-action-v1">
                     <a href="#" id="machine-oee-item-cancel-v1" style="align-self:center;color:#64748b;text-decoration:underline;font-size:11px;font-weight:700;">Cancel</a>
                     <button type="button" id="machine-oee-auto-submit-v1" class="machine-start-btn-v1">
@@ -1768,6 +2437,11 @@ async function machineOeeItemLookupV1(itemCode, resultHost, input) {
         }
 
         machineOeeBindItemCancelV1();
+
+        // OEE_PROCESS_CHANGE_V1
+        if (typeof machineOeeLoadProcessChangeV1 === "function") {
+            machineOeeLoadProcessChangeV1(paddedJc);
+        }
 
         const qtyInput =
             document.getElementById("machine-oee-auto-qty-v1");
@@ -1817,16 +2491,39 @@ async function machineOeeAutoJcSubmitV1() {
         document.getElementById("machine-oee-auto-submit-v1");
 
 
-    const currentProcess =
+    let currentProcess =
         String(processSel?.value || "").trim();
+
+    // OEE_PROCESS_CHANGE_V1
+    // If no auto-detected process (hidden input empty),
+    // use the operator's Change Current Process selection.
+    if (
+        !currentProcess
+        && typeof machineOeeProcessChangeSelectionsV1
+            === "function"
+    ) {
+        const pcSel =
+            machineOeeProcessChangeSelectionsV1();
+        if (
+            pcSel
+            && Array.isArray(pcSel.change_current)
+            && pcSel.change_current.length > 0
+        ) {
+            currentProcess = String(
+                pcSel.change_current[0] || ""
+            ).trim();
+        }
+    }
 
     const qty =
         parseInt(String(qtyInput?.value || "0").trim(), 10);
 
 
     if (!currentProcess) {
-        ERP.toast("Please select the current process.", "warn");
-        processSel?.focus();
+        ERP.toast(
+            "Please select a process from the dropdown.",
+            "warn"
+        );
         return;
     }
 
@@ -1861,11 +2558,7 @@ async function machineOeeAutoJcSubmitV1() {
                         item_description: (state.itemData && (state.itemData.item_description || state.itemData.model_name)) || "",
                         material: (state.itemData && state.itemData.material) || "",
                         size: (state.itemData && state.itemData.size) || "",
-                        processes: (state.itemData && Array.isArray(state.itemData.processes))
-                            ? state.itemData.processes.map(function (p) {
-                                return typeof p === "string" ? p : (p.process_name || p.name || "");
-                            }).filter(function (s) { return s && s.length > 0; })
-                            : [],
+                        processes: /* AUTO_JC_SELECTED_ROUTE_V1 */ String(processSel?.value || "").trim() ? ((state.itemData && Array.isArray(state.itemData.processes)) ? state.itemData.processes.map(function (p) { return typeof p === "string" ? p : (p.process_name || p.name || ""); }).filter(function (s) { return s && s.length > 0; }) : []) : (function () { const pcSel = (typeof machineOeeProcessChangeSelectionsV1 === "function") ? (machineOeeProcessChangeSelectionsV1() || {}) : {}; const route = []; function addProcess(name) { name = String(name || "").trim(); if (name && route.indexOf(name) < 0) { route.push(name); } } addProcess(currentProcess); if (Array.isArray(pcSel.change_next)) { pcSel.change_next.forEach(addProcess); } return route; })(),
                         current_process: currentProcess,
                         qty: qty,
                         is_manual: false,
@@ -1918,7 +2611,15 @@ async function machineOeeAutoJcSubmitV1() {
         }
 
 
+        // AUTO_JC_CREATE_AND_START_V1
+        // Create Auto-JC -> fetch it -> immediately start the machine run.
         await machineOeeFetchJcV1();
+
+        if (!machineOeeCurrentFetchedJcV1) {
+            throw new Error("Auto-JC was created but could not be prepared for machine start.");
+        }
+
+        await machineOeeStartRunV1();
 
     } catch (err) {
 
@@ -3131,6 +3832,17 @@ async function machineOeeLoadShift1OverrideV2() {
     if (
         shiftName !== "Shift 1"
     ) {
+
+        // OEE_API_DEDUP_V80_SHIFT2_CAPACITY
+        if (
+            typeof window
+                .machineOeeRefreshShiftCapacityV71
+            === "function"
+        ) {
+            window
+                .machineOeeRefreshShiftCapacityV71();
+        }
+
         return;
     }
 
@@ -3688,27 +4400,110 @@ function machineOeeInitShiftV1() {
     }
 
 
-    const saved =
-        sessionStorage.getItem(
-            MACHINE_OEE_SHIFT_STORAGE_V1
-        );
+    /*
+     * AUTO_SHIFT_BY_CURRENT_TIME_V2
+     *
+     * Shift 1 = 08:00 to 19:00
+     * Shift 2 = 19:00 to 06:00
+     *
+     * Only the Shift dropdown default is selected here.
+     * Existing used time, remaining time and capacity
+     * calculations remain unchanged.
+     */
+
+    const now =
+        new Date();
+
+
+    const currentMinutes =
+        (
+            now.getHours() * 60
+        )
+        +
+        now.getMinutes();
+
+
+    let automaticShift =
+        "";
 
 
     if (
-        saved
+        currentMinutes >= (8 * 60)
         &&
-        [
-            "Shift 1",
-            "Shift 2"
-        ].includes(
-            saved
-        )
+        currentMinutes < (19 * 60)
     ) {
 
-        select.value =
-            saved;
+        automaticShift =
+            "Shift 1";
+
+    }
+    else if (
+        currentMinutes >= (19 * 60)
+        ||
+        currentMinutes < (6 * 60)
+    ) {
+
+        automaticShift =
+            "Shift 2";
+
     }
 
+
+    /*
+     * OEE_START_SHIFT_RESTORE_V1
+     * Restore the operator-selected shift after Start.
+     */
+    try {
+        const rawStart = sessionStorage.getItem(
+            "nmtg_oee_start_date_once_v1"
+        );
+
+        if (rawStart) {
+            const savedStart = JSON.parse(rawStart);
+
+            const currentMachine = String(
+                (window.NMTG_MACHINE_OEE_CONTEXT || {}).machine_id || ""
+            );
+
+            const savedMachine = String(
+                savedStart.machine_id || ""
+            );
+
+            const savedShift = String(
+                savedStart.shift_name || ""
+            ).trim();
+
+            if (
+                currentMachine === savedMachine &&
+                (
+                    savedShift === "Shift 1" ||
+                    savedShift === "Shift 2"
+                )
+            ) {
+                automaticShift = savedShift;
+            }
+        }
+    } catch (_) {}
+
+    select.value =
+        automaticShift;
+
+
+    if (automaticShift) {
+
+        sessionStorage.setItem(
+            MACHINE_OEE_SHIFT_STORAGE_V1,
+            automaticShift
+        );
+
+    }
+    else {
+
+        sessionStorage.removeItem(
+            MACHINE_OEE_SHIFT_STORAGE_V1
+        );
+
+    }
 
     machineOeeApplyShiftTimesV11(
         String(
@@ -4245,28 +5040,52 @@ async function machineOeeStartRunV1() {
     );
 
 
-    resultHost.innerHTML = `
+    /*
+     * OEE_START_KEEP_CARD_V1
+     *
+     * The ready card used to be replaced by a "Starting..."
+     * message before the request went out, so a refused start
+     * left the operator with no Start button and no way back
+     * except re-fetching the job card.
+     *
+     * It is now an overlay appended to the card and removed on
+     * refusal, which keeps the live DOM and its bound handlers.
+     */
+    (function () {
 
-        <div class="upcoming">
+        var old =
+            document.getElementById(
+                "oee-start-overlay-v1"
+            );
 
-            <strong>
-                Starting Job Card...
-            </strong>
+        if (old) {
+            old.remove();
+        }
 
-            <span>
-                ${machineOeeEscapeV1(
-                    card.job_card_no
-                    || ""
-                )}
-                on
-                ${machineOeeEscapeV1(
-                    context.machine_no
-                    || ""
-                )}
-            </span>
 
-        </div>
-    `;
+        var ov = document.createElement("div");
+
+        ov.id = "oee-start-overlay-v1";
+        ov.className = "upcoming";
+
+
+        var strong = document.createElement("strong");
+        strong.textContent = "Starting Job Card...";
+
+
+        var span = document.createElement("span");
+
+        span.textContent =
+            String(card.job_card_no || "")
+            + " on "
+            + String(context.machine_no || "");
+
+
+        ov.appendChild(strong);
+        ov.appendChild(span);
+
+        resultHost.appendChild(ov);
+    })();
 
 
     try {
@@ -4300,9 +5119,16 @@ async function machineOeeStartRunV1() {
                             || card.wip_status
                             || "",
 
-                        // SPLIT_QTY_START_PAYLOAD_ACTUAL_V3
+                        // OEE_RUN_SELECTED_STAGE_V1
                         process_name:
-                            card.current_process
+                            (
+                                window.machineOeeSelectedRunProcessV1
+                                ?
+                                window.machineOeeSelectedRunProcessV1()
+                                :
+                                ""
+                            )
+                            || card.current_process
                             || card.wip_status
                             || "",
 
@@ -4315,6 +5141,27 @@ async function machineOeeStartRunV1() {
                     :
                     null
                 ),
+
+            // OEE_PROCESS_CHANGE_V1_SEND
+            process_changes:
+                (
+                    typeof machineOeeProcessChangeSelectionsV1
+                    === "function"
+                    ?
+                    machineOeeProcessChangeSelectionsV1()
+                    :
+                    null
+                ),
+
+
+                        // OEE_ENTRY_BACKDATE_V1_SEND
+                        entry_date:
+                            String(
+                                document.getElementById(
+                                    "oee-ui-date-v58"
+                                )?.value
+                                || ""
+                            ).trim(),
 
                         shift_name:
                             shiftName,
@@ -4345,6 +5192,15 @@ async function machineOeeStartRunV1() {
             ||
             data.success === false
         ) {
+
+            var ovFail =
+                document.getElementById(
+                    "oee-start-overlay-v1"
+                );
+
+            if (ovFail) {
+                ovFail.remove();
+            }
 
             throw new Error(
                 data.error
@@ -5037,7 +5893,7 @@ async function machineOeeLoadLossMasterV1() {
         await fetch(
             "/api/oee-machine/loss-master",
             {
-                cache: "no-store"
+                cache: "default"
             }
         );
 
@@ -9178,6 +10034,11 @@ window.setTimeout(
                                 placeholder="HH:MM:SS"
                             >
 
+                            <div
+                                id="oee-direct-start-hint-v1"
+                                style="display:none;margin-top:4px;font-size:11px;color:#2490ef;line-height:1.35;"
+                            ></div>
+
                         </div>
 
 
@@ -10151,11 +11012,11 @@ window.setTimeout(
             );
 
 
-        if (start) {
+        if (start && !machineOeeStartTouchedV1) {
 
             start.value =
                 directTimeV3(
-                    run?.oee_start_time
+                    run?.oee_start_time || start.value
                 );
         }
 
@@ -10166,6 +11027,15 @@ window.setTimeout(
                 directTimeV3(
                     run?.oee_end_time
                 );
+        }
+
+        /* PREV_END_AS_START_REAPPLY_V1 */
+        if (typeof machineOeeApplyChainedStartV1 === "function") {
+            machineOeeApplyChainedStartV1();
+
+            if (typeof machineOeeApplyCarriedCycleLoadV1 === "function") {
+                machineOeeApplyCarriedCycleLoadV1();
+            }
         }
     }
 
@@ -10341,7 +11211,7 @@ window.setTimeout(
                 await fetch(
                     "/api/oee-machine/loss-master",
                     {
-                        cache:"no-store"
+                        cache:"default"
                     }
                 );
 
@@ -11073,7 +11943,7 @@ window.setTimeout(
         ) {
 
             input.value =
-                "0";
+                "";   /* LOSS_NO_DEFAULT_ZERO_V1 */
         }
 
 
@@ -11229,7 +12099,7 @@ window.setTimeout(
 
                                     data-loss-type-id-v3="${typeId}"
 
-                                    value="${directRunIdV3() ? minutes : 0}"
+                                    value="${(directRunIdV3() && Number(minutes) > 0) ? minutes : ""}"
                                 >
 
 
@@ -12285,7 +13155,7 @@ window.setTimeout(
 
 
         // 2-table model: no persistent machine_session row.
-        // Keep sessionId as 0 — the backend no longer requires it.
+        // Keep sessionId as 0 Ã¢â‚¬â€ the backend no longer requires it.
         const sessionId = 0;
 
 
@@ -14726,6 +15596,14 @@ window.setTimeout(
 
         const workspace =
             directBuildV3();
+
+        if (typeof machineOeeApplyChainedStartV1 === "function") {
+            machineOeeApplyChainedStartV1();
+
+            if (typeof machineOeeApplyCarriedCycleLoadV1 === "function") {
+                machineOeeApplyCarriedCycleLoadV1();
+            }
+        }
 
 
         if (!workspace) {
@@ -18640,18 +19518,13 @@ window.setTimeout(
 
 
     /*
-     * Existing DB structure:
+     * MM_SS_DURATION_V1
      *
-     * minutes + seconds
+     * DB structure:   minutes + seconds
+     * Visible format: MM:SS
      *
-     * Visible structure:
-     *
-     * HH:MM:SS
-     *
-     * Example:
-     * 01:05:30
-     * becomes
-     * 65 minutes + 30 seconds.
+     * Minutes are NOT capped at 59. A 120 minute cycle
+     * shows as 120:30, never as 02:00:30.
      */
     function sourceToHmsV34(
         minuteInput,
@@ -18673,26 +19546,8 @@ window.setTimeout(
             );
 
 
-        const hours =
-            Math.floor(
-                totalMinutes / 60
-            );
-
-
-        const minutes =
-            totalMinutes % 60;
-
-
         return (
-            String(hours)
-                .padStart(
-                    2,
-                    "0"
-                )
-            +
-            ":"
-            +
-            String(minutes)
+            String(totalMinutes)
                 .padStart(
                     2,
                     "0"
@@ -18784,67 +19639,157 @@ window.setTimeout(
         value
     ) {
 
-        const match =
-            /^(\d{2}):(\d{2}):(\d{2})$/
-            .exec(
-                String(
-                    value
-                    || ""
-                ).trim()
-            );
+        const raw =
+            String(
+                value
+                || ""
+            ).trim();
 
 
-        if (!match) {
-
+        if (!raw) {
             return null;
         }
 
 
-        const hours =
-            Number(
-                match[1]
-            );
+        /*
+         * MM:SS with minutes unbounded.
+         */
+        if (raw.includes(":")) {
+
+            const parts =
+                raw.split(":");
 
 
-        const minutes =
-            Number(
-                match[2]
-            );
+            if (parts.length !== 2) {
+                return null;
+            }
 
 
-        const seconds =
-            Number(
-                match[3]
-            );
+            const mm = Number(parts[0]);
+            const ss = Number(parts[1]);
+
+
+            if (
+                !Number.isInteger(mm)
+                ||
+                !Number.isInteger(ss)
+                ||
+                mm < 0
+                ||
+                ss < 0
+                ||
+                ss > 59
+            ) {
+                return null;
+            }
+
+
+            return {
+                hours: 0,
+                minutes: mm,
+                seconds: ss
+            };
+        }
 
 
         /*
-         * Cycle/Load are DURATIONS.
-         *
-         * Hours may be 00-99.
-         * Minutes and seconds must be 00-59.
+         * Bare digits are read RIGHT to LEFT: the last two
+         * are seconds. This is the whole point of the change.
+         * 330 is 3 min 30 sec, not 330 minutes.
          */
-        if (
-            minutes > 59
-            ||
-            seconds > 59
-        ) {
+        if (!/^\d+$/.test(raw)) {
+            return null;
+        }
 
+
+        /*
+         * SHORT_IS_MINUTES_V1
+         *
+         * 1 or 2 digits with no colon are MINUTES.
+         * Most cycle times here are whole minutes, so 5
+         * means 5 minutes. For under a minute, type 0:45.
+         */
+        if (raw.length <= 2) {
+
+            return {
+                hours: 0,
+                minutes: Number(raw),
+                seconds: 0
+            };
+        }
+
+
+        /*
+         * 3 or more digits: the last two are seconds.
+         * 230 is 2 min 30 sec. 12030 is 120 min 30 sec.
+         */
+        const ss2 =
+            Number(
+                raw.slice(-2)
+            );
+
+
+        const mm2 =
+            Number(
+                raw.slice(0, -2)
+            );
+
+
+        if (ss2 > 59) {
             return null;
         }
 
 
         return {
-            hours:
-                hours,
-
-            minutes:
-                minutes,
-
-            seconds:
-                seconds
+            hours: 0,
+            minutes: mm2,
+            seconds: ss2
         };
     }
+
+
+    /*
+     * MM_SS_NORMALIZE_V1
+     *
+     * Cycle and Load are DURATIONS, so the clock-time
+     * normaliser is wrong for them: it reads 230 as
+     * 2 hours 30 minutes. This one reads it as 2:30.
+     */
+    function normalizeMmSsV34(
+        value
+    ) {
+
+        const parsed =
+            parseHmsV34(
+                value
+            );
+
+
+        if (!parsed) {
+            return null;
+        }
+
+
+        return (
+            String(parsed.minutes)
+                .padStart(
+                    2,
+                    "0"
+                )
+            +
+            ":"
+            +
+            String(parsed.seconds)
+                .padStart(
+                    2,
+                    "0"
+                )
+        );
+    }
+
+
+    window.normalizeMmSsV1 =
+        normalizeMmSsV34;
 
 
     function syncDisplayToSourceV34(
@@ -18902,7 +19847,7 @@ window.setTimeout(
                 ) {
 
                     showToast(
-                        "Enter duration in HH:MM:SS format.",
+                        "Enter duration as MM:SS.",
                         "error"
                     );
                 }
@@ -19020,7 +19965,7 @@ window.setTimeout(
 
 
             display.placeholder =
-                "HH:MM:SS";
+                "MM:SS";
 
 
             display.className =
@@ -19071,7 +20016,7 @@ window.setTimeout(
 
                     display.setAttribute(
                         "placeholder",
-                        "HH:MM:SS"
+                        "MM:SS"
                     );
 
 
@@ -19130,7 +20075,7 @@ window.setTimeout(
 
 
                     if (
-                        typeof window.normalizeOeeTimeV79
+                        typeof window.normalizeMmSsV1
                         !== "function"
                     ) {
 
@@ -19139,7 +20084,7 @@ window.setTimeout(
 
 
                     const normalized =
-                        window.normalizeOeeTimeV79(
+                        window.normalizeMmSsV1(
                             raw
                         );
 
@@ -19191,7 +20136,7 @@ window.setTimeout(
                     if (!raw) {
 
                         display.value =
-                            "00:00:00";
+                            "00:00";
 
 
                         display.setCustomValidity(
@@ -19210,7 +20155,7 @@ window.setTimeout(
 
 
                     if (
-                        typeof window.normalizeOeeTimeV79
+                        typeof window.normalizeMmSsV1
                         !== "function"
                     ) {
 
@@ -19219,7 +20164,7 @@ window.setTimeout(
 
 
                     const normalized =
-                        window.normalizeOeeTimeV79(
+                        window.normalizeMmSsV1(
                             raw
                         );
 
@@ -19229,7 +20174,7 @@ window.setTimeout(
                     ) {
 
                         display.setCustomValidity(
-                            "Enter valid time in HH:MM:SS format."
+                            "Enter duration as MM:SS."
                         );
 
 
@@ -21946,6 +22891,7 @@ window.setTimeout(
 (function () {
 
     let detailRequestV58 = null;
+    let shiftOverrideDateReadyLoadedV58 = false; // OEE_API_DEDUP_V80
 
 
     function cleanV58(
@@ -22114,6 +23060,47 @@ window.setTimeout(
 
         syncDateV58();
 
+        // PASS8_DATE_RESTORE_ONCE_V1
+        try {
+            const raw = sessionStorage.getItem(
+                "nmtg_oee_start_date_once_v1"
+            );
+
+            if (raw) {
+                sessionStorage.removeItem(
+                    "nmtg_oee_start_date_once_v1"
+                );
+
+                const saved = JSON.parse(raw);
+                const currentMachine = String(
+                    (window.NMTG_MACHINE_OEE_CONTEXT || {}).machine_id || ""
+                );
+                const selectedDate = String(saved.entry_date || "");
+
+                if (
+                    String(saved.machine_id || "") === currentMachine
+                    && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)
+                ) {
+                    const top = document.getElementById(
+                        "oee-ui-date-v58"
+                    );
+                    const real = document.getElementById(
+                        "oee-loss-entry-date-v16"
+                    );
+
+                    if (top) {
+                        top.value = selectedDate;
+                        top.dataset.initializedV58 = "1";
+                    }
+
+                    if (real) {
+                        real.value = selectedDate;
+                    }
+
+                    syncDateV58();
+                }
+            }
+        } catch (_) {}
 
         /*
          * SHIFT1_OVERRIDE_DATE_READY_V3
@@ -22122,7 +23109,10 @@ window.setTimeout(
          * Shift initialization. Reload the Shift 1 override
          * once the Date control is ready.
          */
-        window.setTimeout(
+                if (!shiftOverrideDateReadyLoadedV58) {
+            shiftOverrideDateReadyLoadedV58 = true;
+
+window.setTimeout(
             function() {
 
                 if (
@@ -22137,6 +23127,7 @@ window.setTimeout(
             },
             0
         );
+        }
     }
 
 
@@ -27492,63 +28483,7 @@ window.setTimeout(
         refreshV71;
 
 
-    document.addEventListener(
-        "change",
-        function (event) {
-
-            const id =
-                String(
-                    event.target?.id
-                    || ""
-                );
-
-
-            if (
-                id ===
-                    "machine-oee-shift-v1"
-                ||
-                id ===
-                    "oee-ui-date-v58"
-            ) {
-
-                window.setTimeout(
-                    refreshV71,
-                    80
-                );
-            }
-        },
-        true
-    );
-
-
-    /*
-     * Shift start/end are populated by existing JS after
-     * Shift selection, so refresh again after that update.
-     */
-    document.addEventListener(
-        "change",
-        function (event) {
-
-            const id =
-                String(
-                    event.target?.id
-                    || ""
-                );
-
-
-            if (
-                id ===
-                    "machine-oee-shift-v1"
-            ) {
-
-                window.setTimeout(
-                    refreshV71,
-                    250
-                );
-            }
-        },
-        true
-    );
+    
 
 
     /*
@@ -27579,19 +28514,7 @@ window.setTimeout(
         true
     );
 
-
-    /*
-     * Date V58 is created dynamically.
-     */
-    window.setTimeout(
-        refreshV71,
-        400
-    );
-
-    window.setTimeout(
-        refreshV71,
-        1000
-    );
+    /* OEE_API_DEDUP_V80: initial capacity refresh comes from date-ready / shift flow. */
 
 
 })();
@@ -30261,959 +31184,61 @@ window.machineOeeGetActivitySelectionV89 =
 
 
 /* COMBINED_SETUP_DRAFT1_UI_V1_START */
-(function () {
-    "use strict";
-
-    const PANEL_ID = "machine-oee-combined-setup-draft-v1";
-    let requestToken = 0;
-    let draftState = null;
-
-    function norm(value) {
-        return String(value || "")
-            .trim()
-            .toLowerCase()
-            .replace(/[\s\/-]+/g, " ");
-    }
-
-    function escapeHtml(value) {
-        if (typeof machineOeeEscapeV1 === "function") {
-            return machineOeeEscapeV1(value);
-        }
-
-        return String(value ?? "")
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;")
-            .replace(/'/g, "&#039;");
-    }
-
-    function isHardStop(row) {
-        const name = norm(row?.process_name);
-
-        return (
-            name === "quality check"
-            || name === "store"
-            || Number(row?.is_subcontract || 0) === 1
-        );
-    }
-
-    // COMBINED_SETUP_FREE_SELECTION_V1
-    function selectedRows() {
-        if (!draftState) {
-            return [];
-        }
-
-        return draftState.candidates.filter(
-            function (_, index) {
-                return (
-                    index === 0
-                    ||
-                    draftState.selectedIndexes.includes(
-                        index
-                    )
-                );
-            }
-        );
-    }
-
-    function updateSummary() {
-        const panel = document.getElementById(PANEL_ID);
-
-        if (!panel || !draftState) {
-            return;
-        }
-
-        const mode = panel.querySelector(
-            'input[name="machine-oee-processing-mode-draft-v1"]:checked'
-        )?.value || "single";
-
-        const combineHost = panel.querySelector(
-            "#machine-oee-combine-options-draft-v1"
-        );
-
-        if (combineHost) {
-            combineHost.hidden = mode !== "combine";
-        }
-
-        const rows = selectedRows();
-
-        const flow = rows.map(function (row) {
-            return row.process_name;
-        });
-
-        /*
-         * COMBINED_SETUP_SELECTION_SNAPSHOT_V1_SYNC
-         *
-         * null  = normal Single Setup
-         * array = exact Combined Setup selection
-         */
-        window.machineOeeCombinedSetupSelectedProcessesV1 =
-            (
-                mode === "combine"
-                ? flow.slice()
-                : null
-            );
-
-        const endRouteIndex = rows.length
-            ? rows[rows.length - 1].routeIndex
-            : draftState.currentRouteIndex;
-
-        const nextRow =
-            draftState.timeline[endRouteIndex + 1]
-            || null;
-
-        const flowEl = panel.querySelector(
-            "#machine-oee-combined-flow-draft-v1"
-        );
-
-        const nextEl = panel.querySelector(
-            "#machine-oee-combined-next-draft-v1"
-        );
-
-        const countEl = panel.querySelector(
-            "#machine-oee-combined-count-draft-v1"
-        );
-
-        if (flowEl) {
-            flowEl.textContent =
-                flow.join("  ?  ")
-                || "-";
-        }
-
-        if (nextEl) {
-            nextEl.textContent =
-                nextRow?.process_name
-                || "End of route";
-        }
-
-        if (countEl) {
-            countEl.textContent =
-                String(rows.length);
-        }
-    }
-
-    // COMBINED_SETUP_START_PAYLOAD_V1
-    // COMBINED_SETUP_SELECTION_SNAPSHOT_V1
-    //
-    // Keep the selected processes outside the rendered JC panel.
-    // Start Job may rebuild/remove that panel before creating its
-    // request body, so the payload must not depend on live DOM.
-    window.machineOeeCombinedSetupSelectedProcessesV1 = null;
-
-    window.machineOeeCombinedSetupDraftV1Payload =
-        function () {
-
-            const snapshot =
-                window
-                    .machineOeeCombinedSetupSelectedProcessesV1;
-
-            if (snapshot === null) {
-                return null;
-            }
-
-            if (!Array.isArray(snapshot)) {
-                return null;
-            }
-
-            return snapshot.slice();
-        };
-
-
-    function syncCheckboxes() {
-        const panel =
-            document.getElementById(PANEL_ID);
-
-        if (!panel || !draftState) {
-            return;
-        }
-
-        const boxes = Array.from(
-            panel.querySelectorAll(
-                ".machine-oee-combine-process-draft-v1"
-            )
-        );
-
-        boxes.forEach(function (box, index) {
-
-            if (index === 0) {
-                box.checked = true;
-                box.disabled = true;
-                return;
-            }
-
-            box.checked =
-                draftState.selectedIndexes.includes(
-                    index
-                );
-
-            box.disabled = false;
-        });
-
-        updateSummary();
-    }
-
-    function bindPanel(panel) {
-
-        panel.addEventListener(
-            "change",
-            function (event) {
-
-                const target = event.target;
-
-                if (
-                    target?.name
-                    ===
-                    "machine-oee-processing-mode-draft-v1"
-                ) {
-                    updateSummary();
-                    return;
-                }
-
-                if (
-                    !target?.classList?.contains(
-                        "machine-oee-combine-process-draft-v1"
-                    )
-                ) {
-                    return;
-                }
-
-                const index =
-                    Number(
-                        target.dataset.index
-                        || 0
-                    );
-
-                if (index <= 0) {
-                    syncCheckboxes();
-                    return;
-                }
-
-                if (target.checked) {
-
-                    if (
-                        !draftState.selectedIndexes.includes(
-                            index
-                        )
-                    ) {
-                        draftState.selectedIndexes.push(
-                            index
-                        );
-                    }
-
-                } else {
-
-                    draftState.selectedIndexes =
-                        draftState.selectedIndexes.filter(
-                            function (selectedIndex) {
-                                return (
-                                    selectedIndex !== index
-                                );
-                            }
-                        );
-                }
-
-                draftState.selectedIndexes.sort(
-                    function (a, b) {
-                        return a - b;
-                    }
-                );
-
-                syncCheckboxes();
-            }
-        );
-    }
-
-    function renderPanel(
-        card,
-        timeline,
-        currentRouteIndex,
-        candidates
-    ) {
-
-        const host =
-            document.getElementById(
-                "machine-oee-jc-result-v1"
-            );
-
-        const stateBox =
-            host?.querySelector(
-                ".jc-state-v1"
-            );
-
-        const actionBox =
-            stateBox?.querySelector(
-                ".jc-action-v1"
-            );
-
-        if (
-            !host
-            || !stateBox
-            || !actionBox
-            || candidates.length < 2
-        ) {
-            return;
-        }
-
-        document
-            .getElementById(PANEL_ID)
-            ?.remove();
-
-        draftState = {
-            jobCardNo:
-                String(
-                    card.job_card_no
-                    || ""
-                ),
-
-            currentProcess:
-                String(
-                    card.current_process
-                    || card.wip_status
-                    || ""
-                ),
-
-            timeline:
-                timeline,
-
-            currentRouteIndex:
-                currentRouteIndex,
-
-            candidates:
-                candidates,
-
-            selectedIndexes:
-                [0]
-        };
-
-        const panel =
-            document.createElement("div");
-
-        panel.id = PANEL_ID;
-
-        panel.style.cssText = [
-            "margin:16px 0 4px",
-            "padding:16px",
-            "border:1px solid #d7deea",
-            "border-radius:12px",
-            "background:#f8fafc"
-        ].join(";");
-
-        const rowsHtml =
-            candidates.map(
-                function (row, index) {
-
-                    const isCurrent =
-                        index === 0;
-
-                    const disabled =
-                        false;
-
-                    return `
-                        <label
-                            style="
-                                display:flex;
-                                align-items:center;
-                                gap:10px;
-                                padding:9px 10px;
-                                margin:6px 0;
-                                border:1px solid #e1e7ef;
-                                border-radius:9px;
-                                background:#fff;
-                            "
-                        >
-
-                            <input
-                                type="checkbox"
-                                class="
-                                    machine-oee-combine-process-draft-v1
-                                "
-                                data-index="${index}"
-                                ${
-                                    isCurrent
-                                    ? "checked disabled"
-                                    : ""
-                                }
-                                ${
-                                    disabled
-                                    ? "disabled"
-                                    : ""
-                                }
-                            >
-
-                            <span
-                                style="
-                                    font-weight:700;
-                                    flex:1;
-                                "
-                            >
-                                ${
-                                    escapeHtml(
-                                        row.process_name
-                                    )
-                                }
-                            </span>
-
-                            ${
-                                isCurrent
-                                ?
-                                `
-                                <span
-                                    style="
-                                        font-size:11px;
-                                        font-weight:800;
-                                        color:#2563eb;
-                                    "
-                                >
-                                    CURRENT
-                                </span>
-                                `
-                                :
-                                ""
-                            }
-
-                        </label>
-                    `;
-                }
-            ).join("");
-
-        panel.innerHTML = `
-
-            <div
-                style="
-                    display:flex;
-                    align-items:flex-start;
-                    justify-content:space-between;
-                    gap:12px;
-                    margin-bottom:12px;
-                "
-            >
-
-                <div>
-
-                    <div
-                        style="
-                            font-weight:900;
-                            font-size:15px;
-                            color:#172554;
-                        "
-                    >
-                        Processing Mode
-                    </div>
-
-                    <div
-                        style="
-                            font-size:12px;
-                            color:#64748b;
-                            margin-top:3px;
-                        "
-                    >
-                        Draft preview only ?
-                        combined setup will not be saved yet.
-                    </div>
-
-                </div>
-
-                <span
-                    style="
-                        font-size:11px;
-                        font-weight:900;
-                        padding:5px 8px;
-                        border-radius:999px;
-                        background:#fef3c7;
-                        color:#92400e;
-                    "
-                >
-                    DRAFT 1
-                </span>
-
-            </div>
-
-
-            <div
-                style="
-                    display:flex;
-                    gap:18px;
-                    flex-wrap:wrap;
-                    margin-bottom:12px;
-                "
-            >
-
-                <label
-                    style="
-                        font-weight:800;
-                        cursor:pointer;
-                    "
-                >
-                    <input
-                        type="radio"
-                        name="machine-oee-processing-mode-draft-v1"
-                        value="single"
-                        checked
-                    >
-                    Single Setup
-                </label>
-
-                <label
-                    style="
-                        font-weight:800;
-                        cursor:pointer;
-                    "
-                >
-                    <input
-                        type="radio"
-                        name="machine-oee-processing-mode-draft-v1"
-                        value="combine"
-                    >
-                    Combine Setups
-                </label>
-
-            </div>
-
-
-            <div
-                id="machine-oee-combine-options-draft-v1"
-                hidden
-            >
-
-                <div
-                    style="
-                        font-size:12px;
-                        color:#475569;
-                        margin-bottom:8px;
-                    "
-                >
-                    Select any later setup required for this operation.
-                    The current process is compulsory; intermediate
-                    processes may be skipped.
-                </div>
-
-                ${rowsHtml}
-
-                <div
-                    style="
-                        margin-top:12px;
-                        padding:12px;
-                        border-radius:10px;
-                        background:#eef2ff;
-                    "
-                >
-
-                    <div
-                        style="
-                            display:grid;
-                            grid-template-columns:
-                                minmax(130px,auto) 1fr;
-                            gap:7px 12px;
-                            font-size:13px;
-                        "
-                    >
-
-                        <strong>
-                            Selected setups
-                        </strong>
-
-                        <span
-                            id="machine-oee-combined-count-draft-v1"
-                        >
-                            1
-                        </span>
-
-
-                        <strong>
-                            Selected flow
-                        </strong>
-
-                        <span
-                            id="machine-oee-combined-flow-draft-v1"
-                        ></span>
-
-
-                        <strong>
-                            Next after combined
-                        </strong>
-
-                        <span
-                            id="machine-oee-combined-next-draft-v1"
-                        ></span>
-
-                    </div>
-
-                </div>
-
-            </div>
-        `;
-
-        actionBox.parentNode.insertBefore(
-            panel,
-            actionBox
-        );
-
-        bindPanel(panel);
-        updateSummary();
-    }
-
-    async function hydrate() {
-
-        const host =
-            document.getElementById(
-                "machine-oee-jc-result-v1"
-            );
-
-        const card =
-            machineOeeCurrentFetchedJcV1;
-
-        if (
-            !host
-            || !card
-            || !host.querySelector(
-                ".jc-state-v1"
-            )
-        ) {
-            return;
-        }
-
-        if (
-            document.getElementById(
-                PANEL_ID
-            )
-        ) {
-            return;
-        }
-
-        const jc =
-            String(
-                card.job_card_no
-                || ""
-            ).trim();
-
-        const currentProcess =
-            String(
-                card.current_process
-                || card.wip_status
-                || ""
-            ).trim();
-
-        if (
-            !jc
-            || !currentProcess
-        ) {
-            return;
-        }
-
-        const token =
-            ++requestToken;
-
-        try {
-
-            const response =
-                await fetch(
-                    "/api/quality_check/fetch/"
-                    +
-                    encodeURIComponent(jc),
-                    {
-                        cache:
-                            "no-store"
-                    }
-                );
-
-            const data =
-                await response.json();
-
-            if (
-                token !== requestToken
-                || !response.ok
-                || data?.success === false
-            ) {
-                return;
-            }
-
-            const items =
-                Array.isArray(
-                    data?.items
-                )
-                ?
-                data.items
-                :
-                [];
-
-            const cardItemId =
-                Number(
-                    card.job_card_item_id
-                    || card.id
-                    || 0
-                );
-
-            const cardItemName =
-                norm(
-                    card.item_name
-                );
-
-            const item =
-                items.find(
-                    function (row) {
-
-                        return (
-                            (
-                                cardItemId > 0
-                                &&
-                                Number(
-                                    row?.id
-                                    ||
-                                    row?.job_card_item_id
-                                    ||
-                                    0
-                                )
-                                ===
-                                cardItemId
-                            )
-                            ||
-                            (
-                                cardItemName
-                                &&
-                                norm(
-                                    row?.item_name
-                                )
-                                ===
-                                cardItemName
-                            )
-                        );
-                    }
-                )
-                ||
-                items[0];
-
-            if (!item) {
-                return;
-            }
-
-            const timeline =
-                Array.isArray(
-                    item.process_timeline
-                )
-                ?
-                item.process_timeline
-                :
-                (
-                    Array.isArray(
-                        item.processes
-                    )
-                    ?
-                    item.processes.map(
-                        function (name) {
-                            return {
-                                process_name:
-                                    name
-                            };
-                        }
-                    )
-                    :
-                    []
-                );
-
-            const currentRouteIndex =
-                timeline.findIndex(
-                    function (row) {
-
-                        return (
-                            norm(
-                                row?.process_name
-                            )
-                            ===
-                            norm(
-                                currentProcess
-                            )
-                        );
-                    }
-                );
-
-            if (
-                currentRouteIndex < 0
-            ) {
-                return;
-            }
-
-            const candidates = [];
-
-            for (
-                let i = currentRouteIndex;
-                i < timeline.length;
-                i += 1
-            ) {
-
-                const row =
-                    timeline[i];
-
-                if (
-                    isHardStop(row)
-                ) {
-                    break;
-                }
-
-                candidates.push({
-                    process_name:
-                        row.process_name,
-
-                    routeIndex:
-                        i
-                });
-            }
-
-            renderPanel(
-                card,
-                timeline,
-                currentRouteIndex,
-                candidates
-            );
-
-        } catch (_) {
-
-            /*
-             * Draft UI must never interfere
-             * with existing OEE operation.
-             */
-        }
-    }
-
-    function scheduleHydrate() {
-
-        window.setTimeout(
-            hydrate,
-            40
-        );
-    }
-
-    const resultHost =
-        document.getElementById(
-            "machine-oee-jc-result-v1"
-        );
-
-    if (resultHost) {
-
-        new MutationObserver(
-            function () {
-
-                if (
-                    !document.getElementById(
-                        PANEL_ID
-                    )
-                ) {
-                    scheduleHydrate();
-                }
-            }
-        ).observe(
-            resultHost,
-            {
-                childList:
-                    true,
-
-                subtree:
-                    true
-            }
-        );
-    }
-
-    document.addEventListener(
-        "change",
-        function (event) {
-
-            if (
-                event.target?.id
-                ===
-                "machine-oee-stage-select-v1"
-            ) {
-
-                document
-                    .getElementById(
-                        PANEL_ID
-                    )
-                    ?.remove();
-
-                draftState = null;
-
-                scheduleHydrate();
-            }
-        }
-    );
+/* COMBINED_SETUP_REMOVED_V1 */
+window.machineOeeCombinedSetupSelectedProcessesV1 = null;
+window.machineOeeCombinedSetupDraftV1Payload = function () {
 
     /*
-     * SAFETY:
-     * Existing normal Single Setup Start remains unchanged.
+     * COMBINED_SETUP_RESTORED_V1
      *
-     * Combined Setup Start is blocked in Draft 1.
+     * Two or more processes picked in the Process / Setup
+     * dropdown is a Combined Setup. The server already
+     * validates the list against the saved route and closes
+     * the whole span on completion, so the page only has to
+     * hand it the names.
+     *
+     * One name is an ordinary single run, so return null and
+     * let the existing path handle it.
      */
-    document.addEventListener(
-        "click",
-        function (event) {
+    try {
 
-            const startButton =
-                event.target?.closest?.(
-                    ".machine-start-btn-v1"
-                );
+        if (
+            typeof machineOeeProcessChangeSelectionsV1
+            !== "function"
+        ) {
+            return null;
+        }
 
-            if (!startButton) {
-                return;
+
+        var sel =
+            machineOeeProcessChangeSelectionsV1();
+
+
+        var list =
+            (sel && Array.isArray(sel.change_current))
+                ? sel.change_current
+                : [];
+
+
+        var out = [];
+
+
+        for (var i = 0; i < list.length; i++) {
+
+            var n = String(list[i] || "").trim();
+
+            if (n && out.indexOf(n) < 0) {
+                out.push(n);
             }
+        }
 
-            const panel =
-                document.getElementById(
-                    PANEL_ID
-                );
 
-            const mode =
-                panel?.querySelector(
-                    'input[name="machine-oee-processing-mode-draft-v1"]:checked'
-                )?.value
-                ||
-                "single";
+        return (out.length >= 2) ? out : null;
 
-            if (
-                mode !== "combine"
-            ) {
-                return;
-            }
-
-            const count =
-                selectedRows().length;
-
-            /*
-             * Approved Combined Setup:
-             * allow the existing Start Job handler to continue.
-             */
-            if (count >= 2) {
-                return;
-            }
-
-            event.preventDefault();
-            event.stopImmediatePropagation();
-
-            const message =
-                "Select at least one additional "
-                +
-                "consecutive setup.";
-
-            if (
-                window.ERP?.toast
-            ) {
-
-                ERP.toast(
-                    message,
-                    "warn"
-                );
-
-            } else {
-
-                window.alert(
-                    message
-                );
-            }
-        },
-        true
-    );
-
-    scheduleHydrate();
-
-})();
+    } catch (_) {
+        return null;
+    }
+};
 /* COMBINED_SETUP_DRAFT1_UI_V1_END */
 
 
@@ -31372,3 +31397,8905 @@ window.machineOeeGetActivitySelectionV89 =
 })();
 /* REJECT_AT_UI_V1_END */
 
+
+/* OEE_ENTRY_ENTER_NAV_V1_START */
+/*
+ * Enter moves to the next field inside the OEE Entry panel.
+ * Shift+Enter moves back.
+ *
+ * Scope is limited to #machine-oee-direct-entry-v3 so the JC
+ * scan box and barcode scanners keep their own Enter behaviour.
+ *
+ * Bubble phase + defaultPrevented check means any existing
+ * Enter handler (operator name autocomplete) still wins.
+ */
+(function () {
+    "use strict";
+
+    const ROOT_ID = "machine-oee-direct-entry-v3";
+
+    const FIELD_SELECTOR =
+        "input:not([type=hidden]),select,textarea";
+
+    function usable(el) {
+
+        if (!el || el.disabled || el.readOnly) {
+            return false;
+        }
+
+        const type =
+            String(el.type || "").toLowerCase();
+
+        if (
+            type === "hidden"
+            || type === "button"
+            || type === "submit"
+            || type === "reset"
+        ) {
+            return false;
+        }
+
+        if (el.tabIndex === -1) {
+            return false;
+        }
+
+        // collapsed or hidden section
+        if (
+            !el.offsetParent
+            && el.offsetWidth === 0
+            && el.offsetHeight === 0
+        ) {
+            return false;
+        }
+
+        return true;
+    }
+
+    document.addEventListener(
+        "keydown",
+        function (event) {
+
+            if (event.key !== "Enter") {
+                return;
+            }
+
+            if (
+                event.defaultPrevented
+                || event.ctrlKey
+                || event.altKey
+                || event.metaKey
+                || event.isComposing
+            ) {
+                return;
+            }
+
+            const target = event.target;
+
+            if (!target || !target.closest) {
+                return;
+            }
+
+            const root =
+                target.closest("#" + ROOT_ID);
+
+            if (!root) {
+                return;
+            }
+
+            const tag =
+                String(target.tagName || "").toUpperCase();
+
+            if (tag === "TEXTAREA") {
+                return;
+            }
+
+            if (tag !== "INPUT" && tag !== "SELECT") {
+                return;
+            }
+
+            event.preventDefault();
+
+            const list =
+                Array.prototype.slice.call(
+                    root.querySelectorAll(FIELD_SELECTOR)
+                ).filter(usable);
+
+            const index = list.indexOf(target);
+
+            if (index < 0) {
+                return;
+            }
+
+            const step = event.shiftKey ? -1 : 1;
+            const next = list[index + step];
+
+            if (!next) {
+                return;
+            }
+
+            next.focus();
+
+            const nextType =
+                String(next.type || "").toLowerCase();
+
+            if (
+                typeof next.select === "function"
+                && nextType !== "checkbox"
+                && nextType !== "radio"
+                && nextType !== "date"
+                && nextType !== "time"
+                && String(next.tagName).toUpperCase() !== "SELECT"
+            ) {
+                try {
+                    next.select();
+                } catch (_) {
+                    /* ignore */
+                }
+            }
+
+            if (typeof next.scrollIntoView === "function") {
+                try {
+                    next.scrollIntoView({
+                        block: "center",
+                        behavior: "smooth"
+                    });
+                } catch (_) {
+                    /* ignore */
+                }
+            }
+        }
+    );
+
+})();
+/* OEE_ENTRY_ENTER_NAV_V1_END */
+
+/* OEE_LOSS_INPUT_NO_ARROWS_V1_START */
+/*
+ * The loss minute boxes are type=number, so ArrowUp / ArrowDown and
+ * the mouse wheel change the value. With step=0.01 a single scroll
+ * notch over a focused box silently wrote values like 0.07.
+ *
+ * Arrow keys are cancelled. The wheel cannot be cancelled from a
+ * passive listener, so the box is blurred instead: the value only
+ * changes while the box has focus, and the page keeps scrolling
+ * normally.
+ *
+ * Typing, paste, Tab and the Enter navigation are untouched.
+ */
+;(function () {
+    "use strict";
+
+    var SEL = ".oee-direct-loss-input-v3";
+
+    document.addEventListener(
+        "keydown",
+        function (event) {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+                return;
+            }
+            var el = event.target;
+            if (!el || typeof el.matches !== "function") { return; }
+            if (!el.matches(SEL)) { return; }
+            event.preventDefault();
+        },
+        true
+    );
+
+    document.addEventListener(
+        "wheel",
+        function (event) {
+            var el = event.target;
+            if (!el || typeof el.matches !== "function") { return; }
+            if (!el.matches(SEL)) { return; }
+            if (document.activeElement !== el) { return; }
+            el.blur();
+        },
+        { passive: true, capture: true }
+    );
+})();
+/* OEE_LOSS_INPUT_NO_ARROWS_V1_END */
+
+
+/* OEE_PROCESS_CHANGE_V1_START */
+/*
+ * OEE_PROCESS_CHANGE_V1
+ *
+ * Two multi-select DROPDOWN sections for the operator to:
+ *   1. Change the current process (what to run NOW)
+ *   2. Change / add the next process(es) (what comes after)
+ *
+ * Values: supervisor_process_access minus the existing route.
+ * Self-contained IIFE. Injects its own CSS.
+ */
+(function () {
+
+    var HOST_ID = "machine-oee-process-change-v1";
+    var CSS_ID  = "machine-oee-process-change-css-v1";
+
+    if (!document.getElementById(CSS_ID)) {
+        var style = document.createElement("style");
+        style.id = CSS_ID;
+        style.textContent = [
+            "#" + HOST_ID + " { margin-top: 12px; }",
+
+            "#" + HOST_ID + " .pc-header-v1 {",
+            "  font-size: 13px; font-weight: 600;",
+            "  color: #334155; margin-bottom: 8px; padding: 0 2px;",
+            "}",
+
+            "#" + HOST_ID + " .pc-section-v1 {",
+            "  background: #f8fafc; border: 1px solid #e2e8f0;",
+            "  border-radius: 8px; padding: 10px 12px;",
+            "  margin-bottom: 8px; position: relative;",
+            "}",
+
+            "#" + HOST_ID + " .pc-section-title-v1 {",
+            "  font-size: 12px; font-weight: 600;",
+            "  color: #475569; margin-bottom: 6px;",
+            "}",
+
+            "#" + HOST_ID + " .pc-select-box-v1 {",
+            "  width: 100%; min-height: 38px; padding: 4px 32px 4px 8px;",
+            "  font-size: 12px; border: 1px solid #cbd5e1;",
+            "  border-radius: 6px; background: #fff;",
+            "  cursor: pointer; box-sizing: border-box;",
+            "  display: flex; flex-wrap: wrap; gap: 4px;",
+            "  align-items: center; position: relative;",
+            "}",
+
+            "#" + HOST_ID + " .pc-select-box-v1:hover {",
+            "  border-color: #94a3b8;",
+            "}",
+
+            "#" + HOST_ID + " .pc-select-box-v1.open {",
+            "  border-color: #3b82f6;",
+            "  box-shadow: 0 0 0 2px rgba(59,130,246,0.15);",
+            "}",
+
+            "#" + HOST_ID + " .pc-select-box-v1::after {",
+            "  content: '\\25BC'; position: absolute; right: 10px;",
+            "  top: 50%; transform: translateY(-50%); font-size: 10px;",
+            "  color: #94a3b8; pointer-events: none;",
+            "}",
+
+            "#" + HOST_ID + " .pc-placeholder-v1 {",
+            "  color: #94a3b8; font-size: 12px;",
+            "}",
+
+            "#" + HOST_ID + " .pc-tag-v1 {",
+            "  display: inline-flex; align-items: center; gap: 3px;",
+            "  padding: 2px 8px; font-size: 11px;",
+            "  background: #e0e7ff; color: #3730a3;",
+            "  border-radius: 10px; white-space: nowrap;",
+            "}",
+
+            "#" + HOST_ID + " .pc-tag-x-v1 {",
+            "  cursor: pointer; font-weight: 700; font-size: 13px;",
+            "  line-height: 1; margin-left: 2px; color: #6366f1;",
+            "}",
+
+            "#" + HOST_ID + " .pc-tag-x-v1:hover { color: #dc2626; }",
+
+            "#" + HOST_ID + " .pc-dropdown-v1 {",
+            "  display: none; position: absolute; left: 0; right: 0;",
+            "  top: 100%; margin-top: 4px; z-index: 9999;",
+            "  background: #fff; border: 1px solid #cbd5e1;",
+            "  border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.12);",
+            "  max-height: 240px; overflow: hidden;",
+            "  display: none; flex-direction: column;",
+            "}",
+
+            "#" + HOST_ID + " .pc-dropdown-v1.open {",
+            "  display: flex;",
+            "}",
+
+            "#" + HOST_ID + " .pc-dd-search-v1 {",
+            "  width: 100%; padding: 8px 10px; font-size: 12px;",
+            "  border: none; border-bottom: 1px solid #e2e8f0;",
+            "  outline: none; box-sizing: border-box;",
+            "}",
+
+            "#" + HOST_ID + " .pc-dd-list-v1 {",
+            "  overflow-y: auto; flex: 1; padding: 4px 0;",
+            "}",
+
+            "#" + HOST_ID + " .pc-dd-item-v1 {",
+            "  display: flex; align-items: center; gap: 8px;",
+            "  padding: 7px 12px; font-size: 12px; cursor: pointer;",
+            "  transition: background 0.1s;",
+            "}",
+
+            "#" + HOST_ID + " .pc-dd-item-v1:hover {",
+            "  background: #f1f5f9;",
+            "}",
+
+            "#" + HOST_ID + " .pc-dd-item-v1.checked {",
+            "  background: #eff6ff;",
+            "}",
+
+            "#" + HOST_ID + " .pc-dd-cb-v1 {",
+            "  width: 16px; height: 16px; border: 2px solid #cbd5e1;",
+            "  border-radius: 4px; flex-shrink: 0; display: flex;",
+            "  align-items: center; justify-content: center;",
+            "  transition: all 0.15s;",
+            "}",
+
+            "#" + HOST_ID + " .pc-dd-item-v1.checked .pc-dd-cb-v1 {",
+            "  background: #3b82f6; border-color: #3b82f6;",
+            "}",
+
+            "#" + HOST_ID + " .pc-dd-item-v1.checked .pc-dd-cb-v1::after {",
+            "  content: '\\2713'; color: #fff; font-size: 11px;",
+            "  font-weight: 700;",
+            "}",
+
+            "#" + HOST_ID + " .pc-empty-v1 {",
+            "  font-size: 12px; color: #94a3b8;",
+            "  text-align: center; padding: 16px 0;",
+            "}"
+        ].join("\n");
+        document.head.appendChild(style);
+    }
+
+    var currentSelections = [];
+    var nextSelections    = [];
+    var allOptions        = [];
+    var singleRouteMode   = false; // AUTO_ROUTE_SINGLE_DROPDOWN_V1
+
+    function esc(s) {
+        var d = document.createElement("div");
+        d.appendChild(document.createTextNode(s || ""));
+        return d.innerHTML;
+    }
+
+    function buildDropdown(sectionTitle, boxId, ddId, searchId, listId, selections) {
+
+        var h = '<div class="pc-section-v1">';
+        h += '<div class="pc-section-title-v1">'
+             + esc(sectionTitle) + "</div>";
+
+        h += '<div class="pc-select-box-v1" id="' + boxId + '">';
+        h += '<span class="pc-placeholder-v1">-- Select --</span>';
+        h += "</div>";
+
+        h += '<div class="pc-dropdown-v1" id="' + ddId + '">';
+        h += '<input type="text" class="pc-dd-search-v1"'
+             + ' id="' + searchId + '"'
+             + ' placeholder="Search..." />';
+        h += '<div class="pc-dd-list-v1" id="' + listId + '">';
+
+        for (var i = 0; i < allOptions.length; i++) {
+            var name = allOptions[i];
+            var chk  = selections.indexOf(name) >= 0
+                       ? " checked" : "";
+            h += '<div class="pc-dd-item-v1' + chk + '"'
+                 + ' data-name="' + esc(name) + '">'
+                 + '<div class="pc-dd-cb-v1"></div>'
+                 + '<span>' + esc(name) + "</span>"
+                 + "</div>";
+        }
+
+        h += "</div></div></div>";
+        return h;
+    }
+
+    function refreshBox(boxId, selections) {
+        var box = document.getElementById(boxId);
+        if (!box) { return; }
+
+        if (!selections.length) {
+            box.innerHTML =
+                '<span class="pc-placeholder-v1">-- Select --</span>';
+            return;
+        }
+
+        var h = "";
+        for (var i = 0; i < selections.length; i++) {
+            h += '<span class="pc-tag-v1">'
+                 + esc(selections[i])
+                 + '<span class="pc-tag-x-v1"'
+                 + ' data-remove="' + esc(selections[i])
+                 + '">&times;</span></span>';
+        }
+        box.innerHTML = h;
+    }
+
+    function refreshAutoRoutePreview() {
+
+        var routeEl =
+            document.getElementById(
+                "machine-oee-auto-route-v1"
+            );
+
+        if (!routeEl) {
+            return;
+        }
+
+        var route =
+            currentSelections.concat(nextSelections);
+
+        if (!route.length) {
+            routeEl.innerHTML = "-";
+            return;
+        }
+
+        var html = "";
+
+        for (var i = 0; i < route.length; i++) {
+
+            if (i > 0) {
+                html += " &rarr; ";
+            }
+
+            html +=
+                String(i + 1)
+                + ". "
+                + esc(route[i]);
+        }
+
+        routeEl.innerHTML = html;
+    }
+
+
+    function wireDropdown(boxId, ddId, searchId, listId, selections, refreshFn) {
+
+        var box  = document.getElementById(boxId);
+        var dd   = document.getElementById(ddId);
+        var srch = document.getElementById(searchId);
+        var list = document.getElementById(listId);
+        if (!box || !dd) { return; }
+
+        box.addEventListener("click", function (e) {
+
+            var removeBtn = e.target.closest(".pc-tag-x-v1");
+            if (removeBtn) {
+                var rName = removeBtn.getAttribute("data-remove") || "";
+                var rIdx  = selections.indexOf(rName);
+                if (rIdx >= 0) { selections.splice(rIdx, 1); }
+
+                var item = list
+                    ? list.querySelector(
+                          '.pc-dd-item-v1[data-name="'
+                          + rName.replace(/"/g, '\\"')
+                          + '"]'
+                      )
+                    : null;
+                if (item) { item.classList.remove("checked"); }
+
+                refreshFn();
+                e.stopPropagation();
+                return;
+            }
+
+            dd.classList.toggle("open");
+            box.classList.toggle("open");
+
+            if (dd.classList.contains("open") && srch) {
+                setTimeout(function () { srch.focus(); }, 50);
+            }
+        });
+
+        if (list) {
+            list.addEventListener("click", function (e) {
+                var item = e.target.closest(".pc-dd-item-v1");
+                if (!item) { return; }
+
+                var name = item.getAttribute("data-name") || "";
+                var idx  = selections.indexOf(name);
+
+                if (idx >= 0) {
+                    selections.splice(idx, 1);
+                    item.classList.remove("checked");
+                } else {
+                    selections.push(name);
+                    item.classList.add("checked");
+                }
+
+                refreshFn();
+            });
+        }
+
+        if (srch && list) {
+            srch.addEventListener("input", function () {
+                var q     = (srch.value || "").trim().toLowerCase();
+                var items = list.querySelectorAll(".pc-dd-item-v1");
+
+                for (var i = 0; i < items.length; i++) {
+                    var n = (
+                        items[i].getAttribute("data-name") || ""
+                    ).toLowerCase();
+                    items[i].style.display =
+                        (!q || n.indexOf(q) >= 0) ? "" : "none";
+                }
+            });
+
+            srch.addEventListener("click", function (e) {
+                e.stopPropagation();
+            });
+        }
+
+        document.addEventListener("click", function (e) {
+            if (
+                !box.contains(e.target)
+                && !dd.contains(e.target)
+            ) {
+                dd.classList.remove("open");
+                box.classList.remove("open");
+            }
+        });
+    }
+
+    function renderAll(host) {
+        if (singleRouteMode) {
+            var html = buildDropdown("Process Route","pc-cur-box-v1","pc-cur-dd-v1","pc-cur-search-v1","pc-cur-list-v1",currentSelections);
+            host.innerHTML = html;
+            wireDropdown("pc-cur-box-v1","pc-cur-dd-v1","pc-cur-search-v1","pc-cur-list-v1",currentSelections,function () { refreshBox("pc-cur-box-v1",currentSelections); if (typeof refreshAutoRoutePreview === "function") { refreshAutoRoutePreview(); } });
+            return;
+        }
+        var html = '<div class="pc-header-v1">'
+                 + "Process Changes (optional)</div>";
+
+        html += buildDropdown(
+            "Change Current Process",
+            "pc-cur-box-v1", "pc-cur-dd-v1",
+            "pc-cur-search-v1", "pc-cur-list-v1",
+            currentSelections
+        );
+
+        html += buildDropdown(
+            "Change / Add Next Process",
+            "pc-nxt-box-v1", "pc-nxt-dd-v1",
+            "pc-nxt-search-v1", "pc-nxt-list-v1",
+            nextSelections
+        );
+
+        host.innerHTML = html;
+
+        wireDropdown(
+            "pc-cur-box-v1", "pc-cur-dd-v1",
+            "pc-cur-search-v1", "pc-cur-list-v1",
+            currentSelections,
+            function () {
+                refreshBox("pc-cur-box-v1", currentSelections);
+                refreshAutoRoutePreview();
+            }
+        );
+
+        wireDropdown(
+            "pc-nxt-box-v1", "pc-nxt-dd-v1",
+            "pc-nxt-search-v1", "pc-nxt-list-v1",
+            nextSelections,
+            function () {
+                refreshBox("pc-nxt-box-v1", nextSelections);
+                refreshAutoRoutePreview();
+            }
+        );
+    }
+
+    window.machineOeeLoadProcessChangeV1 = function (jobCardNo, mode) {
+
+        singleRouteMode = true; // PROCESS_ROUTE_SINGLE_DROPDOWN_ALL_V1
+
+        currentSelections = [];
+        nextSelections    = [];
+        allOptions        = [];
+
+        var host = document.getElementById(HOST_ID);
+        if (!host) { return; }
+
+        if (!jobCardNo) {
+            host.innerHTML = "";
+            return;
+        }
+
+        host.innerHTML =
+            '<div class="pc-empty-v1">Loading\u2026</div>';
+
+        fetch(
+            "/api/oee-machine/process-change-options"
+            + "?job_card_no="
+            + encodeURIComponent(jobCardNo)
+        )
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (
+                    !d.success
+                    || !d.options
+                    || !d.options.length
+                ) {
+                    host.innerHTML =
+                        '<div class="pc-empty-v1">'
+                        + "No additional processes available"
+                        + "</div>";
+                    return;
+                }
+
+                allOptions = d.options;
+                renderAll(host);
+            })
+            .catch(function () {
+                host.innerHTML = "";
+            });
+    };
+
+    window.machineOeeProcessChangeSelectionsV1 = function () { if (singleRouteMode) { return { change_current: currentSelections.length ? [currentSelections[0]] : [], change_next: currentSelections.slice(1), selected_route: currentSelections.slice() }; } return { change_current: currentSelections.slice(), change_next: nextSelections.slice() }; };
+
+})();
+/* OEE_PROCESS_CHANGE_V1_END */
+
+
+/* OEE_PROCESS_ROUTE_DRAWER_V1_START */
+/*
+ * ERPNext-style Process Route interaction.
+ *
+ * Main JC card:
+ *   Current Process [ -> ]
+ *
+ * Clicking it opens a right-side drawer.
+ *
+ * IMPORTANT:
+ * - Existing process-change selector remains the source of truth.
+ * - Existing machineOeeProcessChangeSelectionsV1() is untouched.
+ * - Existing Start payload is untouched.
+ * - Existing Auto-JC / Process Master Draft logic is untouched.
+ */
+(function () {
+    "use strict";
+
+    var HOST_ID =
+        "machine-oee-process-change-v1";
+
+    var DRAWER_ID =
+        "machine-oee-process-route-drawer-v1";
+
+    var CSS_ID =
+        "machine-oee-process-route-drawer-css-v1";
+
+    var baseLoadProcessChange =
+        window.machineOeeLoadProcessChangeV1;
+
+
+    if (
+        typeof baseLoadProcessChange
+        !== "function"
+    ) {
+        return;
+    }
+
+
+    /* ---------------------------------------------------------
+     * CSS
+     * --------------------------------------------------------- */
+
+    function ensureCss() {
+
+        if (document.getElementById(CSS_ID)) {
+            return;
+        }
+
+        var style =
+            document.createElement("style");
+
+        style.id = CSS_ID;
+
+        style.textContent = [
+
+            ".oee-process-link-tile-v1 {",
+            "  position: relative;",
+            "  cursor: pointer;",
+            "  padding-right: 46px !important;",
+            "  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;",
+            "}",
+
+            ".oee-process-link-tile-v1:hover {",
+            "  border-color: #94a3b8 !important;",
+            "  background: #f8fafc;",
+            "}",
+
+            ".oee-process-link-arrow-v1 {",
+            "  position: absolute;",
+            "  top: 50%;",
+            "  right: 12px;",
+            "  transform: translateY(-50%);",
+            "  width: 28px;",
+            "  height: 28px;",
+            "  border: 0;",
+            "  border-radius: 7px;",
+            "  background: transparent;",
+            "  color: #64748b;",
+            "  display: flex;",
+            "  align-items: center;",
+            "  justify-content: center;",
+            "  cursor: pointer;",
+            "  font-size: 14px;",
+            "}",
+
+            ".oee-process-link-arrow-v1:hover {",
+            "  background: #e2e8f0;",
+            "  color: #173d68;",
+            "}",
+
+            ".oee-route-selected-preview-v1 {",
+            "  display: block;",
+            "  margin-top: 5px;",
+            "  font-size: 10px;",
+            "  line-height: 1.35;",
+            "  font-weight: 700;",
+            "  color: #2563eb;",
+            "}",
+
+
+            "#" + DRAWER_ID + " {",
+            "  position: fixed;",
+            "  inset: 0;",
+            "  z-index: 100000;",
+            "  display: none;",
+            "}",
+
+            "#" + DRAWER_ID + ".open {",
+            "  display: block;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-backdrop-v1 {",
+            "  position: absolute;",
+            "  inset: 0;",
+            "  background: rgba(15,23,42,.42);",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-panel-v1 {",
+            "  position: absolute;",
+            "  top: 0;",
+            "  right: 0;",
+            "  width: min(560px, 96vw);",
+            "  height: 100%;",
+            "  background: #ffffff;",
+            "  box-shadow: -8px 0 30px rgba(15,23,42,.20);",
+            "  display: flex;",
+            "  flex-direction: column;",
+            "  animation: oeeRouteDrawerInV1 .18s ease-out;",
+            "}",
+
+            "@keyframes oeeRouteDrawerInV1 {",
+            "  from { transform: translateX(30px); opacity: .7; }",
+            "  to   { transform: translateX(0); opacity: 1; }",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-head-v1 {",
+            "  min-height: 68px;",
+            "  padding: 14px 18px;",
+            "  border-bottom: 1px solid #e2e8f0;",
+            "  display: flex;",
+            "  align-items: center;",
+            "  justify-content: space-between;",
+            "  gap: 12px;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-title-v1 {",
+            "  display: flex;",
+            "  flex-direction: column;",
+            "  gap: 3px;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-title-v1 strong {",
+            "  font-size: 16px;",
+            "  color: #172235;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-title-v1 span {",
+            "  font-size: 11px;",
+            "  color: #64748b;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-close-v1 {",
+            "  width: 34px;",
+            "  height: 34px;",
+            "  border: 1px solid #e2e8f0;",
+            "  border-radius: 8px;",
+            "  background: #fff;",
+            "  color: #475569;",
+            "  cursor: pointer;",
+            "  font-size: 16px;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-current-v1 {",
+            "  margin: 16px 18px 0;",
+            "  padding: 12px 14px;",
+            "  border: 1px solid #dbeafe;",
+            "  border-radius: 9px;",
+            "  background: #f8fbff;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-current-v1 span {",
+            "  display: block;",
+            "  font-size: 10px;",
+            "  text-transform: uppercase;",
+            "  letter-spacing: .04em;",
+            "  font-weight: 800;",
+            "  color: #64748b;",
+            "  margin-bottom: 4px;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-current-v1 strong {",
+            "  display: block;",
+            "  font-size: 13px;",
+            "  color: #172235;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-body-v1 {",
+            "  flex: 1;",
+            "  overflow-y: auto;",
+            "  padding: 16px 18px;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-section-title-v1 {",
+            "  font-size: 11px;",
+            "  font-weight: 900;",
+            "  text-transform: uppercase;",
+            "  letter-spacing: .04em;",
+            "  color: #475569;",
+            "  margin-bottom: 8px;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-help-v1 {",
+            "  font-size: 11px;",
+            "  line-height: 1.5;",
+            "  color: #64748b;",
+            "  margin-bottom: 12px;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-selector-host-v1 {",
+            "  width: 100%;",
+            "}",
+
+            "#" + DRAWER_ID + " #" + HOST_ID + " {",
+            "  margin-top: 0 !important;",
+            "}",
+
+            "#" + DRAWER_ID + " .pc-section-v1 {",
+            "  margin-bottom: 10px;",
+            "}",
+
+            "#" + DRAWER_ID + " .pc-dropdown-v1 {",
+            "  z-index: 100005 !important;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-foot-v1 {",
+            "  padding: 12px 18px;",
+            "  border-top: 1px solid #e2e8f0;",
+            "  background: #f8fafc;",
+            "  display: flex;",
+            "  align-items: center;",
+            "  justify-content: space-between;",
+            "  gap: 12px;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-drawer-note-v1 {",
+            "  font-size: 10px;",
+            "  color: #64748b;",
+            "  line-height: 1.35;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-apply-v1 {",
+            "  border: 0;",
+            "  border-radius: 7px;",
+            "  background: #173d68;",
+            "  color: #fff;",
+            "  padding: 9px 18px;",
+            "  font-size: 12px;",
+            "  font-weight: 800;",
+            "  cursor: pointer;",
+            "  white-space: nowrap;",
+            "}",
+
+            "#" + DRAWER_ID + " .oee-route-apply-v1:hover {",
+            "  background: #102f53;",
+            "}"
+
+        ].join("\n");
+
+        document.head.appendChild(style);
+    }
+
+
+    /* ---------------------------------------------------------
+     * DRAWER
+     * --------------------------------------------------------- */
+
+    function ensureDrawer() {
+
+        ensureCss();
+
+        var drawer =
+            document.getElementById(DRAWER_ID);
+
+        if (drawer) {
+            return drawer;
+        }
+
+        drawer =
+            document.createElement("div");
+
+        drawer.id = DRAWER_ID;
+
+        drawer.innerHTML =
+            '<div class="oee-route-drawer-backdrop-v1"></div>'
+            + '<aside class="oee-route-drawer-panel-v1">'
+            +   '<div class="oee-route-drawer-head-v1">'
+            +       '<div class="oee-route-drawer-title-v1">'
+            +           '<strong>Process Route</strong>'
+            +           '<span>Review or change the production process route</span>'
+            +       '</div>'
+            +       '<button type="button"'
+            +           ' class="oee-route-drawer-close-v1"'
+            +           ' title="Close">'
+            +           '<i class="fa fa-times" aria-hidden="true"></i>'
+            +       '</button>'
+            +   '</div>'
+
+            +   '<div class="oee-route-current-v1">'
+            +       '<span>Current Process</span>'
+            +       '<strong id="oee-route-current-value-v1">-</strong>'
+            +   '</div>'
+
+            +   '<div class="oee-route-drawer-body-v1">'
+            +       '<div class="oee-route-drawer-section-title-v1">'
+            +           'Select Processes'
+            +       '</div>'
+            +       '<div class="oee-route-drawer-help-v1">'
+            +           'The first selected process becomes the current process. '
+            +           'Processes selected after it become the next production route.'
+            +       '</div>'
+            +       '<div class="oee-route-selector-host-v1"'
+            +            ' id="oee-route-selector-host-v1"></div>'
+            +   '</div>'
+
+            +   '<div class="oee-route-drawer-foot-v1">'
+            +       '<div class="oee-route-drawer-note-v1">'
+            +           'The route is saved only when the Job Card is started.'
+            +       '</div>'
+            +       '<button type="button" class="oee-route-apply-v1">'
+            +           'Apply Route'
+            +       '</button>'
+            +   '</div>'
+            + '</aside>';
+
+        document.body.appendChild(drawer);
+
+
+        drawer
+            .querySelector(
+                ".oee-route-drawer-backdrop-v1"
+            )
+            .addEventListener(
+                "click",
+                closeDrawer
+            );
+
+
+        drawer
+            .querySelector(
+                ".oee-route-drawer-close-v1"
+            )
+            .addEventListener(
+                "click",
+                closeDrawer
+            );
+
+
+        drawer
+            .querySelector(
+                ".oee-route-apply-v1"
+            )
+            .addEventListener(
+                "click",
+                function () {
+
+                    updateSelectedPreview();
+                    closeDrawer();
+                }
+            );
+
+
+        return drawer;
+    }
+
+
+    function closeDrawer() {
+
+        var drawer =
+            document.getElementById(DRAWER_ID);
+
+        if (drawer) {
+            drawer.classList.remove("open");
+        }
+
+        document.body.style.overflow = "";
+    }
+
+
+    function currentProcessText() {
+
+        var stageSelect =
+            document.getElementById(
+                "machine-oee-stage-select-v1"
+            );
+
+        if (
+            stageSelect
+            && stageSelect.selectedIndex >= 0
+        ) {
+
+            var stageText =
+                String(
+                    stageSelect.options[
+                        stageSelect.selectedIndex
+                    ]?.textContent
+                    || ""
+                )
+                .replace(/\s+/g, " ")
+                .trim();
+
+            if (stageText) {
+                return stageText;
+            }
+        }
+
+
+        var autoProcess =
+            document.getElementById(
+                "machine-oee-auto-process-v1"
+            );
+
+        if (
+            autoProcess
+            && String(autoProcess.value || "").trim()
+        ) {
+            return String(
+                autoProcess.value || ""
+            ).trim();
+        }
+
+
+        try {
+
+            if (
+                typeof machineOeeCurrentFetchedJcV1
+                !== "undefined"
+                &&
+                machineOeeCurrentFetchedJcV1
+            ) {
+
+                var cardProcess =
+                    String(
+                        machineOeeCurrentFetchedJcV1
+                            .current_process
+                        ||
+                        machineOeeCurrentFetchedJcV1
+                            .wip_status
+                        ||
+                        ""
+                    ).trim();
+
+                if (cardProcess) {
+                    return cardProcess;
+                }
+            }
+
+        } catch (_) {
+        }
+
+
+        var tile =
+            findProcessTile();
+
+        if (tile) {
+
+            var strong =
+                tile.querySelector("strong");
+
+            if (strong) {
+
+                var value =
+                    String(
+                        strong.textContent || ""
+                    )
+                    .replace(/\s+/g, " ")
+                    .trim();
+
+                if (value) {
+                    return value;
+                }
+            }
+        }
+
+
+        return "Select Process";
+    }
+
+
+    function openDrawer() {
+
+        var drawer =
+            ensureDrawer();
+
+        var currentValue =
+            drawer.querySelector(
+                "#oee-route-current-value-v1"
+            );
+
+        if (currentValue) {
+            currentValue.textContent =
+                currentProcessText();
+        }
+
+
+        drawer.classList.add("open");
+
+        document.body.style.overflow =
+            "hidden";
+    }
+
+
+    /* ---------------------------------------------------------
+     * CURRENT PROCESS TILE
+     * --------------------------------------------------------- */
+
+    function findProcessTile() {
+
+        var result =
+            document.getElementById(
+                "machine-oee-jc-result-v1"
+            );
+
+        if (!result) {
+            return null;
+        }
+
+
+        var autoChip =
+            result.querySelector(
+                ".jc-status-chip-v1"
+            );
+
+
+        var isAuto =
+            String(
+                autoChip?.textContent || ""
+            )
+            .toUpperCase()
+            .indexOf("AUTO-JC") >= 0;
+
+
+        var tiles =
+            result.querySelectorAll(
+                ".jc-info-v1"
+            );
+
+
+        for (
+            var i = 0;
+            i < tiles.length;
+            i++
+        ) {
+
+            var label =
+                String(
+                    tiles[i]
+                        .querySelector("span")
+                        ?.textContent
+                    || ""
+                )
+                .replace(/\s+/g, " ")
+                .trim()
+                .toLowerCase();
+
+
+            if (
+                label === "current process"
+                ||
+                label === "select process / qty"
+                ||
+                (
+                    isAuto
+                    &&
+                    label === "process route"
+                )
+            ) {
+                return tiles[i];
+            }
+        }
+
+
+        return null;
+    }
+
+
+    function decorateCurrentProcessTile() {
+
+        var tile =
+            findProcessTile();
+
+        if (!tile) {
+            return;
+        }
+
+
+        if (
+            tile.dataset
+                .oeeProcessRouteDrawerV1
+            === "1"
+        ) {
+            return;
+        }
+
+
+        tile.dataset
+            .oeeProcessRouteDrawerV1 =
+            "1";
+
+
+        tile.classList.add(
+            "oee-process-link-tile-v1"
+        );
+
+
+        var arrow =
+            document.createElement(
+                "button"
+            );
+
+        arrow.type = "button";
+
+        arrow.className =
+            "oee-process-link-arrow-v1";
+
+        arrow.title =
+            "Open Process Route";
+
+        arrow.setAttribute(
+            "aria-label",
+            "Open Process Route"
+        );
+
+        arrow.innerHTML =
+            '<i class="fa fa-arrow-right" aria-hidden="true"></i>';
+
+
+        arrow.addEventListener(
+            "click",
+            function (event) {
+
+                event.preventDefault();
+                event.stopPropagation();
+
+                openDrawer();
+            }
+        );
+
+
+        tile.appendChild(arrow);
+
+
+        tile.addEventListener(
+            "click",
+            function (event) {
+
+                if (
+                    event.target.closest(
+                        "input,select,a,button"
+                    )
+                ) {
+                    return;
+                }
+
+                openDrawer();
+            }
+        );
+    }
+
+
+    function updateSelectedPreview() {
+
+        var tile =
+            findProcessTile();
+
+        if (!tile) {
+            return;
+        }
+
+
+        var existing =
+            tile.querySelector(
+                ".oee-route-selected-preview-v1"
+            );
+
+        if (existing) {
+            existing.remove();
+        }
+
+
+        if (
+            typeof window
+                .machineOeeProcessChangeSelectionsV1
+            !== "function"
+        ) {
+            return;
+        }
+
+
+        var selected =
+            window
+                .machineOeeProcessChangeSelectionsV1()
+            || {};
+
+
+        var route =
+            Array.isArray(
+                selected.selected_route
+            )
+            ?
+            selected.selected_route
+            :
+            [];
+
+
+        if (!route.length) {
+            return;
+        }
+
+
+        var preview =
+            document.createElement("span");
+
+        preview.className =
+            "oee-route-selected-preview-v1";
+
+        preview.textContent =
+            "Selected: "
+            + route.join(" -> ");
+
+
+        tile.appendChild(preview);
+    }
+
+
+    /* ---------------------------------------------------------
+     * MOVE EXISTING WORKING SELECTOR INTO DRAWER
+     * --------------------------------------------------------- */
+
+    window.machineOeeLoadProcessChangeV1 =
+        function (
+            jobCardNo,
+            mode
+        ) {
+
+            var drawer =
+                ensureDrawer();
+
+
+            var selectorHost =
+                drawer.querySelector(
+                    "#oee-route-selector-host-v1"
+                );
+
+
+            if (selectorHost) {
+
+                var oldHost =
+                    selectorHost.querySelector(
+                        "#" + HOST_ID
+                    );
+
+                if (oldHost) {
+                    oldHost.remove();
+                }
+            }
+
+
+            /*
+             * Call the already-working process-change loader.
+             * It still owns:
+             *   currentSelections
+             *   allOptions
+             *   dropdown events
+             *   selection getter
+             */
+            baseLoadProcessChange(
+                jobCardNo,
+                mode
+            );
+
+
+            var sourceHost =
+                document.querySelector(
+                    "#machine-oee-jc-result-v1"
+                    + " #"
+                    + HOST_ID
+                );
+
+
+            if (
+                !sourceHost
+                ||
+                !selectorHost
+            ) {
+
+                decorateCurrentProcessTile();
+                return;
+            }
+
+
+            /*
+             * Moving the original node preserves every existing
+             * event listener and the original selector state.
+             */
+            selectorHost.innerHTML = "";
+
+            selectorHost.appendChild(
+                sourceHost
+            );
+
+            sourceHost.style.display =
+                "block";
+
+            sourceHost.style.marginTop =
+                "0";
+
+
+            decorateCurrentProcessTile();
+        };
+
+
+    /* ---------------------------------------------------------
+     * DYNAMIC JC CARD OBSERVER
+     * --------------------------------------------------------- */
+
+    var resultHost =
+        document.getElementById(
+            "machine-oee-jc-result-v1"
+        );
+
+
+    if (resultHost) {
+
+        var observer =
+            new MutationObserver(
+                function () {
+
+                    window.setTimeout(
+                        decorateCurrentProcessTile,
+                        0
+                    );
+                }
+            );
+
+
+        observer.observe(
+            resultHost,
+            {
+                childList: true,
+                subtree: true
+            }
+        );
+    }
+
+
+    document.addEventListener(
+        "keydown",
+        function (event) {
+
+            if (
+                event.key === "Escape"
+            ) {
+                closeDrawer();
+            }
+        }
+    );
+
+
+    window.setTimeout(
+        decorateCurrentProcessTile,
+        100
+    );
+
+})();
+/* OEE_PROCESS_ROUTE_DRAWER_V1_END */
+
+
+/* OEE_PROCESS_MASTER_REDIRECT_V1_START */
+/*
+ * Current Process -> Process Master Edit Process Route
+ *
+ * Replaces the Process Route drawer interaction.
+ * Existing drawer code is left in place but hidden/bypassed
+ * so this patch is safe and reversible.
+ */
+(function () {
+    "use strict";
+
+    var CSS_ID =
+        "oee-process-master-redirect-css-v1";
+
+
+    function ensureCss() {
+
+        if (document.getElementById(CSS_ID)) {
+            return;
+        }
+
+        var style =
+            document.createElement("style");
+
+        style.id = CSS_ID;
+
+        style.textContent = [
+            ".oee-process-link-tile-v1 {",
+            "  cursor: pointer !important;",
+            "}",
+
+            ".oee-process-link-tile-v1:hover {",
+            "  border-color: #94a3b8 !important;",
+            "  background: #f8fafc !important;",
+            "}"
+        ].join("\n");
+
+        document.head.appendChild(style);
+    }
+
+
+    function getFetchedData() {
+
+        try {
+
+            return (
+                window.machineOeeUiFetchedDetailsV57
+                || {}
+            );
+
+        } catch (_) {
+
+            return {};
+        }
+    }
+
+
+    function getItemCode() {
+
+        var data =
+            getFetchedData();
+
+        var itemCode =
+            String(
+                data
+                && data.job_card
+                && data.job_card.child_code
+                || ""
+            ).trim();
+
+
+        if (itemCode) {
+            return itemCode;
+        }
+
+
+        /*
+         * OEE_AUTO_JC_PROCESS_MASTER_REDIRECT_V1
+         *
+         * Auto-JC does not exist in JMS yet, therefore there is
+         * no fetched job_card.child_code.
+         *
+         * Use the item code already entered by the operator.
+         */
+        if (
+            typeof machineOeeItemEntryStateV1
+            !== "undefined"
+            &&
+            machineOeeItemEntryStateV1
+        ) {
+
+            itemCode =
+                String(
+                    machineOeeItemEntryStateV1.itemCode
+                    || ""
+                ).trim();
+
+
+            if (itemCode) {
+                return itemCode;
+            }
+        }
+
+
+        return "";
+    }
+
+
+    function getJobCardNo() {
+
+        var data =
+            getFetchedData();
+
+        var jc =
+            String(
+                data
+                && data.job_card
+                && data.job_card.job_card_no
+                || ""
+            ).trim();
+
+
+        if (jc) {
+            return jc;
+        }
+
+
+        /*
+         * AUTO-JC:
+         * Use the editable JC number shown inside the Auto-JC card.
+         *
+         * Do NOT use the main OEE input here because during
+         * Item Code mode it contains NACPL0000033, not the JC No.
+         */
+        var autoJcInput =
+            document.getElementById(
+                "machine-oee-auto-jc-v1"
+            );
+
+
+        jc =
+            String(
+                autoJcInput
+                && autoJcInput.value
+                || ""
+            ).trim();
+
+
+        if (jc) {
+            return jc;
+        }
+
+
+        if (
+            typeof machineOeeItemEntryStateV1
+            !== "undefined"
+            &&
+            machineOeeItemEntryStateV1
+        ) {
+
+            jc =
+                String(
+                    machineOeeItemEntryStateV1.enteredJc
+                    || ""
+                ).trim();
+
+
+            if (jc) {
+                return jc;
+            }
+        }
+
+
+        var input =
+            document.getElementById(
+                "machine-oee-jc-input"
+            );
+
+
+        return String(
+            input
+            && input.value
+            || ""
+        ).trim();
+    }
+
+
+    function getReturnUrl() {
+
+        return (
+            window.location.pathname
+            + window.location.search
+            + window.location.hash
+        );
+    }
+
+
+    function goToProcessMaster() {
+
+        var itemCode =
+            getItemCode();
+
+        var jobCardNo =
+            getJobCardNo();
+
+
+        if (!itemCode) {
+
+            if (
+                window.ERP
+                && typeof ERP.toast === "function"
+            ) {
+
+                ERP.toast(
+                    "Item Code is not available for this Job Card.",
+                    "warn"
+                );
+
+            } else {
+
+                alert(
+                    "Item Code is not available for this Job Card."
+                );
+            }
+
+            return;
+        }
+
+
+        /*
+         * OEE_PM_REDIRECT_OFF_V1
+         *
+         * The operator screen no longer sends anyone to Process
+         * Master mid-entry. Route changes are made in the
+         * Process / Setup dropdown instead.
+         */
+        return;
+
+        var params =
+            new URLSearchParams();
+
+        params.set(
+            "oee_process_edit",
+            itemCode
+        );
+
+        if (jobCardNo) {
+
+            params.set(
+                "jc",
+                jobCardNo
+            );
+        }
+
+        params.set(
+            "return_to",
+            getReturnUrl()
+        );
+
+
+        window.location.href =
+            "/page2?"
+            + params.toString();
+    }
+
+
+    function isCurrentProcessTile(element) {
+
+        if (!element) {
+            return false;
+        }
+
+        var tile =
+            element.closest(
+                ".jc-info-v1"
+            );
+
+        if (!tile) {
+            return false;
+        }
+
+
+        var label =
+            String(
+                tile.querySelector("span")
+                && tile.querySelector("span").textContent
+                || ""
+            )
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLowerCase();
+
+
+        return (
+            label === "current process"
+            || label === "select process / qty"
+            || label === "process route"
+        );
+    }
+
+
+    /*
+     * Capture phase is intentional.
+     *
+     * The previous drawer patch attached normal click handlers
+     * directly to the tile/button. Capture interception prevents
+     * those older handlers from opening the drawer.
+     */
+    document.addEventListener(
+        "click",
+        function (event) {
+
+            if (
+                !isCurrentProcessTile(
+                    event.target
+                )
+            ) {
+                return;
+            }
+
+
+            /*
+             * OEE_AUTO_JC_PROCESS_ROUTE_FIX_V2
+             *
+             * Auto-JC does not exist in JMS yet.
+             * Its Process Route tile must use the existing
+             * OEE Process Route selector instead of Process Master.
+             */
+            var resultHost =
+                document.getElementById(
+                    "machine-oee-jc-result-v1"
+                );
+
+            var isAutoJcRoute =
+                !!(
+                    resultHost
+                    &&
+                    resultHost.querySelector(
+                        "#machine-oee-auto-jc-v1"
+                    )
+                );
+
+            if (isAutoJcRoute) {
+
+                /*
+                 * OEE_AUTO_JC_FORCE_PM_REDIRECT_V3
+                 *
+                 * Auto-JC Process Route uses the same
+                 * Process Master Edit Process Route page
+                 * as the normal JC flow.
+                 */
+                event.preventDefault();
+                event.stopPropagation();
+                event.stopImmediatePropagation();
+
+                goToProcessMaster();
+
+                return;
+            }
+
+
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+
+            goToProcessMaster();
+
+        },
+        true
+    );
+
+
+    function decorate() {
+
+        ensureCss();
+
+        var result =
+            document.getElementById(
+                "machine-oee-jc-result-v1"
+            );
+
+        if (!result) {
+            return;
+        }
+
+
+        var tiles =
+            result.querySelectorAll(
+                ".jc-info-v1"
+            );
+
+
+        for (
+            var i = 0;
+            i < tiles.length;
+            i++
+        ) {
+
+            var labelEl =
+                tiles[i].querySelector(
+                    "span"
+                );
+
+            var label =
+                String(
+                    labelEl
+                    && labelEl.textContent
+                    || ""
+                )
+                .replace(/\s+/g, " ")
+                .trim()
+                .toLowerCase();
+
+
+            if (
+                label !== "current process"
+                &&
+                label !== "select process / qty"
+                &&
+                label !== "process route"
+            ) {
+                continue;
+            }
+
+
+            tiles[i].classList.add(
+                "oee-process-link-tile-v1"
+            );
+
+            tiles[i].title =
+                "Edit Process Route in Process Master";
+
+
+            var arrow =
+                tiles[i].querySelector(
+                    ".oee-process-link-arrow-v1"
+                );
+
+            if (arrow) {
+
+                arrow.title =
+                    "Edit Process Route in Process Master";
+
+                arrow.setAttribute(
+                    "aria-label",
+                    "Edit Process Route in Process Master"
+                );
+            }
+        }
+    }
+
+
+    var host =
+        document.getElementById(
+            "machine-oee-jc-result-v1"
+        );
+
+
+    if (host) {
+
+        var observer =
+            new MutationObserver(
+                function () {
+                    decorate();
+                }
+            );
+
+        observer.observe(
+            host,
+            {
+                childList: true,
+                subtree: true
+            }
+        );
+    }
+
+
+    ensureCss();
+
+    window.setTimeout(
+        decorate,
+        100
+    );
+
+})();
+/* OEE_PROCESS_MASTER_REDIRECT_V1_END */
+
+/* OEE_RESTORE_JC_V4_START */
+(function () {
+    "use strict";
+
+    function restoreOeeJobCard() {
+        var jc = "";
+
+        try {
+            jc = String(
+                sessionStorage.getItem("NMTG_OEE_RETURN_JC_V4") || ""
+            ).trim();
+        } catch (e) {
+            return;
+        }
+
+        if (!jc) {
+            return;
+        }
+
+        var input = document.getElementById("machine-oee-jc-input");
+        var fetchBtn = document.getElementById("machine-oee-fetch-btn");
+
+        if (!input || !fetchBtn) {
+            window.setTimeout(restoreOeeJobCard, 150);
+            return;
+        }
+
+        try {
+            sessionStorage.removeItem("NMTG_OEE_RETURN_JC_V4");
+        } catch (e) {}
+
+        input.value = jc;
+
+        window.setTimeout(function () {
+            fetchBtn.click();
+        }, 100);
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener(
+            "DOMContentLoaded",
+            restoreOeeJobCard,
+            { once: true }
+        );
+    } else {
+        restoreOeeJobCard();
+    }
+})();
+/* OEE_RESTORE_JC_V4_END */
+
+
+/* OEE_JC_PREVIOUS_ENTRIES_UI_V1_START */
+/*
+ * Compact read-only history for previously completed
+ * OEE entries of the fetched Job Card.
+ *
+ * Existing fetch/start/production/OEE logic is untouched.
+ */
+(function () {
+    "use strict";
+
+    var HOST_ID =
+        "machine-oee-jc-result-v1";
+
+    var PANEL_ID =
+        "machine-oee-jc-history-v1";
+
+    var STYLE_ID =
+        "machine-oee-jc-history-style-v1";
+
+    var DEFAULT_VISIBLE =
+        3;
+
+
+    function escapeHtml(value) {
+
+        return String(
+            value == null
+                ? ""
+                : value
+        )
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+
+    function ensureStyle() {
+
+        if (document.getElementById(STYLE_ID)) {
+            return;
+        }
+
+        var style =
+            document.createElement("style");
+
+        style.id =
+            STYLE_ID;
+
+        style.textContent = [
+
+            "#" + PANEL_ID + " {",
+            "  margin-top: 12px;",
+            "  border: 1px solid #dfe5ec;",
+            "  border-radius: 10px;",
+            "  background: #ffffff;",
+            "  overflow: hidden;",
+            "  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-head-v1 {",
+            "  display: flex;",
+            "  align-items: center;",
+            "  justify-content: space-between;",
+            "  gap: 12px;",
+            "  padding: 10px 14px;",
+            "  border-bottom: 1px solid #edf1f5;",
+            "  background: #f8fafc;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-title-v1 {",
+            "  display: flex;",
+            "  align-items: center;",
+            "  gap: 8px;",
+            "  min-width: 0;",
+            "  color: #1e293b;",
+            "  font-size: 13px;",
+            "  font-weight: 700;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-title-v1 i {",
+            "  color: #64748b;",
+            "  font-size: 13px;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-count-v1 {",
+            "  flex: 0 0 auto;",
+            "  padding: 3px 8px;",
+            "  border-radius: 999px;",
+            "  background: #e9eef5;",
+            "  color: #475569;",
+            "  font-size: 11px;",
+            "  font-weight: 700;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-table-wrap-v1 {",
+            "  width: 100%;",
+            "  overflow-x: auto;",
+            "}",
+
+            "#" + PANEL_ID + " table {",
+            "  width: 100%;",
+            "  min-width: 760px;",
+            "  border-collapse: collapse;",
+            "  table-layout: fixed;",
+            "}",
+
+            "#" + PANEL_ID + " th {",
+            "  padding: 8px 12px;",
+            "  text-align: left;",
+            "  background: #ffffff;",
+            "  border-bottom: 1px solid #edf1f5;",
+            "  color: #64748b;",
+            "  font-size: 10px;",
+            "  font-weight: 700;",
+            "  text-transform: uppercase;",
+            "  letter-spacing: .04em;",
+            "}",
+
+            "#" + PANEL_ID + " td {",
+            "  padding: 9px 12px;",
+            "  border-bottom: 1px solid #f1f5f9;",
+            "  color: #334155;",
+            "  font-size: 12px;",
+            "  vertical-align: middle;",
+            "}",
+
+            "#" + PANEL_ID + " tbody tr:last-child td {",
+            "  border-bottom: 0;",
+            "}",
+
+            "#" + PANEL_ID + " tbody tr:hover td {",
+            "  background: #fafcff;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-jc-v1 {",
+            "  font-weight: 700;",
+            "  color: #173d68;",
+            "  white-space: nowrap;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-model-v1 {",
+            "  overflow: hidden;",
+            "  text-overflow: ellipsis;",
+            "  white-space: nowrap;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-number-v1 {",
+            "  font-weight: 700;",
+            "  white-space: nowrap;",
+            "}",
+
+            "#" + PANEL_ID + " th:nth-child(1),",
+            "#" + PANEL_ID + " td:nth-child(1) {",
+            "  width: 125px;",
+            "}",
+
+            "#" + PANEL_ID + " th:nth-child(2),",
+            "#" + PANEL_ID + " td:nth-child(2) {",
+            "  width: auto;",
+            "}",
+
+            "#" + PANEL_ID + " th:nth-child(3),",
+            "#" + PANEL_ID + " td:nth-child(3) {",
+            "  width: 70px;",
+            "  text-align: center;",
+            "}",
+
+            "#" + PANEL_ID + " th:nth-child(4),",
+            "#" + PANEL_ID + " td:nth-child(4) {",
+            "  width: 90px;",
+            "  text-align: center;",
+            "}",
+
+            "#" + PANEL_ID + " th:nth-child(5),",
+            "#" + PANEL_ID + " td:nth-child(5) {",
+            "  width: 120px;",
+            "  text-align: center;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-foot-v1 {",
+            "  display: flex;",
+            "  justify-content: flex-end;",
+            "  padding: 7px 12px;",
+            "  border-top: 1px solid #edf1f5;",
+            "  background: #fbfcfe;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-toggle-v1 {",
+            "  border: 0;",
+            "  background: transparent;",
+            "  color: #315f91;",
+            "  font-size: 11px;",
+            "  font-weight: 700;",
+            "  cursor: pointer;",
+            "  padding: 3px 5px;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-toggle-v1:hover {",
+            "  text-decoration: underline;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-extra-v1 {",
+            "  display: none;",
+            "}",
+
+            "#" + PANEL_ID + ".expanded .oee-history-extra-v1 {",
+            "  display: table-row;",
+            "}",
+
+            "@media (max-width: 760px) {",
+
+            "  #" + PANEL_ID + " {",
+            "    border-radius: 8px;",
+            "  }",
+
+            "  #" + PANEL_ID + " .oee-history-head-v1 {",
+            "    padding: 9px 11px;",
+            "  }",
+
+            "  #" + PANEL_ID + " th,",
+            "  #" + PANEL_ID + " td {",
+            "    padding: 8px 10px;",
+            "  }",
+
+            "}"
+
+        ].join("\n");
+
+        document.head.appendChild(
+            style
+        );
+    }
+
+
+    function removePanel() {
+
+        var panel =
+            document.getElementById(
+                PANEL_ID
+            );
+
+        if (panel) {
+            panel.remove();
+        }
+    }
+
+
+    function buildRows(entries) {
+
+        return entries.map(
+            function (entry, index) {
+
+                var extraClass =
+                    index >= DEFAULT_VISIBLE
+                        ? " oee-history-extra-v1"
+                        : "";
+
+                return (
+                    '<tr class="' + extraClass.trim() + '">'
+                    + '<td class="oee-history-jc-v1">'
+                    + escapeHtml(entry.job_card_no || "-")
+                    + '</td>'
+
+                    + '<td class="oee-history-model-v1"'
+                    + ' title="'
+                    + escapeHtml(entry.model_name || "-")
+                    + '">'
+                    + escapeHtml(entry.model_name || "-")
+                    + '</td>'
+
+                    + '<td class="oee-history-number-v1">'
+                    + escapeHtml(entry.qty ?? 0)
+                    + '</td>'
+
+                    + '<td class="oee-history-number-v1">'
+                    + escapeHtml(entry.cycle_time || "00:00")
+                    + '</td>'
+
+                    + '<td class="oee-history-number-v1">'
+                    + escapeHtml(
+                        entry.load_unload_time
+                        || "00:00"
+                    )
+                    + '</td>'
+
+                    + '</tr>'
+                );
+            }
+        ).join("");
+    }
+
+
+    function renderPanel(entries) {
+
+        removePanel();
+
+        if (
+            !Array.isArray(entries)
+            ||
+            !entries.length
+        ) {
+            return;
+        }
+
+        ensureStyle();
+
+        var host =
+            document.getElementById(
+                HOST_ID
+            );
+
+        if (!host) {
+            return;
+        }
+
+        var panel =
+            document.createElement("div");
+
+        panel.id =
+            PANEL_ID;
+
+        var countText =
+            entries.length === 1
+                ? "1 entry"
+                : entries.length + " entries";
+
+        var toggleHtml =
+            entries.length > DEFAULT_VISIBLE
+                ? (
+                    '<div class="oee-history-foot-v1">'
+                    + '<button type="button"'
+                    + ' class="oee-history-toggle-v1">'
+                    + 'View all '
+                    + escapeHtml(entries.length)
+                    + '</button>'
+                    + '</div>'
+                )
+                : "";
+
+        panel.innerHTML =
+            '<div class="oee-history-head-v1">'
+
+            + '<div class="oee-history-title-v1">'
+            + '<i class="fa fa-history" aria-hidden="true"></i>'
+            + '<span>Previous OEE Entries</span>'
+            + '</div>'
+
+            + '<span class="oee-history-count-v1">'
+            + escapeHtml(countText)
+            + '</span>'
+
+            + '</div>'
+
+            + '<div class="oee-history-table-wrap-v1">'
+
+            + '<table>'
+
+            + '<thead>'
+            + '<tr>'
+            + '<th>JC No.</th>'
+            + '<th>Model Name</th>'
+            + '<th>Qty</th>'
+            + '<th>Cycle</th>'
+            + '<th>Load / Unload</th>'
+            + '</tr>'
+            + '</thead>'
+
+            + '<tbody>'
+            + buildRows(entries)
+            + '</tbody>'
+
+            + '</table>'
+
+            + '</div>'
+
+            + toggleHtml;
+
+        host.appendChild(
+            panel
+        );
+
+
+        var toggle =
+            panel.querySelector(
+                ".oee-history-toggle-v1"
+            );
+
+        if (toggle) {
+
+            toggle.addEventListener(
+                "click",
+                function () {
+
+                    var expanded =
+                        panel.classList.toggle(
+                            "expanded"
+                        );
+
+                    toggle.textContent =
+                        expanded
+                            ? "Show latest 3"
+                            : (
+                                "View all "
+                                + entries.length
+                            );
+                }
+            );
+        }
+    }
+
+
+    async function loadHistory(jobCardNo) {
+
+        removePanel();
+
+        jobCardNo =
+            String(
+                jobCardNo
+                || ""
+            ).trim();
+
+        if (!jobCardNo) {
+            return;
+        }
+
+        try {
+
+            var response =
+                await fetch(
+                    "/api/oee-machine/jc-previous-entries"
+                    + "?job_card_no="
+                    + encodeURIComponent(
+                        jobCardNo
+                    ),
+                    {
+                        cache: "no-store"
+                    }
+                );
+
+            var data =
+                await response.json();
+
+            if (
+                !response.ok
+                ||
+                !data
+                ||
+                data.success !== true
+            ) {
+                return;
+            }
+
+            renderPanel(
+                data.entries || []
+            );
+
+        } catch (error) {
+
+            /*
+             * History is supplementary UI.
+             * Never interrupt normal JC workflow if it fails.
+             */
+            removePanel();
+        }
+    }
+
+
+    if (
+        typeof machineOeeFetchJcV1
+        === "function"
+    ) {
+
+        var baseFetchHistoryV1 =
+            machineOeeFetchJcV1;
+
+        machineOeeFetchJcV1 =
+            async function () {
+
+                removePanel();
+
+                var result =
+                    await baseFetchHistoryV1.apply(
+                        this,
+                        arguments
+                    );
+
+                var jobCardNo = "";
+
+                if (
+                    typeof machineOeeCurrentFetchedJcV1
+                    !== "undefined"
+                    &&
+                    machineOeeCurrentFetchedJcV1
+                ) {
+
+                    jobCardNo =
+                        machineOeeCurrentFetchedJcV1.job_card_no
+                        || "";
+                }
+
+
+                if (!jobCardNo) {
+
+                    var input =
+                        document.getElementById(
+                            "machine-oee-jc-input"
+                        );
+
+                    jobCardNo =
+                        input
+                        ? input.value
+                        : "";
+                }
+
+
+                window.setTimeout(
+                    function () {
+
+                        loadHistory(
+                            jobCardNo
+                        );
+
+                    },
+                    160
+                );
+
+
+                return result;
+            };
+    }
+
+
+    /*
+     * Remove stale history immediately if operator changes JC.
+     */
+    var jcInput =
+        document.getElementById(
+            "machine-oee-jc-input"
+        );
+
+    if (jcInput) {
+
+        jcInput.addEventListener(
+            "input",
+            function () {
+                removePanel();
+            }
+        );
+    }
+
+})();
+/* OEE_JC_PREVIOUS_ENTRIES_UI_V1_END */
+
+
+/* OEE_JC_HISTORY_PREFILL_V2_START */
+/*
+ * 1. Makes Previous OEE Entries table compact.
+ *
+ * 2. After a JC is STARTED, loads the latest COMPLETED + active
+ *    OEE record for the SAME JC + SAME PROCESS and prefills:
+ *
+ *      Cycle Time
+ *      Load / Unload Time
+ *
+ *    Values remain fully editable by the operator.
+ *
+ * Existing save, complete, loss and OEE calculation logic is
+ * not changed.
+ */
+(function () {
+    "use strict";
+
+    var STYLE_ID =
+        "oee-jc-history-compact-style-v2";
+
+
+    function ensureCompactHistoryStyle() {
+
+        if (
+            document.getElementById(
+                STYLE_ID
+            )
+        ) {
+            return;
+        }
+
+        var style =
+            document.createElement(
+                "style"
+            );
+
+        style.id =
+            STYLE_ID;
+
+        style.textContent = [
+
+            "#machine-oee-jc-history-v1 .oee-history-table-wrap-v1 {",
+            "  overflow-x: auto;",
+            "}",
+
+            "#machine-oee-jc-history-v1 table {",
+            "  width: 820px !important;",
+            "  max-width: 100%;",
+            "  min-width: 760px;",
+            "  table-layout: fixed !important;",
+            "}",
+
+            "#machine-oee-jc-history-v1 th:nth-child(1),",
+            "#machine-oee-jc-history-v1 td:nth-child(1) {",
+            "  width: 130px !important;",
+            "}",
+
+            "#machine-oee-jc-history-v1 th:nth-child(2),",
+            "#machine-oee-jc-history-v1 td:nth-child(2) {",
+            "  width: 360px !important;",
+            "}",
+
+            "#machine-oee-jc-history-v1 th:nth-child(3),",
+            "#machine-oee-jc-history-v1 td:nth-child(3) {",
+            "  width: 70px !important;",
+            "}",
+
+            "#machine-oee-jc-history-v1 th:nth-child(4),",
+            "#machine-oee-jc-history-v1 td:nth-child(4) {",
+            "  width: 90px !important;",
+            "}",
+
+            "#machine-oee-jc-history-v1 th:nth-child(5),",
+            "#machine-oee-jc-history-v1 td:nth-child(5) {",
+            "  width: 120px !important;",
+            "}",
+
+            "#machine-oee-jc-history-v1 .oee-history-model-v1 {",
+            "  max-width: 360px;",
+            "}",
+
+            "@media (max-width: 900px) {",
+
+            "  #machine-oee-jc-history-v1 table {",
+            "    width: 760px !important;",
+            "  }",
+
+            "}"
+
+        ].join("\n");
+
+        document.head.appendChild(
+            style
+        );
+    }
+
+
+    function normalizeProcessV2(
+        value
+    ) {
+
+        return String(
+            value
+            || ""
+        )
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+    }
+
+
+    function numberValueV2(
+        element
+    ) {
+
+        var value =
+            Number(
+                element
+                ? element.value
+                : 0
+            );
+
+        return Number.isFinite(value)
+            ? value
+            : 0;
+    }
+
+
+    function pad2V2(
+        value
+    ) {
+
+        return String(
+            Math.max(
+                0,
+                Number(value) || 0
+            )
+        ).padStart(
+            2,
+            "0"
+        );
+    }
+
+
+    function dispatchValueEventsV2(
+        element
+    ) {
+
+        if (!element) {
+            return;
+        }
+
+        element.dispatchEvent(
+            new Event(
+                "input",
+                {
+                    bubbles: true
+                }
+            )
+        );
+
+        element.dispatchEvent(
+            new Event(
+                "change",
+                {
+                    bubbles: true
+                }
+            )
+        );
+    }
+
+
+    function applyPreviousTimesV2(
+        entry
+    ) {
+
+        if (!entry) {
+            return false;
+        }
+
+
+        var cycleMin =
+            document.getElementById(
+                "machine-oee-cycle-min-v1"
+            );
+
+        var cycleSec =
+            document.getElementById(
+                "machine-oee-cycle-sec-v1"
+            );
+
+        var loadMin =
+            document.getElementById(
+                "machine-oee-load-min-v1"
+            );
+
+        var loadSec =
+            document.getElementById(
+                "machine-oee-load-sec-v1"
+            );
+
+
+        if (
+            !cycleMin
+            ||
+            !cycleSec
+            ||
+            !loadMin
+            ||
+            !loadSec
+        ) {
+            return false;
+        }
+
+
+        /*
+         * Never overwrite values already entered/restored
+         * for the new running entry.
+         */
+        var cycleAlreadyEntered =
+            numberValueV2(
+                cycleMin
+            ) > 0
+            ||
+            numberValueV2(
+                cycleSec
+            ) > 0;
+
+        var loadAlreadyEntered =
+            numberValueV2(
+                loadMin
+            ) > 0
+            ||
+            numberValueV2(
+                loadSec
+            ) > 0;
+
+
+        if (!cycleAlreadyEntered) {
+
+            cycleMin.value =
+                Number(
+                    entry.cycle_minutes
+                    || 0
+                );
+
+            cycleSec.value =
+                Number(
+                    entry.cycle_seconds
+                    || 0
+                );
+
+            dispatchValueEventsV2(
+                cycleMin
+            );
+
+            dispatchValueEventsV2(
+                cycleSec
+            );
+        }
+
+
+        if (!loadAlreadyEntered) {
+
+            loadMin.value =
+                Number(
+                    entry.load_unload_minutes
+                    || 0
+                );
+
+            loadSec.value =
+                Number(
+                    entry.load_unload_seconds
+                    || 0
+                );
+
+            dispatchValueEventsV2(
+                loadMin
+            );
+
+            dispatchValueEventsV2(
+                loadSec
+            );
+        }
+
+
+        /*
+         * V34/V111 visible editable inputs.
+         *
+         * Set the display explicitly as well, because the
+         * hidden minute/second controls may have already
+         * been moved into the Direct Entry workspace.
+         */
+        var cycleDisplay =
+            document.getElementById(
+                "oee-direct-cycle-hms-v34"
+            );
+
+        var loadDisplay =
+            document.getElementById(
+                "oee-direct-load-hms-v34"
+            );
+
+
+        if (
+            cycleDisplay
+            &&
+            !cycleAlreadyEntered
+        ) {
+
+            cycleDisplay.value =
+                pad2V2(
+                    entry.cycle_minutes
+                )
+                + ":"
+                + pad2V2(
+                    entry.cycle_seconds
+                )
+                + ":00";
+        }
+
+
+        if (
+            loadDisplay
+            &&
+            !loadAlreadyEntered
+        ) {
+
+            loadDisplay.value =
+                pad2V2(
+                    entry.load_unload_minutes
+                )
+                + ":"
+                + pad2V2(
+                    entry.load_unload_seconds
+                )
+                + ":00";
+        }
+
+
+        /*
+         * Keep run object synchronized with the prefill.
+         * This does NOT save anything to DB yet.
+         */
+        if (
+            typeof machineOeeActiveRunV1
+            !== "undefined"
+            &&
+            machineOeeActiveRunV1
+        ) {
+
+            if (!cycleAlreadyEntered) {
+
+                machineOeeActiveRunV1
+                    .cycle_minutes =
+                    Number(
+                        entry.cycle_minutes
+                        || 0
+                    );
+
+                machineOeeActiveRunV1
+                    .cycle_seconds =
+                    Number(
+                        entry.cycle_seconds
+                        || 0
+                    );
+            }
+
+
+            if (!loadAlreadyEntered) {
+
+                machineOeeActiveRunV1
+                    .load_unload_minutes =
+                    Number(
+                        entry.load_unload_minutes
+                        || 0
+                    );
+
+                machineOeeActiveRunV1
+                    .load_unload_seconds =
+                    Number(
+                        entry.load_unload_seconds
+                        || 0
+                    );
+            }
+        }
+
+
+        return (
+            !cycleAlreadyEntered
+            ||
+            !loadAlreadyEntered
+        );
+    }
+
+
+    async function prefillFromHistoryV2(
+        run
+    ) {
+
+        if (!run) {
+            return;
+        }
+
+
+        var jobCardNo =
+            String(
+                run.job_card_no
+                || ""
+            ).trim();
+
+        var processName =
+            String(
+                run.process_name
+                || ""
+            ).trim();
+
+
+        if (
+            !jobCardNo
+            ||
+            !processName
+        ) {
+            return;
+        }
+
+
+        try {
+
+            var context =
+                window.NMTG_MACHINE_OEE_CONTEXT
+                || {};
+
+
+            var machineId =
+                Number(
+                    context.machine_id
+                    || 0
+                );
+
+
+            var itemName =
+                String(
+                    run.item_name
+                    || ""
+                ).trim();
+
+
+            var params =
+                new URLSearchParams({
+                    machine_id:
+                        String(machineId),
+
+                    job_card_no:
+                        jobCardNo,
+
+                    item_name:
+                        itemName,
+
+                    process_name:
+                        processName
+                });
+
+
+            var response =
+                await fetch(
+                    "/api/oee-machine/last-cycle-load?"
+                    + params.toString(),
+                    {
+                        credentials:
+                            "same-origin",
+
+                        cache:
+                            "no-store"
+                    }
+                );
+
+
+            var data =
+                await response.json();
+
+
+            /*
+             * The endpoint now does the matching: machine,
+             * item and process are all applied server side,
+             * with a same-job-card hit preferred over the
+             * wider item + machine fallback.
+             */
+            if (
+                !response.ok
+                ||
+                !data
+                ||
+                data.success !== true
+                ||
+                data.found !== true
+            ) {
+                return;
+            }
+
+
+            var previousEntry =
+                data;
+
+
+            if (!previousEntry) {
+                return;
+            }
+
+
+            /*
+             * Direct Entry controls are created/moved after
+             * the running JC renderer. Retry briefly until
+             * the final editable controls exist.
+             */
+            var attempts =
+                0;
+
+            var applyTimer =
+                window.setInterval(
+                    function () {
+
+                        attempts += 1;
+
+                        var applied =
+                            applyPreviousTimesV2(
+                                previousEntry
+                            );
+
+
+                        if (
+                            applied
+                            ||
+                            attempts >= 12
+                        ) {
+
+                            if (applied) {
+                                machineOeeShowCycleHintV1(
+                                    previousEntry
+                                );
+                            }
+
+
+                            window.clearInterval(
+                                applyTimer
+                            );
+                        }
+
+                    },
+                    100
+                );
+
+
+        } catch (_) {
+
+            /*
+             * Timing history is convenience only.
+             * Never interrupt production workflow.
+             */
+        }
+    }
+
+
+    /*
+     * Run only AFTER Start creates/renders a RUNNING JC.
+     */
+    if (
+        typeof machineOeeRenderRunningRunV1
+        === "function"
+    ) {
+
+        var baseRunningHistoryPrefillV2 =
+            machineOeeRenderRunningRunV1;
+
+
+        machineOeeRenderRunningRunV1 =
+            function (
+                run
+            ) {
+
+                var result =
+                    baseRunningHistoryPrefillV2.apply(
+                        this,
+                        arguments
+                    );
+
+
+                window.setTimeout(
+                    function () {
+
+                        prefillFromHistoryV2(
+                            run
+                        );
+
+                    },
+                    120
+                );
+
+
+                return result;
+            };
+    }
+
+
+    ensureCompactHistoryStyle();
+
+})();
+/* OEE_JC_HISTORY_PREFILL_V2_END */
+
+
+/* OEE_JC_HISTORY_COMPACT_UI_V3_START */
+/*
+ * UI ONLY.
+ *
+ * Converts Previous OEE Entries from a wide report-style
+ * table into compact operator-friendly history rows.
+ *
+ * No API, database, Start, Complete, OEE, Cycle/Load prefill,
+ * Loss or Process Master logic is changed.
+ */
+(function () {
+    "use strict";
+
+    var PANEL_ID =
+        "machine-oee-jc-history-v1";
+
+    var STYLE_ID =
+        "oee-jc-history-compact-ui-v3";
+
+
+    function escapeV3(value) {
+
+        return String(
+            value == null
+                ? ""
+                : value
+        )
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+
+    function ensureStyleV3() {
+
+        if (
+            document.getElementById(
+                STYLE_ID
+            )
+        ) {
+            return;
+        }
+
+
+        var style =
+            document.createElement(
+                "style"
+            );
+
+        style.id =
+            STYLE_ID;
+
+        style.textContent = [
+
+            "#" + PANEL_ID + " {",
+            "  border-radius: 10px;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-table-wrap-v1 {",
+            "  display: none !important;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-list-v3 {",
+            "  display: flex;",
+            "  flex-direction: column;",
+            "  gap: 6px;",
+            "  padding: 8px 10px;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-row-v3 {",
+            "  display: flex;",
+            "  align-items: stretch;",
+            "  justify-content: flex-start;",
+            "  gap: 8px;",
+            "  min-height: 52px;",
+            "  padding: 6px;",
+            "  border: 1px solid #e8edf3;",
+            "  border-radius: 8px;",
+            "  background: #ffffff;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-row-v3:first-child {",
+            "  background: #fbfdff;",
+            "  border-color: #dbe6f1;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-cell-v3 {",
+            "  display: flex;",
+            "  flex-direction: column;",
+            "  justify-content: center;",
+            "  min-width: 0;",
+            "  padding: 3px 8px;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-cell-v3 + .oee-history-cell-v3 {",
+            "  border-left: 1px solid #edf1f5;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-label-v3 {",
+            "  margin-bottom: 3px;",
+            "  color: #94a3b8;",
+            "  font-size: 9px;",
+            "  font-weight: 700;",
+            "  line-height: 1;",
+            "  text-transform: uppercase;",
+            "  letter-spacing: .05em;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-value-v3 {",
+            "  color: #334155;",
+            "  font-size: 12px;",
+            "  font-weight: 650;",
+            "  line-height: 1.3;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-jc-v3 {",
+            "  flex: 0 0 125px;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-jc-v3 .oee-history-value-v3 {",
+            "  color: #173d68;",
+            "  font-weight: 750;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-model-v3 {",
+            "  flex: 0 1 340px;",
+            "  width: 340px;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-model-v3 .oee-history-value-v3 {",
+            "  overflow: hidden;",
+            "  text-overflow: ellipsis;",
+            "  white-space: nowrap;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-qty-v3 {",
+            "  flex: 0 0 70px;",
+            "  text-align: center;",
+            "  align-items: center;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-time-v3 {",
+            "  flex: 0 0 95px;",
+            "  text-align: center;",
+            "  align-items: center;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-load-v3 {",
+            "  flex: 0 0 120px;",
+            "  text-align: center;",
+            "  align-items: center;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-qty-v3 .oee-history-value-v3,",
+            "#" + PANEL_ID + " .oee-history-time-v3 .oee-history-value-v3,",
+            "#" + PANEL_ID + " .oee-history-load-v3 .oee-history-value-v3 {",
+            "  color: #0f2947;",
+            "  font-weight: 750;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-list-v3 .oee-history-extra-v1 {",
+            "  display: none !important;",
+            "}",
+
+            "#" + PANEL_ID + ".expanded .oee-history-list-v3 .oee-history-extra-v1 {",
+            "  display: flex !important;",
+            "}",
+
+            "#" + PANEL_ID + " .oee-history-foot-v1 {",
+            "  padding: 6px 12px;",
+            "}",
+
+            "@media (max-width: 900px) {",
+
+            "  #" + PANEL_ID + " .oee-history-row-v3 {",
+            "    flex-wrap: wrap;",
+            "  }",
+
+            "  #" + PANEL_ID + " .oee-history-model-v3 {",
+            "    flex: 1 1 280px;",
+            "    width: auto;",
+            "  }",
+
+            "}"
+
+        ].join("\n");
+
+
+        document.head.appendChild(
+            style
+        );
+    }
+
+
+    function cellHtmlV3(
+        className,
+        label,
+        value,
+        title
+    ) {
+
+        return (
+            '<div class="oee-history-cell-v3 '
+            + className
+            + '">'
+
+            + '<span class="oee-history-label-v3">'
+            + escapeV3(label)
+            + '</span>'
+
+            + '<strong class="oee-history-value-v3"'
+            + (
+                title
+                    ? (
+                        ' title="'
+                        + escapeV3(title)
+                        + '"'
+                    )
+                    : ""
+            )
+            + '>'
+
+            + escapeV3(
+                value || "-"
+            )
+
+            + '</strong>'
+
+            + '</div>'
+        );
+    }
+
+
+    function upgradePanelV3() {
+
+        ensureStyleV3();
+
+
+        var panel =
+            document.getElementById(
+                PANEL_ID
+            );
+
+
+        if (
+            !panel
+            ||
+            panel.dataset.compactUiV3
+            === "1"
+        ) {
+            return;
+        }
+
+
+        var table =
+            panel.querySelector(
+                "table"
+            );
+
+
+        if (!table) {
+            return;
+        }
+
+
+        var rows =
+            Array.from(
+                table.querySelectorAll(
+                    "tbody tr"
+                )
+            );
+
+
+        if (!rows.length) {
+            return;
+        }
+
+
+        var list =
+            document.createElement(
+                "div"
+            );
+
+        list.className =
+            "oee-history-list-v3";
+
+
+        rows.forEach(
+            function (
+                row
+            ) {
+
+                var cells =
+                    row.querySelectorAll(
+                        "td"
+                    );
+
+
+                if (cells.length < 5) {
+                    return;
+                }
+
+
+                var jc =
+                    String(
+                        cells[0].textContent
+                        || ""
+                    ).trim();
+
+                var model =
+                    String(
+                        cells[1].textContent
+                        || ""
+                    ).trim();
+
+                var qty =
+                    String(
+                        cells[2].textContent
+                        || ""
+                    ).trim();
+
+                var cycle =
+                    String(
+                        cells[3].textContent
+                        || ""
+                    ).trim();
+
+                var load =
+                    String(
+                        cells[4].textContent
+                        || ""
+                    ).trim();
+
+
+                var compactRow =
+                    document.createElement(
+                        "div"
+                    );
+
+                compactRow.className =
+                    "oee-history-row-v3";
+
+
+                if (
+                    row.classList.contains(
+                        "oee-history-extra-v1"
+                    )
+                ) {
+
+                    compactRow.classList.add(
+                        "oee-history-extra-v1"
+                    );
+                }
+
+
+                compactRow.innerHTML =
+
+                    cellHtmlV3(
+                        "oee-history-jc-v3",
+                        "JC No.",
+                        jc
+                    )
+
+                    +
+
+                    cellHtmlV3(
+                        "oee-history-model-v3",
+                        "Model",
+                        model,
+                        model
+                    )
+
+                    +
+
+                    cellHtmlV3(
+                        "oee-history-qty-v3",
+                        "Qty",
+                        qty
+                    )
+
+                    +
+
+                    cellHtmlV3(
+                        "oee-history-time-v3",
+                        "Cycle",
+                        cycle
+                    )
+
+                    +
+
+                    cellHtmlV3(
+                        "oee-history-load-v3",
+                        "Load / Unload",
+                        load
+                    );
+
+
+                list.appendChild(
+                    compactRow
+                );
+            }
+        );
+
+
+        var tableWrap =
+            panel.querySelector(
+                ".oee-history-table-wrap-v1"
+            );
+
+
+        if (tableWrap) {
+
+            tableWrap.insertAdjacentElement(
+                "afterend",
+                list
+            );
+
+        } else {
+
+            panel.appendChild(
+                list
+            );
+        }
+
+
+        panel.dataset.compactUiV3 =
+            "1";
+    }
+
+
+    var host =
+        document.getElementById(
+            "machine-oee-jc-result-v1"
+        );
+
+
+    if (host) {
+
+        var observer =
+            new MutationObserver(
+                function () {
+
+                    window.setTimeout(
+                        upgradePanelV3,
+                        0
+                    );
+                }
+            );
+
+
+        observer.observe(
+            host,
+            {
+                childList: true,
+                subtree: true
+            }
+        );
+    }
+
+
+    upgradePanelV3();
+
+})();
+/* OEE_JC_HISTORY_COMPACT_UI_V3_END */
+
+/* OEE_LOSS_GRID_3X9_V1 */
+(function () {
+
+    const style =
+        document.createElement(
+            "style"
+        );
+
+    style.id =
+        "oee-loss-grid-3x9-v1";
+
+    style.textContent = `
+        #oee-direct-loss-grid-v3 {
+            display: grid !important;
+
+            grid-template-columns:
+                repeat(3, minmax(0, 1fr)) !important;
+
+            grid-template-rows:
+                repeat(9, auto);
+
+            grid-auto-flow:
+                column;
+
+            gap:
+                7px 10px;
+        }
+
+        @media (max-width: 1100px) {
+
+            #oee-direct-loss-grid-v3 {
+                grid-template-columns:
+                    repeat(2, minmax(0, 1fr)) !important;
+
+                grid-template-rows:
+                    none;
+
+                grid-auto-flow:
+                    row;
+            }
+
+        }
+
+        @media (max-width: 760px) {
+
+            #oee-direct-loss-grid-v3 {
+                grid-template-columns:
+                    1fr !important;
+
+                grid-template-rows:
+                    none;
+
+                grid-auto-flow:
+                    row;
+            }
+
+        }
+    `;
+
+    document.head.appendChild(
+        style
+    );
+
+})();
+
+
+/* ==========================================================
+   PREV_END_AS_START_V1
+   Pre-fill Start Time from the previous entry's end time on
+   this machine. Safe to call repeatedly: directInitV3 fires
+   on timeouts and on a MutationObserver.
+   ========================================================== */
+
+var machineOeeChainedStartKeyV1 = "";
+var machineOeeChainedStartValV1 = "";
+var machineOeeChainedStartJcV1 = "";
+var machineOeeChainedStartBusyV1 = false;
+
+
+var machineOeeStartTouchedV1 = false;
+var machineOeeStartFillingV1 = false;
+
+
+var machineOeeStartFilledOnceV1 = false;
+
+
+function machineOeeChainedStartFillV1() {
+
+    /*
+     * This is a pre-fill, not a value we maintain.
+     *
+     * directInitV3 runs continuously from a MutationObserver,
+     * so without this guard the field is rewritten on every
+     * pass and the operator can never clear it.
+     */
+    if (machineOeeStartFilledOnceV1) {
+        return;
+    }
+
+
+    const el =
+        document.getElementById(
+            "oee-direct-start-time-v3"
+        );
+
+
+    if (!el) {
+        return;
+    }
+
+
+    if (
+        String(
+            el.value
+            || ""
+        ).trim()
+    ) {
+        return;
+    }
+
+
+    if (!machineOeeChainedStartValV1) {
+        return;
+    }
+
+
+    /*
+     * Set the flag before writing, so the input event we
+     * fire below cannot loop back in here.
+     */
+    machineOeeStartFilledOnceV1 = true;
+    machineOeeStartTouchedV1 = false;
+
+
+    el.value =
+        machineOeeChainedStartValV1;
+
+
+    el.dispatchEvent(
+        new Event(
+            "input",
+            { bubbles: true }
+        )
+    );
+
+
+    el.dispatchEvent(
+        new Event(
+            "change",
+            { bubbles: true }
+        )
+    );
+
+
+    /*
+     * From here on any edit, including clearing the box,
+     * also stops the separate restore in directLoadContextV3.
+     */
+    el.addEventListener(
+        "input",
+        function () {
+            machineOeeStartTouchedV1 = true;
+        }
+    );
+
+
+    const hintEl =
+        document.getElementById(
+            "oee-direct-start-hint-v1"
+        );
+
+
+    if (hintEl) {
+
+        hintEl.textContent =
+            "Carried from previous entry on this machine"
+            + (
+                machineOeeChainedStartJcV1
+                    ? " (JC " + machineOeeChainedStartJcV1 + ")"
+                    : ""
+            )
+            + ". You can change it.";
+
+
+        hintEl.style.display = "block";
+    }
+}
+
+
+async function machineOeeApplyChainedStartV1() {
+
+    const startInput =
+        document.getElementById(
+            "oee-direct-start-time-v3"
+        );
+
+
+    if (!startInput) {
+        return;
+    }
+
+
+    if (
+        String(
+            startInput.value
+            || ""
+        ).trim()
+    ) {
+        return;
+    }
+
+
+    const context =
+        window.NMTG_MACHINE_OEE_CONTEXT
+        || {};
+
+
+    const machineId =
+        Number(
+            context.machine_id
+            || 0
+        );
+
+
+    const shiftName =
+        String(
+            document.getElementById(
+                "machine-oee-shift-v1"
+            )?.value
+            || ""
+        ).trim();
+
+
+    const entryDate =
+        String(
+            document.getElementById(
+                "oee-ui-date-v58"
+            )?.value
+            || ""
+        ).trim();
+
+
+    if (
+        !machineId
+        ||
+        !shiftName
+        ||
+        !entryDate
+    ) {
+        return;
+    }
+
+
+    const key =
+        machineId
+        + "|"
+        + entryDate
+        + "|"
+        + shiftName;
+
+
+    /*
+     * Answer already known for this machine/date/shift.
+     * Re-apply without touching the network: the form wipes
+     * this field every time it reloads its context.
+     */
+    if (machineOeeChainedStartKeyV1 === key) {
+        machineOeeChainedStartFillV1();
+        return;
+    }
+
+
+    if (machineOeeChainedStartBusyV1) {
+        return;
+    }
+
+
+    machineOeeChainedStartBusyV1 = true;
+
+
+    try {
+
+        const params =
+            new URLSearchParams({
+                machine_id:
+                    String(machineId),
+
+                entry_date:
+                    entryDate,
+
+                shift_name:
+                    shiftName
+            });
+
+
+        const response =
+            await fetch(
+                "/api/oee-machine/last-end-time?"
+                + params.toString(),
+                {
+                    method:
+                        "GET",
+
+                    credentials:
+                        "same-origin",
+
+                    cache:
+                        "no-store"
+                }
+            );
+
+
+        const data =
+            await response.json();
+
+
+        if (
+            !response.ok
+            ||
+            data.success === false
+        ) {
+            return;
+        }
+
+
+        machineOeeChainedStartKeyV1 =
+            key;
+
+        machineOeeChainedStartValV1 =
+            String(
+                data.last_end
+                || ""
+            ).trim();
+
+        machineOeeChainedStartJcV1 =
+            String(
+                data.source_jc
+                || ""
+            ).trim();
+
+
+        machineOeeChainedStartFillV1();
+
+    } catch (_) {
+    } finally {
+        machineOeeChainedStartBusyV1 = false;
+    }
+}
+
+
+/* ==========================================================
+   CYCLE_LOAD_SOURCE_HINT_V1
+   Shows where an auto-filled cycle time came from. Looser
+   matches are coloured more strongly, because a value taken
+   from another process is the one most worth checking.
+   ========================================================== */
+
+function machineOeeShowCycleHintV1(data) {
+
+    if (!data) {
+        return;
+    }
+
+
+    var display =
+        document.getElementById(
+            "oee-direct-cycle-hms-v34"
+        );
+
+
+    if (!display) {
+        return;
+    }
+
+
+    var hint =
+        document.getElementById(
+            "oee-direct-cycle-hint-v1"
+        );
+
+
+    if (!hint) {
+
+        hint =
+            document.createElement(
+                "div"
+            );
+
+        hint.id =
+            "oee-direct-cycle-hint-v1";
+
+        hint.style.cssText =
+            "margin-top:4px;font-size:11px;line-height:1.35;";
+
+        if (display.parentNode) {
+
+            display.parentNode.insertBefore(
+                hint,
+                display.nextSibling
+            );
+        }
+    }
+
+
+    var tier =
+        String(
+            data.tier
+            || ""
+        );
+
+    var jc =
+        String(
+            data.source_jc
+            || "-"
+        );
+
+    var mc =
+        String(
+            data.source_machine
+            || "another machine"
+        );
+
+    var pr =
+        String(
+            data.source_process
+            || "-"
+        );
+
+
+    var txt = "";
+    var colour = "#2490ef";
+
+
+    if (tier === "job_card") {
+
+        txt =
+            "Carried from an earlier entry on this job card.";
+
+    } else if (tier === "item_machine") {
+
+        txt =
+            "From JC " + jc + " on this machine.";
+
+    } else if (tier === "item_any_machine") {
+
+        txt =
+            "From " + mc + " (JC " + jc
+            + "). Different machine - check before saving.";
+
+        colour = "#ffa00a";
+
+    } else if (tier === "item_only") {
+
+        txt =
+            "From " + mc + ", process " + pr
+            + ". Different process - check before saving.";
+
+        colour = "#ff5858";
+    }
+
+
+    hint.textContent = txt;
+    hint.style.color = colour;
+    hint.style.display = txt ? "block" : "none";
+}
+
+
+/* ==========================================================
+   CYCLE_LOAD_CARRY_V1
+   Fills Cycle Time and Load/Unload from a previous entry.
+
+   Hangs off directInitV3 rather than the running-run
+   renderer, because that renderer is not reliably called
+   when a job is already running on page load.
+   ========================================================== */
+
+var machineOeeCycleKeyV1 = "";
+var machineOeeCycleDataV1 = null;
+var machineOeeCycleBusyV1 = false;
+
+
+function machineOeeCycleNumV1(el) {
+
+    var n =
+        Number(
+            String(
+                el.value
+                || ""
+            ).trim()
+        );
+
+
+    return isFinite(n) ? n : 0;
+}
+
+
+function machineOeeCycleFillV1() {
+
+    var data =
+        machineOeeCycleDataV1;
+
+
+    if (!data) {
+        return false;
+    }
+
+
+    var cMin =
+        document.getElementById(
+            "machine-oee-cycle-min-v1"
+        );
+
+    var cSec =
+        document.getElementById(
+            "machine-oee-cycle-sec-v1"
+        );
+
+    var lMin =
+        document.getElementById(
+            "machine-oee-load-min-v1"
+        );
+
+    var lSec =
+        document.getElementById(
+            "machine-oee-load-sec-v1"
+        );
+
+
+    if (
+        !cMin
+        ||
+        !cSec
+        ||
+        !lMin
+        ||
+        !lSec
+    ) {
+        return false;
+    }
+
+
+    var changed = false;
+
+
+    /*
+     * Never overwrite a value already present.
+     */
+    if (
+        machineOeeCycleNumV1(cMin) <= 0
+        &&
+        machineOeeCycleNumV1(cSec) <= 0
+    ) {
+
+        cMin.value =
+            Number(
+                data.cycle_minutes
+                || 0
+            );
+
+        cSec.value =
+            Number(
+                data.cycle_seconds
+                || 0
+            );
+
+        changed = true;
+    }
+
+
+    if (
+        machineOeeCycleNumV1(lMin) <= 0
+        &&
+        machineOeeCycleNumV1(lSec) <= 0
+    ) {
+
+        lMin.value =
+            Number(
+                data.load_unload_minutes
+                || data.load_minutes
+                || 0
+            );
+
+        lSec.value =
+            Number(
+                data.load_unload_seconds
+                || data.load_seconds
+                || 0
+            );
+
+        changed = true;
+    }
+
+
+    if (!changed) {
+        return false;
+    }
+
+
+    [cMin, cSec, lMin, lSec].forEach(
+        function (el) {
+
+            el.dispatchEvent(
+                new Event(
+                    "input",
+                    { bubbles: true }
+                )
+            );
+
+            el.dispatchEvent(
+                new Event(
+                    "change",
+                    { bubbles: true }
+                )
+            );
+        }
+    );
+
+
+    /*
+     * Redraw the visible boxes from the hidden fields.
+     * Setting the hidden inputs alone leaves the display
+     * showing its old value.
+     */
+    if (
+        typeof window.machineOeeWireDurationsV34
+        === "function"
+    ) {
+        window.machineOeeWireDurationsV34();
+    }
+
+
+    if (
+        typeof machineOeeShowCycleHintV1
+        === "function"
+    ) {
+        machineOeeShowCycleHintV1(data);
+    }
+
+
+    return true;
+}
+
+
+async function machineOeeApplyCarriedCycleLoadV1() {
+
+    if (
+        !document.getElementById(
+            "machine-oee-cycle-min-v1"
+        )
+    ) {
+        return;
+    }
+
+
+    var run = null;
+
+
+    try {
+
+        run =
+            (
+                typeof machineOeeActiveRunV1 !== "undefined"
+                && machineOeeActiveRunV1
+            )
+            ||
+            (
+                typeof machineOeePendingRunV1 !== "undefined"
+                && machineOeePendingRunV1
+            )
+            || null;
+
+    } catch (_) {
+        run = null;
+    }
+
+
+    if (!run) {
+        return;
+    }
+
+
+    var context =
+        window.NMTG_MACHINE_OEE_CONTEXT
+        || {};
+
+
+    var machineId =
+        Number(
+            context.machine_id
+            || 0
+        );
+
+    var jobCardNo =
+        String(
+            run.job_card_no
+            || ""
+        ).trim();
+
+    var itemName =
+        String(
+            run.item_name
+            || ""
+        ).trim();
+
+    var processName =
+        String(
+            run.process_name
+            || ""
+        ).trim();
+
+
+    if (
+        !machineId
+        ||
+        !processName
+    ) {
+        return;
+    }
+
+
+    var key =
+        machineId
+        + "|" + jobCardNo
+        + "|" + itemName
+        + "|" + processName;
+
+
+    if (machineOeeCycleKeyV1 === key) {
+        machineOeeCycleFillV1();
+        return;
+    }
+
+
+    if (machineOeeCycleBusyV1) {
+        return;
+    }
+
+
+    machineOeeCycleBusyV1 = true;
+
+
+    try {
+
+        var params =
+            new URLSearchParams({
+                machine_id:
+                    String(machineId),
+
+                job_card_no:
+                    jobCardNo,
+
+                item_name:
+                    itemName,
+
+                process_name:
+                    processName
+            });
+
+
+        var response =
+            await fetch(
+                "/api/oee-machine/last-cycle-load?"
+                + params.toString(),
+                {
+                    credentials:
+                        "same-origin",
+
+                    cache:
+                        "no-store"
+                }
+            );
+
+
+        var data =
+            await response.json();
+
+
+        machineOeeCycleKeyV1 = key;
+
+
+        if (
+            !response.ok
+            ||
+            data.success !== true
+            ||
+            data.found !== true
+        ) {
+            machineOeeCycleDataV1 = null;
+            return;
+        }
+
+
+        machineOeeCycleDataV1 = data;
+
+        machineOeeCycleFillV1();
+
+    } catch (_) {
+    } finally {
+        machineOeeCycleBusyV1 = false;
+    }
+}
+
+
+/*
+ * JC_ROW_V2_WIRE_V2
+ *
+ * Row: JC No. | Item | Process / Setup multi-select.
+ * Relocates #machine-oee-process-change-v1 (so the Start
+ * payload and machineOeeProcessChangeSelectionsV1() are
+ * untouched), flattens its "Process Route" card into one
+ * field, and strips the green card down to the Start row.
+ */
+(function () {
+
+    if (window.__jcRowV2WiredV2) {
+        return;
+    }
+
+    window.__jcRowV2WiredV2 = true;
+
+
+    var CSS_ID = "jc-row-v2-css-v2";
+
+
+    if (!document.getElementById(CSS_ID)) {
+
+        var st = document.createElement("style");
+        st.id = CSS_ID;
+
+        st.textContent = [
+
+            "#machine-oee-process-select-v2.has-proc-v2 {",
+            "  border: 0 !important; background: transparent !important;",
+            "  padding: 0 !important; min-height: 0 !important;",
+            "  box-shadow: none !important;",
+            "}",
+
+            "#machine-oee-process-select-v2 #machine-oee-process-change-v1 {",
+            "  margin-top: 0 !important;",
+            "}",
+
+            "#machine-oee-process-select-v2 .pc-section-v1 {",
+            "  background: transparent !important; border: 0 !important;",
+            "  border-radius: 0 !important; padding: 0 !important;",
+            "  margin: 0 !important;",
+            "}",
+
+            "#machine-oee-process-select-v2 .pc-section-title-v1 {",
+            "  display: none !important;",
+            "}",
+
+            "/* PROC_FULL_WIDTH_V1 */",
+
+            "#machine-oee-process-select-v2 {",
+            "  width: 100% !important; display: block !important;",
+            "  box-sizing: border-box !important;",
+            "}",
+
+            "#machine-oee-process-select-v2 #machine-oee-process-change-v1 {",
+            "  width: 100% !important; display: block !important;",
+            "}",
+
+            "#machine-oee-process-select-v2 .pc-section-v1 {",
+            "  width: 100% !important; display: block !important;",
+            "}",
+
+            "#machine-oee-process-select-v2 .pc-select-box-v1 {",
+            "  width: 100% !important;",
+            "  min-height: 44px !important; font-size: 13px !important;",
+            "  padding: 6px 32px 6px 12px !important;",
+            "  border-radius: 8px !important;",
+            "}",
+
+            ".jc-state-v1.success.jc-trim-v2 {",
+            "  background: transparent !important; border: 0 !important;",
+            "  box-shadow: none !important; padding: 0 !important;",
+            "}",
+
+            ".jc-state-v1.success.jc-trim-v2 .jc-state-head-v1 {",
+            "  display: none !important;",
+            "}",
+
+            "#machine-oee-qty-note-v2 {",
+            "  margin-top: 6px; font-size: 12px; font-weight: 600;",
+            "  color: #475569;",
+            "}",
+
+            "#machine-oee-qty-note-v2 b { color: #0f172a; }"
+
+        ].join("\n");
+
+        document.head.appendChild(st);
+    }
+
+
+    function tileLabelV2(tile) {
+
+        var s = tile.querySelector("span");
+
+        return String(
+            (s && s.textContent)
+            || ""
+        ).trim().toLowerCase();
+    }
+
+
+    /*
+     * Strip the green card. A tile holding a control is the
+     * split-qty / stage selector, so it is left alone.
+     */
+    function jcRowV2TrimCardV1() {
+
+        var card =
+            document.querySelector(
+                ".jc-state-v1.success"
+            );
+
+
+        if (!card) {
+            return null;
+        }
+
+
+        card.classList.add("jc-trim-v2");
+
+
+        var info = { item: "", qty: "" };
+
+
+        var tiles =
+            card.querySelectorAll(
+                ".jc-state-grid-v1 .jc-info-v1"
+            );
+
+
+        for (var i = 0; i < tiles.length; i++) {
+
+            var t = tiles[i];
+
+            if (t.querySelector("select, input")) {
+                continue;
+            }
+
+            var label  = tileLabelV2(t);
+            var strong = t.querySelector("strong");
+
+            var val =
+                String(
+                    (strong && strong.textContent)
+                    || ""
+                ).trim();
+
+
+            if (label === "item") {
+                info.item = val;
+                t.style.display = "none";
+                continue;
+            }
+
+            if (label.indexOf("qty") >= 0) {
+                info.qty = val;
+                t.style.display = "none";
+                continue;
+            }
+
+            if (label.indexOf("current process") >= 0) {
+                t.style.display = "none";
+            }
+        }
+
+
+        var grid =
+            card.querySelector(".jc-state-grid-v1");
+
+
+        if (grid) {
+
+            var all = grid.querySelectorAll(".jc-info-v1");
+            var visible = 0;
+
+            for (var j = 0; j < all.length; j++) {
+                if (all[j].style.display !== "none") {
+                    visible++;
+                }
+            }
+
+            grid.style.display = visible ? "" : "none";
+        }
+
+
+        return info;
+    }
+
+
+    function jcRowV2QtyNoteV1(qty) {
+
+        var box =
+            document.getElementById(
+                "machine-oee-jc-input"
+            );
+
+
+        if (!box || !box.parentElement) {
+            return;
+        }
+
+
+        var note =
+            document.getElementById(
+                "machine-oee-qty-note-v2"
+            );
+
+
+        if (!qty) {
+            if (note) {
+                note.style.display = "none";
+            }
+            return;
+        }
+
+
+        if (!note) {
+            note = document.createElement("div");
+            note.id = "machine-oee-qty-note-v2";
+            box.parentElement.appendChild(note);
+        }
+
+
+        note.style.display = "";
+
+        note.innerHTML =
+            "Available qty: <b>"
+            + String(qty).replace(/[<>&]/g, "")
+            + "</b>";
+    }
+
+
+    function jcRowV2ItemNameV1(fallback) {
+
+        try {
+
+            var card =
+                (
+                    typeof machineOeeCurrentFetchedJcV1
+                    !== "undefined"
+                )
+                    ? machineOeeCurrentFetchedJcV1
+                    : null;
+
+
+            if (card && card.item_name) {
+                return String(card.item_name).trim();
+            }
+
+        } catch (_) {}
+
+
+        return String(fallback || "").trim();
+    }
+
+
+    function jcRowV2ApplyItemV1(fallback) {
+
+        var cell =
+            document.getElementById(
+                "machine-oee-jc-item-v2"
+            );
+
+
+        if (!cell) {
+            return;
+        }
+
+
+        var name = jcRowV2ItemNameV1(fallback);
+
+        cell.textContent =
+            (name && name !== "-")
+                ? name
+                : "\u2014";
+    }
+
+
+    /*
+     * A re-fetch rebuilds the placeholder div inside the card,
+     * so there can briefly be two nodes with the same id. The
+     * one outside the host is always the fresh one.
+     */
+    function jcRowV2MountProcessV1() {
+
+        var host =
+            document.getElementById(
+                "machine-oee-process-select-v2"
+            );
+
+
+        if (!host) {
+            return false;
+        }
+
+
+        var nodes =
+            document.querySelectorAll(
+                "#machine-oee-process-change-v1"
+            );
+
+
+        var inside  = null;
+        var outside = null;
+
+
+        for (var i = 0; i < nodes.length; i++) {
+            if (host.contains(nodes[i])) {
+                inside = nodes[i];
+            } else {
+                outside = nodes[i];
+            }
+        }
+
+
+        if (outside) {
+
+            if (inside && inside.parentElement) {
+                inside.parentElement.removeChild(inside);
+            }
+
+            host.innerHTML = "";
+            host.appendChild(outside);
+            host.classList.add("has-proc-v2");
+
+            return true;
+        }
+
+
+        if (inside) {
+            host.classList.add("has-proc-v2");
+            return true;
+        }
+
+
+        host.classList.remove("has-proc-v2");
+
+        if (!host.innerHTML.trim()) {
+            host.innerHTML =
+                '<span style="color:#94a3b8;font-size:13px;">'
+                + "Fetch a JC first</span>";
+        }
+
+        return false;
+    }
+
+
+    function jcRowV2SyncV1() {
+
+        var info = jcRowV2TrimCardV1();
+
+        jcRowV2ApplyItemV1(info && info.item);
+        jcRowV2QtyNoteV1("");
+
+        jcRowV2MountProcessV1();
+
+
+        var host =
+            document.getElementById(
+                "machine-oee-process-select-v2"
+            );
+
+
+        var filled =
+            host
+            && host.querySelector(".pc-select-box-v1");
+
+
+        if (filled) {
+            return;
+        }
+
+
+        try {
+
+            var box =
+                document.getElementById(
+                    "machine-oee-jc-input"
+                );
+
+
+            var jc =
+                String(
+                    (box && box.value)
+                    || ""
+                ).trim();
+
+
+            if (
+                jc
+                &&
+                typeof machineOeeLoadProcessChangeV1
+                === "function"
+            ) {
+                machineOeeLoadProcessChangeV1(
+                    jc,
+                    "current"
+                );
+            }
+
+        } catch (_) {}
+    }
+
+
+    function jcRowV2BurstV1() {
+
+        [0, 120, 300, 650, 1200, 2000, 3000].forEach(
+            function (ms) {
+                setTimeout(jcRowV2SyncV1, ms);
+            }
+        );
+    }
+
+
+    document.addEventListener(
+        "click",
+        function (ev) {
+
+            var t = ev.target;
+
+            if (
+                t
+                && t.closest
+                && t.closest("#machine-oee-fetch-btn")
+            ) {
+                jcRowV2BurstV1();
+            }
+        },
+        true
+    );
+
+
+    document.addEventListener(
+        "keydown",
+        function (ev) {
+
+            if (ev.key !== "Enter") {
+                return;
+            }
+
+            var t = ev.target;
+
+            if (t && t.id === "machine-oee-jc-input") {
+                jcRowV2BurstV1();
+            }
+        },
+        true
+    );
+
+
+    function jcRowV2HookFetchV1() {
+
+        var orig = window.machineOeeFetchJcV1;
+
+        if (
+            typeof orig !== "function"
+            || orig.__jcRowV2 === true
+        ) {
+            return;
+        }
+
+
+        var wrapped = function () {
+
+            var out = orig.apply(this, arguments);
+
+            if (out && typeof out.then === "function") {
+                out.then(jcRowV2BurstV1, jcRowV2BurstV1);
+            } else {
+                jcRowV2BurstV1();
+            }
+
+            return out;
+        };
+
+
+        wrapped.__jcRowV2 = true;
+        window.machineOeeFetchJcV1 = wrapped;
+    }
+
+
+    jcRowV2HookFetchV1();
+    setTimeout(jcRowV2HookFetchV1, 500);
+    jcRowV2BurstV1();
+
+})();
+
+
+/*
+ * JC_ROW_V2_RUNCARD_V4
+ *
+ * V3 hid "any empty child" of the details card, which also
+ * hid #machine-oee-production-entry-v1 and broke the activity
+ * dropdown. Nothing is hidden by shape any more: only the
+ * details block, its heading, and the card itself, and the
+ * card only when it provably does not hold the OEE Entry.
+ */
+(function () {
+
+    if (window.__jcRowV2RunCardV4) {
+        return;
+    }
+
+    window.__jcRowV2RunCardV4 = true;
+
+
+    var SLOT_ID = "machine-oee-void-slot-v2";
+    var CSS_ID  = "jc-row-v2-runcard-css-v4";
+
+
+    /*
+     * If a card contains any of these it is a real working
+     * section and must never be hidden.
+     */
+    var KEEP_SEL =
+        "#oee-direct-start-time-v3,"
+        + " #machine-oee-production-entry-v1,"
+        + " #oee-activity-body-v81,"
+        + " .jcrow-v2,"
+        + " .oee-direct-section-v3";
+
+
+    if (!document.getElementById(CSS_ID)) {
+
+        var st = document.createElement("style");
+        st.id = CSS_ID;
+
+        st.textContent = [
+            "#" + SLOT_ID + " {",
+            "  position: absolute; top: 14px; right: 16px;",
+            "  z-index: 5;",
+            "}",
+
+            "#" + SLOT_ID + ":empty { display: none; }",
+
+            "/* JCV2_VOID_BTN_V1 */",
+
+            ".jcv2-void-btn {",
+            "  display: inline-flex; align-items: center; gap: 6px;",
+            "  padding: 6px 12px; font-size: 12px; font-weight: 600;",
+            "  line-height: 1; color: #dc2626; background: #fff;",
+            "  border: 1px solid #fecaca; border-radius: 6px;",
+            "  cursor: pointer; text-decoration: none;",
+            "  font-family: inherit;",
+            "  transition: background .12s, border-color .12s;",
+            "}",
+
+            ".jcv2-void-btn:hover {",
+            "  background: #fef2f2; border-color: #fca5a5;",
+            "}",
+
+            ".jcv2-void-btn:disabled {",
+            "  opacity: .55; cursor: default;",
+            "}",
+
+            ".jcv2-void-btn i { font-size: 12px; }",
+
+            "#machine-oee-process-select-v2 .run-proc-v2 {",
+            "  font-size: 13px; font-weight: 600; color: #0f172a;",
+            "}"
+        ].join("\n");
+
+        document.head.appendChild(st);
+    }
+
+
+    function escV2(s) {
+        var d = document.createElement("div");
+        d.appendChild(document.createTextNode(s || ""));
+        return d.innerHTML;
+    }
+
+
+    function runObjV2() {
+
+        try {
+
+            return (
+                (
+                    typeof machineOeeActiveRunV1 !== "undefined"
+                    && machineOeeActiveRunV1
+                )
+                ||
+                (
+                    typeof machineOeePendingRunV1 !== "undefined"
+                    && machineOeePendingRunV1
+                )
+                || null
+            );
+
+        } catch (_) {
+            return null;
+        }
+    }
+
+
+    function detValueV2(det, rx) {
+
+        var nodes =
+            det.querySelectorAll(
+                "div, span, label, strong, p"
+            );
+
+
+        for (var i = 0; i < nodes.length; i++) {
+
+            var n = nodes[i];
+            var t = String(n.textContent || "").trim();
+
+            if (!t || t.length > 40) {
+                continue;
+            }
+
+            if (!rx.test(t)) {
+                continue;
+            }
+
+
+            var sib = n.nextElementSibling;
+
+            if (sib) {
+
+                var sv =
+                    String(
+                        sib.value
+                        || sib.textContent
+                        || ""
+                    ).trim();
+
+                if (sv) {
+                    return sv;
+                }
+            }
+
+
+            var tile = n.parentElement;
+
+            if (!tile) {
+                continue;
+            }
+
+
+            var kids = tile.children;
+
+            for (var j = 0; j < kids.length; j++) {
+
+                if (kids[j] === n) {
+                    continue;
+                }
+
+                var kv =
+                    String(
+                        kids[j].value
+                        || kids[j].textContent
+                        || ""
+                    ).trim();
+
+                if (kv) {
+                    return kv;
+                }
+            }
+        }
+
+
+        return "";
+    }
+
+
+    function jcRowV2FillFromRunV1(det) {
+
+        var run = runObjV2();
+
+
+        var item =
+            String(
+                (run && (run.item_name || run.item))
+                || ""
+            ).trim()
+            || detValueV2(det, /^item\s*\/?\s*model$/i)
+            || detValueV2(det, /^item$/i);
+
+
+        var proc =
+            String(
+                (
+                    run
+                    && (run.process_name || run.current_process)
+                )
+                || ""
+            ).trim();
+
+
+        if (!proc) {
+
+            var pi =
+                det.querySelector(".oee-process-input-v58");
+
+            proc = String((pi && pi.value) || "").trim();
+        }
+
+
+        if (!proc) {
+            proc = detValueV2(det, /^current process$/i);
+        }
+
+
+        var cell =
+            document.getElementById(
+                "machine-oee-jc-item-v2"
+            );
+
+
+        if (cell && item && cell.textContent.trim() !== item) {
+            cell.textContent = item;
+        }
+
+
+        var host =
+            document.getElementById(
+                "machine-oee-process-select-v2"
+            );
+
+
+        if (!host || !proc) {
+            return;
+        }
+
+
+        if (host.querySelector(".pc-tag-v1")) {
+            return;
+        }
+
+
+        if (host.getAttribute("data-run-proc-v2") === proc) {
+            return;
+        }
+
+
+        host.setAttribute("data-run-proc-v2", proc);
+        host.classList.remove("has-proc-v2");
+
+        host.innerHTML =
+            '<span class="run-proc-v2">'
+            + escV2(proc)
+            + "</span>";
+    }
+
+
+    function directChildOfV2(card, node) {
+
+        var n = node;
+
+        while (
+            n
+            && n.parentElement
+            && n.parentElement !== card
+        ) {
+            n = n.parentElement;
+        }
+
+        return (n && n.parentElement === card) ? n : null;
+    }
+
+
+    function jcRowV2SlotV1() {
+
+        var row = document.querySelector(".jcrow-v2");
+
+        if (!row) {
+            return null;
+        }
+
+
+        var sec = row.closest("section") || row.parentElement;
+
+        if (!sec) {
+            return null;
+        }
+
+
+        if (sec.style.position !== "relative") {
+            sec.style.position = "relative";
+        }
+
+
+        var slot = document.getElementById(SLOT_ID);
+
+
+        if (!slot) {
+            slot = document.createElement("div");
+            slot.id = SLOT_ID;
+            sec.appendChild(slot);
+            return slot;
+        }
+
+
+        if (slot.parentElement !== sec) {
+            sec.appendChild(slot);
+        }
+
+
+        return slot;
+    }
+
+
+    /*
+     * The two render branches ship this control with different
+     * markup and different inline styles. Flatten both to one
+     * look, once per element, so the app is still free to
+     * change its text while a cancel is in flight.
+     */
+    function jcRowV2NormalizeVoidV2(ctl) {
+
+        if (ctl.getAttribute("data-jcv2-styled") === "1") {
+            return;
+        }
+
+        ctl.setAttribute("data-jcv2-styled", "1");
+
+        ctl.removeAttribute("style");
+        ctl.className = "jcv2-void-btn";
+
+        ctl.title =
+            "Cancel this entry if the job card is wrong";
+
+        ctl.innerHTML =
+            '<i class="fa fa-times-circle" aria-hidden="true"></i>'
+            + "<span>Cancel Wrong JC</span>";
+    }
+
+
+    function jcRowV2MoveVoidBtnV1(card) {
+
+        var ctl   = null;
+        var cands = card.querySelectorAll("button, a");
+
+
+        for (var i = 0; i < cands.length; i++) {
+
+            var txt =
+                String(cands[i].textContent || "")
+                    .toLowerCase();
+
+            if (txt.indexOf("wrong jc") >= 0) {
+                ctl = cands[i];
+                break;
+            }
+        }
+
+
+        if (!ctl) {
+            return;
+        }
+
+
+        jcRowV2NormalizeVoidV2(ctl);
+
+
+        var slot = jcRowV2SlotV1();
+
+        if (!slot || ctl.parentElement === slot) {
+            return;
+        }
+
+
+        slot.innerHTML = "";
+        slot.appendChild(ctl);
+    }
+
+
+    function hideV2(el) {
+
+        if (el && el.style.display !== "none") {
+            el.style.display = "none";
+            el.setAttribute("data-jcv2-hid", "1");
+        }
+    }
+
+
+    /*
+     * JCV2_RESET_V1
+     *
+     * Everything this block hides or relocates must be undone
+     * the moment the run card is gone. Hiding one-way left a
+     * dead display:none on the card the next render reuses,
+     * which is why Start disappeared after an error, and the
+     * relocated cancel button outlived the container the app
+     * empties, which is why it stuck on "Cancelling...".
+     */
+    function jcRowV2ResetV1() {
+
+        var hid =
+            document.querySelectorAll(
+                '[data-jcv2-hid="1"]'
+            );
+
+
+        for (var i = 0; i < hid.length; i++) {
+            hid[i].style.display = "";
+            hid[i].removeAttribute("data-jcv2-hid");
+        }
+
+
+        var slot = document.getElementById(SLOT_ID);
+
+        if (slot && slot.firstChild) {
+            slot.innerHTML = "";
+        }
+
+
+        var host =
+            document.getElementById(
+                "machine-oee-process-select-v2"
+            );
+
+
+        if (!host) {
+            return;
+        }
+
+
+        if (host.getAttribute("data-run-proc-v2")) {
+            host.removeAttribute("data-run-proc-v2");
+        }
+
+
+        /*
+         * Put the placeholder back only if the static run text
+         * is all that is in there. A live dropdown stays.
+         */
+        if (
+            host.querySelector(".run-proc-v2")
+            &&
+            !host.querySelector(".pc-select-box-v1")
+        ) {
+            host.classList.remove("has-proc-v2");
+            host.innerHTML =
+                '<span style="color:#94a3b8;">'
+                + "Fetch a JC first</span>";
+        }
+    }
+
+
+    function jcRowV2TrimRunCardV1() {
+
+        var det =
+            document.querySelector(
+                ".oee-ui-jc-details-v58"
+            );
+
+
+        if (!det) {
+            jcRowV2ResetV1();
+            return;
+        }
+
+
+        jcRowV2FillFromRunV1(det);
+
+
+        var card = det.parentElement;
+
+        if (!card) {
+            return;
+        }
+
+
+        jcRowV2MoveVoidBtnV1(card);
+
+        hideV2(det);
+
+
+        var head =
+            card.querySelector(".machine-running-head-v1")
+            || card.querySelector("h3");
+
+
+        if (head) {
+            hideV2(directChildOfV2(card, head));
+        }
+
+
+        /*
+         * Hide the card only when it holds nothing the operator
+         * still needs. No shape-based guessing.
+         */
+        if (!card.querySelector(KEEP_SEL)) {
+            hideV2(card);
+        }
+    }
+
+
+    window.__jcRowV2TrimRunCardV1 = jcRowV2TrimRunCardV1;
+
+
+    var pending = null;
+
+
+    function scheduleV2() {
+
+        if (pending) {
+            return;
+        }
+
+        pending = setTimeout(
+            function () {
+                pending = null;
+                try {
+                    jcRowV2TrimRunCardV1();
+                } catch (_) {}
+            },
+            120
+        );
+    }
+
+
+    try {
+
+        new MutationObserver(scheduleV2)
+            .observe(
+                document.body,
+                { childList: true, subtree: true }
+            );
+
+    } catch (_) {}
+
+
+    [0, 200, 600, 1200, 2500].forEach(
+        function (ms) {
+            setTimeout(scheduleV2, ms);
+        }
+    );
+
+})();
+
+
+/*
+ * COMBINED_SETUP_WIRE_V2
+ *
+ * The Process / Setup dropdown feeds two buckets:
+ * change_current (the first pick) and change_next (the rest).
+ * change_next is the INSERT path, which refuses a process
+ * already on the route, so picking two existing route stages
+ * failed before the combined-setup code was reached.
+ *
+ * Two or more picks is a Combined Setup, so the names go to
+ * combined_processes and change_next is emptied. A single pick
+ * keeps the old behaviour untouched.
+ */
+(function () {
+
+    if (window.__combineSetupWireV2) {
+        return;
+    }
+
+    window.__combineSetupWireV2 = true;
+
+
+    var orig =
+        window.machineOeeProcessChangeSelectionsV1;
+
+
+    if (typeof orig !== "function") {
+        return;
+    }
+
+
+    function rawPicksV2() {
+
+        var sel = orig() || {};
+        var out = [];
+
+
+        [
+            "change_current",
+            "change_next"
+        ].forEach(function (key) {
+
+            var arr =
+                Array.isArray(sel[key])
+                    ? sel[key]
+                    : [];
+
+
+            arr.forEach(function (value) {
+
+                var name =
+                    String(value || "").trim();
+
+
+                if (
+                    name
+                    && out.indexOf(name) < 0
+                ) {
+                    out.push(name);
+                }
+            });
+        });
+
+
+        return out;
+    }
+
+
+    /*
+     * COMBINED_SETUP_ROUTE_RULE_V3
+     *
+     * A Combined Setup may only span processes already defined
+     * on this job card's route. A process that is not on the
+     * route is an ADD, never part of a combine, so the two
+     * intents never mix inside one payload and the "already on
+     * this job card's route" refusal becomes unreachable.
+     *
+     * Route order, not click order, decides the sequence, which
+     * is what the server validates against.
+     */
+    function routeOrderV3() {
+
+        var data = window.__oeeRouteDataV1;
+
+        if (!data || !data.route) {
+            return null;
+        }
+
+
+        var map = {};
+
+
+        for (var i = 0; i < data.route.length; i++) {
+
+            var r = data.route[i];
+
+            map[
+                String(r.process_name || "")
+                    .trim()
+                    .toLowerCase()
+            ] = r.position || (i + 1);
+        }
+
+
+        return map;
+    }
+
+
+    function splitPicksV3() {
+
+        var picks = rawPicksV2();
+        var order = routeOrderV3();
+
+
+        var onRoute = [];
+        var toAdd = [];
+
+
+        picks.forEach(function (name) {
+
+            var key =
+                String(name).trim().toLowerCase();
+
+
+            if (
+                order
+                && Object.prototype.hasOwnProperty.call(
+                    order,
+                    key
+                )
+            ) {
+                onRoute.push({
+                    name: name,
+                    pos: order[key]
+                });
+
+            } else {
+                toAdd.push(name);
+            }
+        });
+
+
+        onRoute.sort(function (a, b) {
+            return a.pos - b.pos;
+        });
+
+
+        return {
+            combined: onRoute.map(function (x) {
+                return x.name;
+            }),
+            add: toAdd,
+            known: !!order
+        };
+    }
+
+
+    window.machineOeeCombinedSetupDraftV1Payload =
+        function () {
+
+            try {
+
+                var split = splitPicksV3();
+
+
+                /*
+                 * No route data yet: fall back to the old
+                 * count rule rather than silently sending
+                 * nothing.
+                 */
+                if (!split.known) {
+
+                    var picks = rawPicksV2();
+
+                    return (picks.length >= 2)
+                        ? picks
+                        : null;
+                }
+
+
+                return (split.combined.length >= 2)
+                    ? split.combined
+                    : null;
+
+            } catch (_) {
+                return null;
+            }
+        };
+
+
+    var wrapped = function () {
+
+        var sel = orig.apply(this, arguments) || {};
+
+
+        try {
+
+            var split = splitPicksV3();
+
+
+            if (!split.known) {
+
+                if (rawPicksV2().length >= 2) {
+
+                    var legacy = {};
+
+                    for (var lk in sel) {
+                        legacy[lk] = sel[lk];
+                    }
+
+                    legacy.change_next = [];
+
+                    return legacy;
+                }
+
+                return sel;
+            }
+
+
+            var copy = {};
+
+            for (var key in sel) {
+                copy[key] = sel[key];
+            }
+
+
+            /* route picks combine, new names insert */
+            copy.change_next = split.add;
+
+
+            if (split.combined.length >= 1) {
+
+                var runStage =
+                    window.machineOeeSelectedRunProcessV1
+                        ? window.machineOeeSelectedRunProcessV1()
+                        : "";
+
+                /*
+                 * The stage is already named by process_name,
+                 * so asking for a promotion as well is what
+                 * triggered the refusal. An empty stage still
+                 * needs the promotion.
+                 */
+                copy.change_current =
+                    runStage
+                        ? []
+                        : [split.combined[0]];
+            }
+
+
+            return copy;
+
+        } catch (_) {}
+
+
+        return sel;
+    };
+
+
+    wrapped.__combineV2 = true;
+
+    window.machineOeeProcessChangeSelectionsV1 =
+        wrapped;
+
+})();
+
+
+/*
+ * LOSS_GRID_KEYNAV_V1
+ *
+ * Mouse-free movement across the A1-A27 grid.
+ *
+ *   Enter / ArrowDown  next box down the column
+ *   ArrowUp            previous box
+ *   ArrowRight / Left  next / previous COLUMN
+ *
+ * The boxes are type=number, so the arrows would otherwise
+ * drive the spinner and silently change a value. This runs in
+ * the capture phase so it wins over that default and over the
+ * existing spinner guard.
+ *
+ * Direction is measured from the rendered layout rather than
+ * assumed, so a change to the grid CSS cannot silently invert it.
+ */
+(function () {
+
+    if (window.__lossGridKeyNavV1) {
+        return;
+    }
+
+    window.__lossGridKeyNavV1 = true;
+
+
+    var SEL = ".oee-direct-loss-input-v3";
+
+
+    function boxesV1() {
+
+        return Array.prototype.slice.call(
+            document.querySelectorAll(SEL)
+        );
+    }
+
+
+    /*
+     * Returns how many steps in DOM order move one column
+     * across, and whether DOM order runs down the columns.
+     */
+    function layoutV1(all) {
+
+        if (all.length < 2) {
+            return { stride: 1, colMajor: true };
+        }
+
+
+        var a = all[0].getBoundingClientRect();
+        var b = all[1].getBoundingClientRect();
+
+
+        var colMajor = (b.top > a.top + 2);
+
+
+        var sameFirst = 0;
+
+
+        for (var i = 0; i < all.length; i++) {
+
+            var r = all[i].getBoundingClientRect();
+
+
+            if (colMajor) {
+
+                if (Math.abs(r.left - a.left) < 2) {
+                    sameFirst++;
+                }
+
+            } else {
+
+                if (Math.abs(r.top - a.top) < 2) {
+                    sameFirst++;
+                }
+            }
+        }
+
+
+        return {
+            stride: Math.max(sameFirst, 1),
+            colMajor: colMajor
+        };
+    }
+
+
+    document.addEventListener(
+        "keydown",
+        function (ev) {
+
+            var el = ev.target;
+
+
+            if (
+                !el
+                || typeof el.matches !== "function"
+                || !el.matches(SEL)
+            ) {
+                return;
+            }
+
+
+            var k = ev.key;
+
+
+            if (
+                k !== "Enter"
+                && k !== "ArrowUp"
+                && k !== "ArrowDown"
+                && k !== "ArrowLeft"
+                && k !== "ArrowRight"
+            ) {
+                return;
+            }
+
+
+            var all = boxesV1();
+            var i = all.indexOf(el);
+
+
+            if (i < 0) {
+                return;
+            }
+
+
+            var info = layoutV1(all);
+
+
+            var down  = info.colMajor ? 1 : info.stride;
+            var right = info.colMajor ? info.stride : 1;
+
+
+            var next = i;
+
+
+            if (k === "Enter" || k === "ArrowDown") {
+                next = i + down;
+
+            } else if (k === "ArrowUp") {
+                next = i - down;
+
+            } else if (k === "ArrowRight") {
+                next = i + right;
+
+            } else if (k === "ArrowLeft") {
+                next = i - right;
+            }
+
+
+            /*
+             * Enter past the last box wraps to the first, so the
+             * operator is never stranded at the end of the grid.
+             */
+            if (
+                k === "Enter"
+                && next >= all.length
+            ) {
+                next = 0;
+            }
+
+
+            ev.preventDefault();
+            ev.stopPropagation();
+
+
+            if (
+                next < 0
+                || next >= all.length
+            ) {
+                return;
+            }
+
+
+            var target = all[next];
+
+
+            target.focus();
+
+
+            try {
+                target.select();
+            } catch (_) {}
+        },
+        true
+    );
+
+})();
+
+
+/*
+ * OEE_ROUTE_VIS_V1
+ *
+ * The Process / Setup list showed every allotted process with
+ * no indication of what the job card already carries, so an
+ * existing step looked identical to a new one.
+ *
+ * The list is now split: the saved route first, in route order,
+ * each step showing its position and state, with anything the
+ * operator cannot run greyed out; then the processes that are
+ * genuinely new to this job card.
+ *
+ * Decoration only. The payload is unchanged by this block.
+ */
+(function () {
+
+    if (window.__oeeRouteVisV1) {
+        return;
+    }
+
+    window.__oeeRouteVisV1 = true;
+
+
+    var CSS_ID = "oee-route-vis-css-v1";
+
+
+    if (!document.getElementById(CSS_ID)) {
+
+        var st = document.createElement("style");
+        st.id = CSS_ID;
+
+        st.textContent = [
+
+            ".pc-dd-group-v1 {",
+            "  padding: 6px 12px 4px; font-size: 10px;",
+            "  font-weight: 700; letter-spacing: .06em;",
+            "  text-transform: uppercase; color: #64748b;",
+            "  background: #f8fafc;",
+            "  border-top: 1px solid #e2e8f0;",
+            "  position: sticky; top: 0;",
+            "}",
+
+            ".pc-dd-group-v1:first-child { border-top: 0; }",
+
+            ".pc-dd-item-v1.rv-locked-v1 {",
+            "  opacity: .45; pointer-events: none;",
+            "}",
+
+            ".rv-pos-v1 {",
+            "  display: inline-block; min-width: 20px;",
+            "  font-size: 10px; font-weight: 700;",
+            "  color: #94a3b8; text-align: right;",
+            "  margin-right: 2px;",
+            "}",
+
+            ".rv-state-v1 {",
+            "  margin-left: auto; font-size: 10px;",
+            "  font-weight: 700; padding: 1px 6px;",
+            "  border-radius: 8px; white-space: nowrap;",
+            "}",
+
+            ".rv-done-v1    { background:#f1f5f9; color:#64748b; }",
+            ".rv-current-v1 { background:#dcfce7; color:#166534; }",
+            ".rv-pending-v1 { background:#eff6ff; color:#1d4ed8; }",
+            ".rv-sub-v1     { background:#fef3c7; color:#92400e; }"
+
+        ].join("\n");
+
+        document.head.appendChild(st);
+    }
+
+
+    var cacheV1 = {
+        jc: "",
+        data: null,
+        loading: false
+    };
+
+
+    function jcNowV1() {
+
+        var box =
+            document.getElementById(
+                "machine-oee-jc-input"
+            );
+
+        return String(
+            (box && box.value) || ""
+        ).trim();
+    }
+
+
+    function loadRouteV1(jc, done) {
+
+        if (!jc) {
+            return;
+        }
+
+
+        if (cacheV1.jc === jc && cacheV1.data) {
+            done(cacheV1.data);
+            return;
+        }
+
+
+        if (cacheV1.loading) {
+            return;
+        }
+
+
+        cacheV1.loading = true;
+
+
+        fetch(
+            "/api/oee-machine/process-change-options"
+            + "?job_card_no="
+            + encodeURIComponent(jc),
+            { credentials: "same-origin" }
+        )
+        .then(function (r) {
+            return r.json();
+        })
+        .then(function (j) {
+
+            cacheV1.loading = false;
+
+            if (j && j.success) {
+
+                cacheV1.jc = jc;
+                cacheV1.data = j;
+
+                /* step 2b will read this */
+                window.__oeeRouteDataV1 = j;
+
+                done(j);
+            }
+        })
+        .catch(function () {
+            cacheV1.loading = false;
+        });
+    }
+
+
+    function stateChipV1(entry) {
+
+        var span = document.createElement("span");
+        span.className = "rv-state-v1";
+
+
+        if (entry.is_subcontract) {
+            span.className += " rv-sub-v1";
+            span.textContent = "subcontract";
+
+        } else if (entry.state === "completed") {
+            span.className += " rv-done-v1";
+            span.textContent = "done";
+
+        } else if (entry.state === "available") {
+            span.className += " rv-current-v1";
+            span.textContent =
+                "qty " + (entry.stage_qty || 0);
+
+        } else if (entry.state === "current" && entry.is_wip) {
+            span.className += " rv-current-v1";
+            span.textContent = "current";
+
+        } else if (entry.state === "current") {
+            span.className += " rv-pending-v1";
+            span.textContent = "open";
+
+        } else {
+            span.className += " rv-pending-v1";
+            span.textContent = "pending";
+        }
+
+
+        return span;
+    }
+
+
+    function groupRowV1(text) {
+
+        var div = document.createElement("div");
+        div.className = "pc-dd-group-v1";
+        div.textContent = text;
+
+        return div;
+    }
+
+
+    function applyV1(list, data) {
+
+        var items =
+            Array.prototype.slice.call(
+                list.querySelectorAll(".pc-dd-item-v1")
+            );
+
+
+        if (!items.length) {
+            return;
+        }
+
+
+        var key =
+            cacheV1.jc + "|" + items.length;
+
+
+        if (list.getAttribute("data-rv-key") === key) {
+            return;
+        }
+
+
+        var byName = {};
+
+        (data.route || []).forEach(function (entry) {
+
+            byName[
+                String(entry.process_name || "")
+                    .trim()
+                    .toLowerCase()
+            ] = entry;
+        });
+
+
+        var onRoute = [];
+        var toAdd = [];
+
+
+        items.forEach(function (item) {
+
+            var name =
+                String(
+                    item.getAttribute("data-name") || ""
+                ).trim().toLowerCase();
+
+
+            var entry = byName[name];
+
+
+            if (entry) {
+                onRoute.push({ el: item, entry: entry });
+            } else {
+                toAdd.push(item);
+            }
+        });
+
+
+        onRoute.sort(function (a, b) {
+            return (
+                (a.entry.position || 0)
+                - (b.entry.position || 0)
+            );
+        });
+
+
+        /* annotate the route entries */
+        onRoute.forEach(function (row) {
+
+            var item = row.el;
+            var entry = row.entry;
+
+
+            if (!item.querySelector(".rv-pos-v1")) {
+
+                var pos = document.createElement("span");
+                pos.className = "rv-pos-v1";
+                pos.textContent = String(entry.position);
+
+
+                var cb =
+                    item.querySelector(".pc-dd-cb-v1");
+
+
+                if (cb && cb.nextSibling) {
+                    item.insertBefore(pos, cb.nextSibling);
+                } else {
+                    item.appendChild(pos);
+                }
+            }
+
+
+            if (!item.querySelector(".rv-state-v1")) {
+                item.appendChild(stateChipV1(entry));
+            }
+
+
+            if (!entry.selectable) {
+
+                item.classList.add("rv-locked-v1");
+
+                item.title =
+                    entry.is_subcontract
+                        ? "Subcontract step"
+                        : (
+                            entry.state === "completed"
+                                ? "Already completed"
+                                : "Not allotted to you"
+                        );
+            }
+        });
+
+
+        /* rebuild the list in two labelled groups */
+        var frag = document.createDocumentFragment();
+
+
+        if (onRoute.length) {
+
+            frag.appendChild(
+                groupRowV1("On this job card")
+            );
+
+            onRoute.forEach(function (row) {
+                frag.appendChild(row.el);
+            });
+        }
+
+
+        if (toAdd.length) {
+
+            frag.appendChild(
+                groupRowV1("Add to route")
+            );
+
+            toAdd.forEach(function (item) {
+                frag.appendChild(item);
+            });
+        }
+
+
+        Array.prototype.slice.call(
+            list.querySelectorAll(".pc-dd-group-v1")
+        ).forEach(function (old) {
+            old.remove();
+        });
+
+
+        list.appendChild(frag);
+
+
+        list.setAttribute("data-rv-key", key);
+    }
+
+
+    function decorateV1() {
+
+        var list =
+            document.querySelector(
+                "#machine-oee-process-change-v1"
+                + " .pc-dd-list-v1"
+            );
+
+
+        if (!list) {
+            return;
+        }
+
+
+        var jc = jcNowV1();
+
+
+        if (!jc) {
+            return;
+        }
+
+
+        if (cacheV1.jc === jc && cacheV1.data) {
+            applyV1(list, cacheV1.data);
+            return;
+        }
+
+
+        loadRouteV1(jc, function (data) {
+            applyV1(list, data);
+        });
+    }
+
+
+    var pending = null;
+
+
+    function scheduleV1() {
+
+        if (pending) {
+            return;
+        }
+
+        pending = setTimeout(
+            function () {
+                pending = null;
+                try {
+                    decorateV1();
+                } catch (_) {}
+            },
+            150
+        );
+    }
+
+
+    try {
+
+        new MutationObserver(scheduleV1)
+            .observe(
+                document.body,
+                { childList: true, subtree: true }
+            );
+
+    } catch (_) {}
+
+
+    [300, 800, 1600, 2600].forEach(
+        function (ms) {
+            setTimeout(scheduleV1, ms);
+        }
+    );
+
+})();
+
+
+/*
+ * OEE_WIP_PRESELECT_V1
+ *
+ * The box opens already holding the job card's current process,
+ * so the common case needs no selection at all:
+ *
+ *   run it        touch nothing, press Start
+ *   combine       tick further steps
+ *   change        remove the chip, tick another
+ *
+ * Selection goes through the component's own click handler
+ * rather than its internal array, so its state stays the single
+ * source of truth and the Start payload is unaffected.
+ */
+(function () {
+
+    if (window.__oeeWipPreselectV1) {
+        return;
+    }
+
+    window.__oeeWipPreselectV1 = true;
+
+
+    var doneFor = "";
+    var tries = 0;
+    var userTouched = false;
+
+
+    /*
+     * OEE_WIP_PRESELECT_V2
+     *
+     * A trusted click anywhere in the control means the
+     * operator has taken over, so the pre-select stops for this
+     * job card and never fights a deliberate removal.
+     */
+    document.addEventListener(
+        "click",
+        function (ev) {
+
+            if (!ev.isTrusted) {
+                return;
+            }
+
+
+            var t = ev.target;
+
+
+            if (
+                t
+                && typeof t.closest === "function"
+                && t.closest("#machine-oee-process-change-v1")
+            ) {
+                userTouched = true;
+            }
+        },
+        true
+    );
+
+
+    function hostV1() {
+        return document.getElementById(
+            "machine-oee-process-select-v2"
+        );
+    }
+
+
+    function hintV1(show, text) {
+
+        var host = hostV1();
+
+        if (!host || !host.parentElement) {
+            return;
+        }
+
+
+        var el =
+            document.getElementById(
+                "machine-oee-proc-hint-v1"
+            );
+
+
+        if (!show) {
+            if (el) { el.style.display = "none"; }
+            return;
+        }
+
+
+        if (!el) {
+            el = document.createElement("div");
+            el.id = "machine-oee-proc-hint-v1";
+            el.style.cssText =
+                "margin-top:6px;font-size:11px;"
+                + "color:#2563eb;font-weight:600;";
+            host.parentElement.appendChild(el);
+        }
+
+
+        el.style.display = "";
+        el.textContent = text;
+    }
+
+
+    function runV1() {
+
+        var data = window.__oeeRouteDataV1;
+
+        if (!data || !data.current_process) {
+            return;
+        }
+
+
+        var host = hostV1();
+
+        if (!host) {
+            return;
+        }
+
+
+        /* a live run shows static text, nothing to preselect */
+        if (!host.querySelector(".pc-select-box-v1")) {
+            return;
+        }
+
+
+        var jc = data.job_card_no || "";
+
+
+        /* operator already chose something: leave it alone */
+        if (host.querySelector(".pc-tag-v1")) {
+
+            hintV1(
+                true,
+                "Tick more steps to combine them into one setup."
+            );
+
+            doneFor = jc;
+            return;
+        }
+
+
+        if (doneFor !== jc) {
+            doneFor = jc;
+            tries = 0;
+            userTouched = false;
+        }
+
+
+        /*
+         * The component rebuilds its option list once the
+         * fetch returns, wiping any selection made before
+         * that. The pre-select is therefore re-asserted, and
+         * capped so it can never loop against the page.
+         */
+        if (userTouched || window.__oeeBatchPickedV1 || tries >= 6) {
+            return;
+        }
+
+
+        var want =
+            String(data.current_process)
+                .trim()
+                .toLowerCase();
+
+
+        var items =
+            Array.prototype.slice.call(
+                document.querySelectorAll(
+                    "#machine-oee-process-change-v1"
+                    + " .pc-dd-item-v1"
+                )
+            );
+
+
+        var target = null;
+
+
+        for (var i = 0; i < items.length; i++) {
+
+            var name =
+                String(
+                    items[i].getAttribute("data-name") || ""
+                ).trim().toLowerCase();
+
+
+            if (name === want) {
+                target = items[i];
+                break;
+            }
+        }
+
+
+        if (!target) {
+            return;
+        }
+
+
+        if (target.classList.contains("rv-locked-v1")) {
+
+            hintV1(
+                true,
+                "Current process "
+                + data.current_process
+                + " is not available to you. Pick another."
+            );
+
+            doneFor = jc;
+            return;
+        }
+
+
+        doneFor = jc;
+        tries++;
+
+        target.click();
+
+
+        hintV1(
+            true,
+            "Current process pre-selected. Tick more to "
+            + "combine, or remove it to change."
+        );
+    }
+
+
+    var pending = null;
+
+
+    function scheduleV1() {
+
+        if (pending) {
+            return;
+        }
+
+        pending = setTimeout(
+            function () {
+                pending = null;
+                try {
+                    runV1();
+                } catch (_) {}
+            },
+            200
+        );
+    }
+
+
+    try {
+
+        new MutationObserver(scheduleV1)
+            .observe(
+                document.body,
+                { childList: true, subtree: true }
+            );
+
+    } catch (_) {}
+
+
+    [400, 1000, 2000, 3200].forEach(
+        function (ms) {
+            setTimeout(scheduleV1, ms);
+        }
+    );
+
+})();
+
+
+/*
+ * OEE_STAGE_TILE_HIDE_V1
+ *
+ * The Select Process / Qty tile duplicated the new row and was
+ * the last tile the Process Master redirect was bound to, so
+ * hiding it removes both the duplicate and the redirect's only
+ * remaining trigger.
+ *
+ * Hidden, not removed: the select keeps its value for anything
+ * that still reads it when the Start payload is built.
+ */
+(function () {
+
+    if (window.__oeeStageTileHideV1) {
+        return;
+    }
+
+    window.__oeeStageTileHideV1 = true;
+
+
+    function hideV1() {
+
+        var sel =
+            document.getElementById(
+                "machine-oee-stage-select-v1"
+            );
+
+
+        if (!sel) {
+            return;
+        }
+
+
+        var tile =
+            (
+                typeof sel.closest === "function"
+                    ? sel.closest(".jc-info-v1")
+                    : null
+            )
+            || sel.parentElement;
+
+
+        if (!tile) {
+            return;
+        }
+
+
+        if (tile.style.display !== "none") {
+            tile.style.display = "none";
+            tile.setAttribute("data-stage-hid-v1", "1");
+        }
+    }
+
+
+    var pending = null;
+
+
+    function scheduleV1() {
+
+        if (pending) {
+            return;
+        }
+
+        pending = setTimeout(
+            function () {
+                pending = null;
+                try {
+                    hideV1();
+                } catch (_) {}
+            },
+            120
+        );
+    }
+
+
+    try {
+
+        new MutationObserver(scheduleV1)
+            .observe(
+                document.body,
+                { childList: true, subtree: true }
+            );
+
+    } catch (_) {}
+
+
+    [0, 300, 900, 1800].forEach(
+        function (ms) {
+            setTimeout(scheduleV1, ms);
+        }
+    );
+
+})();
+
+
+/*
+ * OEE_RUN_SELECTED_STAGE_V1
+ *
+ * Returns the route stage the operator has actually selected
+ * to run, when that stage already holds pieces.
+ *
+ * Selecting such a stage means "run what is waiting here". It
+ * is NOT a route change, so it must travel as process_name.
+ * Sent as change_current the server tried to rename a future
+ * route row and refused with "Quantity activity already
+ * exists at ...".
+ *
+ * Chips are read from the DOM so this cannot recurse through
+ * the selections getter it helps build.
+ */
+window.machineOeeSelectedRunProcessV1 = function () {
+
+    try {
+
+        var data = window.__oeeRouteDataV1;
+
+        if (!data || !data.route) {
+            return "";
+        }
+
+
+        var tags =
+            Array.prototype.slice.call(
+                document.querySelectorAll(
+                    "#machine-oee-process-change-v1 .pc-tag-v1"
+                )
+            );
+
+
+        if (!tags.length) {
+            return "";
+        }
+
+
+        var names = tags.map(function (t) {
+
+            var txt =
+                (
+                    t.firstChild
+                    && t.firstChild.nodeValue
+                )
+                    ? t.firstChild.nodeValue
+                    : t.textContent;
+
+            return String(txt || "")
+                .replace(/[\u00d7x]\s*$/i, "")
+                .trim();
+        });
+
+
+        var picked = [];
+
+
+        names.forEach(function (name) {
+
+            var key = name.toLowerCase();
+
+
+            data.route.forEach(function (r) {
+
+                if (
+                    String(r.process_name || "")
+                        .trim()
+                        .toLowerCase() === key
+                ) {
+                    picked.push(r);
+                }
+            });
+        });
+
+
+        if (!picked.length) {
+            return "";
+        }
+
+
+        picked.sort(function (a, b) {
+            return (a.position || 0) - (b.position || 0);
+        });
+
+
+        var first = picked[0];
+
+
+        /*
+         * Only claim the stage when it genuinely holds pieces.
+         * An empty stage is a real route change and must keep
+         * going through the promotion path.
+         */
+        if (Number(first.stage_qty || 0) > 0) {
+            return String(first.process_name || "").trim();
+        }
+
+
+        return "";
+
+    } catch (_) {
+        return "";
+    }
+};
+
+
+/*
+ * OEE_BATCH_RADIO_V1
+ *
+ * One radio per runnable batch on this job card: a process and
+ * the quantity waiting at it, plus a combined option for a
+ * setup that spans consecutive steps.
+ *
+ * 0000117100 reads as:
+ *     CNC Machining 1st Side                 200
+ *     CNC Machining 2nd Side                  50
+ *     CNC 1st Side + CNC 2nd Side            200
+ *
+ * The radio drives the existing Process / Setup dropdown by
+ * clicking its items, so the Start payload, the combine rules
+ * and the route validation are all unchanged. The radio is a
+ * faster way to express the same selection, not a second one.
+ */
+(function () {
+
+    if (window.__oeeBatchRadioV1) {
+        return;
+    }
+
+    window.__oeeBatchRadioV1 = true;
+
+
+    var CSS_ID = "oee-batch-radio-css-v1";
+
+
+    if (!document.getElementById(CSS_ID)) {
+
+        var st = document.createElement("style");
+        st.id = CSS_ID;
+
+        st.textContent = [
+            "#machine-oee-batch-v1 {",
+            "  margin-top: 12px; border: 1px solid #e2e8f0;",
+            "  border-radius: 8px; background: #fff;",
+            "  overflow: hidden;",
+            "}",
+
+            "#machine-oee-batch-v1 .bh-v1 {",
+            "  padding: 7px 12px; font-size: 10px;",
+            "  font-weight: 700; letter-spacing: .06em;",
+            "  text-transform: uppercase; color: #64748b;",
+            "  background: #f8fafc;",
+            "  border-bottom: 1px solid #e2e8f0;",
+            "}",
+
+            "#machine-oee-batch-v1 label {",
+            "  display: flex; align-items: center; gap: 10px;",
+            "  padding: 9px 12px; font-size: 13px;",
+            "  cursor: pointer; border-bottom: 1px solid #f1f5f9;",
+            "}",
+
+            "#machine-oee-batch-v1 label:last-child {",
+            "  border-bottom: 0;",
+            "}",
+
+            "#machine-oee-batch-v1 label:hover {",
+            "  background: #f8fafc;",
+            "}",
+
+            "#machine-oee-batch-v1 .bq-v1 {",
+            "  margin-left: auto; font-weight: 700;",
+            "  font-size: 12px; color: #0f172a;",
+            "  background: #eff6ff; border-radius: 10px;",
+            "  padding: 2px 10px; white-space: nowrap;",
+            "}",
+
+            "#machine-oee-batch-v1 .bc-v1 {",
+            "  font-size: 10px; font-weight: 700; color: #4338ca;",
+            "  background: #e0e7ff; border-radius: 8px;",
+            "  padding: 1px 6px;",
+            "}"
+        ].join("\n");
+
+        document.head.appendChild(st);
+    }
+
+
+    function escV1(s) {
+        var d = document.createElement("div");
+        d.appendChild(document.createTextNode(s || ""));
+        return d.innerHTML;
+    }
+
+
+    function itemByNameV1(name) {
+
+        var key = String(name || "").trim().toLowerCase();
+
+        var items =
+            document.querySelectorAll(
+                "#machine-oee-process-change-v1 .pc-dd-item-v1"
+            );
+
+
+        for (var i = 0; i < items.length; i++) {
+
+            var n =
+                String(
+                    items[i].getAttribute("data-name") || ""
+                ).trim().toLowerCase();
+
+            if (n === key) {
+                return items[i];
+            }
+        }
+
+
+        return null;
+    }
+
+
+    function clearChipsV1() {
+
+        var xs =
+            document.querySelectorAll(
+                "#machine-oee-process-change-v1 .pc-tag-x-v1"
+            );
+
+        for (var i = xs.length - 1; i >= 0; i--) {
+            xs[i].click();
+        }
+    }
+
+
+    function applyBatchV1(names) {
+
+        window.__oeeBatchPickedV1 = true;
+
+        clearChipsV1();
+
+        names.forEach(function (n) {
+
+            var item = itemByNameV1(n);
+
+            if (
+                item
+                && !item.classList.contains("rv-locked-v1")
+            ) {
+                item.click();
+            }
+        });
+    }
+
+
+    /*
+     * A batch is a runnable stage holding pieces. A combined
+     * batch extends it over the consecutive steps the operator
+     * is allotted. Quantity always comes from the STARTING
+     * stage, because that is where the pieces are drawn from.
+     */
+    function buildBatchesV1(data) {
+
+        var route =
+            (data.route || []).slice().sort(
+                function (a, b) {
+                    return (a.position || 0) - (b.position || 0);
+                }
+            );
+
+
+        var out = [];
+
+
+        route.forEach(function (r, i) {
+
+            var qty = Number(r.stage_qty || 0);
+
+
+            if (!r.selectable || qty <= 0) {
+                return;
+            }
+
+
+            out.push({
+                label: r.process_name,
+                names: [r.process_name],
+                qty: qty,
+                combined: false
+            });
+
+
+            // OEE_BATCH_STANDALONE_ONLY_V1
+            // Do not generate unapproved combined setup choices.
+            // Standalone process batches remain available.
+        });
+
+
+        return out;
+    }
+
+
+    function renderV1() {
+
+        var row = document.querySelector(".jcrow-v2");
+        var data = window.__oeeRouteDataV1;
+
+
+        if (!row || !data) {
+            return;
+        }
+
+
+        var host =
+            document.getElementById(
+                "machine-oee-process-select-v2"
+            );
+
+
+        var panel =
+            document.getElementById("machine-oee-batch-v1");
+
+
+        /* a run is active: no batch to choose */
+        if (!host || !host.querySelector(".pc-select-box-v1")) {
+            if (panel) { panel.remove(); }
+            return;
+        }
+
+
+        var batches = buildBatchesV1(data);
+
+
+        if (!batches.length) {
+            if (panel) { panel.remove(); }
+            return;
+        }
+
+
+        var sig =
+            (data.job_card_no || "")
+            + "|"
+            + batches.map(function (b) {
+                return b.label + ":" + b.qty;
+            }).join(";");
+
+
+        if (panel && panel.getAttribute("data-sig") === sig) {
+            return;
+        }
+
+
+        if (!panel) {
+            panel = document.createElement("div");
+            panel.id = "machine-oee-batch-v1";
+            row.parentNode.insertBefore(
+                panel,
+                row.nextSibling
+            );
+        }
+
+
+        var html =
+            '<div class="bh-v1">Select batch to run</div>';
+
+
+        batches.forEach(function (b, i) {
+
+            html +=
+                '<label>'
+                + '<input type="radio" name="oee-batch-v1"'
+                + ' value="' + i + '">'
+                + '<span>' + escV1(b.label) + '</span>'
+                + (
+                    b.combined
+                        ? '<span class="bc-v1">combined</span>'
+                        : ''
+                )
+                + '<span class="bq-v1">'
+                + b.qty
+                + ' pcs</span>'
+                + '</label>';
+        });
+
+
+        panel.innerHTML = html;
+        panel.setAttribute("data-sig", sig);
+
+
+        panel.__batches = batches;
+
+
+        panel.addEventListener("change", function (ev) {
+
+            var t = ev.target;
+
+            if (!t || t.name !== "oee-batch-v1") {
+                return;
+            }
+
+
+            var b = panel.__batches[Number(t.value)];
+
+            if (!b) {
+                return;
+            }
+
+
+            window.__oeeBatchQtyV1 = b.qty;
+
+            applyBatchV1(b.names);
+        });
+
+
+        /*
+         * Default to the batch at the job card's current
+         * process, which is what the chip already pre-selected.
+         */
+        var want =
+            String(data.current_process || "")
+                .trim()
+                .toLowerCase();
+
+
+        for (var k = 0; k < batches.length; k++) {
+
+            if (
+                !batches[k].combined
+                && batches[k].names[0].trim().toLowerCase()
+                    === want
+            ) {
+                panel.querySelectorAll(
+                    'input[name="oee-batch-v1"]'
+                )[k].checked = true;
+
+                window.__oeeBatchQtyV1 = batches[k].qty;
+                break;
+            }
+        }
+    }
+
+
+    var pending = null;
+
+
+    function scheduleV1() {
+
+        if (pending) {
+            return;
+        }
+
+        pending = setTimeout(
+            function () {
+                pending = null;
+                try {
+                    renderV1();
+                } catch (_) {}
+            },
+            200
+        );
+    }
+
+
+    try {
+
+        new MutationObserver(scheduleV1)
+            .observe(
+                document.body,
+                { childList: true, subtree: true }
+            );
+
+    } catch (_) {}
+
+
+    [400, 1000, 2000, 3200].forEach(
+        function (ms) {
+            setTimeout(scheduleV1, ms);
+        }
+    );
+
+})();
+
+
+/*
+ * OEE_BATCH_QTY_PREFILL_V1
+ *
+ * The batch the operator picked already states how many pieces
+ * are waiting, so OK Qty opens with that number rather than 0,
+ * and cannot be pushed above it.
+ *
+ * Filled once per run. After that the field is the operator's:
+ * a partial entry is typed over the default, which is the
+ * normal case, so this must never keep resetting it.
+ */
+(function () {
+
+    if (window.__oeeBatchQtyPrefillV1) {
+        return;
+    }
+
+    window.__oeeBatchQtyPrefillV1 = true;
+
+
+    var filledFor = "";
+
+
+    function runIdV1() {
+
+        try {
+
+            var r =
+                (
+                    typeof machineOeeActiveRunV1 !== "undefined"
+                    && machineOeeActiveRunV1
+                )
+                ||
+                (
+                    typeof machineOeePendingRunV1 !== "undefined"
+                    && machineOeePendingRunV1
+                )
+                || null;
+
+
+            return String(
+                (r && (r.run_id || r.id)) || ""
+            );
+
+        } catch (_) {
+            return "";
+        }
+    }
+
+
+    function fieldV1() {
+        return document.getElementById(
+            "machine-oee-ok-qty-v1"
+        );
+    }
+
+
+    function clampV1(el, cap) {
+
+        var v = Number(
+            String(el.value || "").trim()
+        );
+
+        if (!Number.isFinite(v)) {
+            return;
+        }
+
+        if (v > cap) {
+            el.value = String(cap);
+        }
+    }
+
+
+    function runV1() {
+
+        var cap = Number(window.__oeeBatchQtyV1 || 0);
+
+        if (!(cap > 0)) {
+            return;
+        }
+
+
+        var el = fieldV1();
+
+        if (!el) {
+            return;
+        }
+
+
+        var rid = runIdV1();
+
+        if (!rid) {
+            return;
+        }
+
+
+        if (filledFor === rid) {
+            return;
+        }
+
+
+        filledFor = rid;
+
+
+        el.setAttribute("max", String(cap));
+
+
+        var current = Number(
+            String(el.value || "").trim()
+        );
+
+
+        /*
+         * Only seed an empty or zero field. A value already
+         * there belongs to the operator or to a reload.
+         */
+        if (!Number.isFinite(current) || current <= 0) {
+
+            el.value = String(cap);
+
+            el.dispatchEvent(
+                new Event("input", { bubbles: true })
+            );
+
+            el.dispatchEvent(
+                new Event("change", { bubbles: true })
+            );
+        }
+
+
+        if (!el.__capWiredV1) {
+
+            el.__capWiredV1 = true;
+
+            el.addEventListener("input", function () {
+                clampV1(el, Number(
+                    el.getAttribute("max") || cap
+                ));
+            });
+
+            el.addEventListener("blur", function () {
+                clampV1(el, Number(
+                    el.getAttribute("max") || cap
+                ));
+            });
+        }
+    }
+
+
+    var pending = null;
+
+
+    function scheduleV1() {
+
+        if (pending) {
+            return;
+        }
+
+        pending = setTimeout(
+            function () {
+                pending = null;
+                try {
+                    runV1();
+                } catch (_) {}
+            },
+            200
+        );
+    }
+
+
+    try {
+
+        new MutationObserver(scheduleV1)
+            .observe(
+                document.body,
+                { childList: true, subtree: true }
+            );
+
+    } catch (_) {}
+
+
+    [300, 900, 1800, 3000].forEach(
+        function (ms) {
+            setTimeout(scheduleV1, ms);
+        }
+    );
+
+})();
+
+
+/*
+ * OEE_EXTERNAL_JC_UI_V1
+ *
+ * When the normal fetch finds no job card, fall back to the
+ * uploaded outside-job-card sheet and render a card of its
+ * own: item, size, quantity and a plain process picker, since
+ * an outside job card has no route to show.
+ *
+ * Start posts to the external endpoint, then reloads so the
+ * page picks the run up through its normal pending-run path
+ * rather than this block reimplementing the running UI.
+ */
+(function () {
+
+    if (window.__oeeExternalJcUiV1) {
+        return;
+    }
+
+    window.__oeeExternalJcUiV1 = true;
+
+
+    var CSS_ID = "oee-ext-jc-css-v1";
+
+
+    if (!document.getElementById(CSS_ID)) {
+
+        var st = document.createElement("style");
+        st.id = CSS_ID;
+
+        st.textContent = [
+            "#oee-ext-jc-v1 {",
+            "  border: 1px solid #e2e8f0; background: #fff;",
+            "  border-radius: 10px; padding: 14px 16px;",
+            "}",
+
+            "#oee-ext-jc-v1 .xh-v1 {",
+            "  display: flex; align-items: center; gap: 8px;",
+            "  font-weight: 700; font-size: 13px;",
+            "  color: #92400e; margin-bottom: 10px;",
+            "}",
+
+            "#oee-ext-jc-v1 .xchip-v1 {",
+            "  font-size: 10px; letter-spacing: .05em;",
+            "  text-transform: uppercase; background: #fde68a;",
+            "  color: #78350f; border-radius: 8px;",
+            "  padding: 2px 8px;",
+            "}",
+
+            "#oee-ext-jc-v1 .xgrid-v1 {",
+            "  display: grid;",
+            "  grid-template-columns: 2fr 1.2fr 0.6fr;",
+            "  gap: 12px; align-items: end;",
+            "}",
+
+            "#oee-ext-jc-v1 label {",
+            "  display: block; font-size: 11px;",
+            "  font-weight: 600; color: #78350f;",
+            "  margin-bottom: 4px;",
+            "}",
+
+            "#oee-ext-jc-v1 .xval-v1 {",
+            "  background: #fff; border: 1px solid #fde68a;",
+            "  border-radius: 6px; padding: 8px 10px;",
+            "  font-size: 13px; min-height: 36px;",
+            "  display: flex; align-items: center;",
+            "  overflow: hidden; white-space: nowrap;",
+            "  text-overflow: ellipsis;",
+            "}",
+
+            "#oee-ext-jc-v1 select {",
+            "  width: 100%; padding: 8px 10px; font-size: 13px;",
+            "  border: 1px solid #cbd5e1; border-radius: 6px;",
+            "  background: #fff; min-height: 36px;",
+            "}",
+
+            "#oee-ext-jc-v1 .xact-v1 {",
+            "  display: flex; justify-content: flex-end;",
+            "  margin-top: 12px; gap: 10px;",
+            "  align-items: center;",
+            "}",
+
+            "#oee-ext-jc-v1 button {",
+            "  padding: 9px 18px; border: 0; border-radius: 8px;",
+            "  background: #1e3a5f; color: #fff;",
+            "  font-weight: 700; font-size: 13px;",
+            "  cursor: pointer;",
+            "}",
+
+            "#oee-ext-jc-v1 button:disabled { opacity:.5; }",
+
+            "#oee-ext-jc-v1 .xerr-v1 {",
+            "  color: #b91c1c; font-size: 12px;",
+            "  font-weight: 600;",
+            "}"
+        ].join("\n");
+
+        document.head.appendChild(st);
+    }
+
+
+    function escV1(s) {
+        var d = document.createElement("div");
+        d.appendChild(document.createTextNode(s == null ? "" : s));
+        return d.innerHTML;
+    }
+
+
+    function jcNowV1() {
+        var b = document.getElementById("machine-oee-jc-input");
+        return String((b && b.value) || "").trim();
+    }
+
+
+    function normalFoundV1() {
+
+        try {
+
+            return !!(
+                typeof machineOeeCurrentFetchedJcV1 !== "undefined"
+                && machineOeeCurrentFetchedJcV1
+            );
+
+        } catch (_) {
+            return false;
+        }
+    }
+
+
+    /*
+     * OEE_EXTERNAL_JC_UI_V3
+     *
+     * The process is chosen in the page's own Process / Setup
+     * control, not in a plain select of my own, so an outside
+     * job card looks and behaves like any other. The card
+     * itself carries only what the sheet knows.
+     *
+     * The MES-not-found flow repurposes the JC box as an item
+     * code field, so the box is put back as part of the render.
+     */
+    /*
+     * OEE_EXTERNAL_JC_UI_V4
+     *
+     * The operator should not be able to tell an outside job
+     * card from a normal one. No banner, no warning colour,
+     * same Process / Setup control, same Start.
+     *
+     * The card must contain #machine-oee-process-change-v1,
+     * because that is the element the process loader renders
+     * into and the row then moves into the Process / Setup
+     * column. Leaving it out was why nothing was selectable.
+     */
+    function renderV1(card, options) {
+
+        var host =
+            document.getElementById(
+                "machine-oee-jc-result-v1"
+            );
+
+
+        if (!host) {
+            return;
+        }
+
+
+        /*
+         * OEE_EXT_RENDER_ONCE_V1
+         *
+         * Three paths can ask for this card: the pre-check,
+         * the not-found takeover and the timed bursts. Each
+         * redraw also reloaded the process list, which is why
+         * one fetch produced seven identical requests.
+         */
+        if (
+            document.getElementById("oee-ext-jc-v1")
+            && window.__oeeExternalCardV1
+            && String(
+                window.__oeeExternalCardV1.job_card_no || ""
+            ) === String(card.job_card_no || "")
+        ) {
+            return;
+        }
+
+
+        var ctx = window.NMTG_MACHINE_OEE_CONTEXT || {};
+
+
+        host.style.display = "";
+
+
+        host.innerHTML =
+            '<div id="oee-ext-jc-v1">'
+            + '<div id="machine-oee-process-change-v1"></div>'
+            + '<div class="xact-v1">'
+            +   '<span class="xerr-v1" id="oee-ext-err-v1"></span>'
+            +   '<button id="oee-ext-start-v1">Start on '
+            +     escV1(ctx.machine_no || "machine")
+            +   '</button>'
+            + '</div>'
+            + '</div>';
+
+
+        /* the MES-not-found flow repurposes the JC box */
+        var box =
+            document.getElementById("machine-oee-jc-input");
+
+
+        if (box) {
+
+            box.placeholder = "Scan or enter JC";
+
+            if (!String(box.value || "").trim()) {
+                box.value = card.job_card_no;
+            }
+        }
+
+
+        var cell =
+            document.getElementById(
+                "machine-oee-jc-item-v2"
+            );
+
+
+        if (cell) {
+            cell.textContent = card.item_name || "\u2014";
+        }
+
+
+        window.__oeeExternalCardV1 = card;
+
+
+        /*
+         * OEE_EXT_SEED_FETCHED_V1
+         *
+         * The row sync reads the page's own "currently fetched
+         * job card" and writes a dash when there is none. For
+         * an outside job card there never is, so it wrote a
+         * dash, the hold block wrote the name back, and each
+         * write woke the other: the visible flicker.
+         *
+         * Seeding that variable gives both the same answer, so
+         * neither has anything left to correct.
+         */
+        try {
+
+            machineOeeCurrentFetchedJcV1 = {
+                job_card_no: card.job_card_no,
+                item_name: card.item_name,
+                is_external: true
+            };
+
+        } catch (_) {}
+
+
+        try {
+
+            if (
+                typeof machineOeeLoadProcessChangeV1
+                === "function"
+                && window.__extProcLoadedForV1
+                    !== String(card.job_card_no || "")
+            ) {
+                window.__extProcLoadedForV1 =
+                    String(card.job_card_no || "");
+
+                machineOeeLoadProcessChangeV1(
+                    card.job_card_no,
+                    "current"
+                );
+            }
+
+        } catch (_) {}
+
+
+        document.getElementById("oee-ext-start-v1")
+            .addEventListener("click", function () {
+
+                var btn = this;
+
+                var err =
+                    document.getElementById("oee-ext-err-v1");
+
+
+                var tags =
+                    document.querySelectorAll(
+                        "#machine-oee-process-change-v1"
+                        + " .pc-tag-v1"
+                    );
+
+
+                var proc = "";
+
+
+                if (tags.length) {
+
+                    var t = tags[0];
+
+                    proc = String(
+                        (
+                            t.firstChild
+                            && t.firstChild.nodeValue
+                        )
+                        || t.textContent
+                        || ""
+                    ).replace(/[\u00d7x]\s*$/i, "").trim();
+                }
+
+
+                if (!proc) {
+                    err.textContent =
+                        "Select a process first.";
+                    return;
+                }
+
+
+                var shift =
+                    document.getElementById(
+                        "machine-oee-shift-v1"
+                    );
+
+
+                var shiftName =
+                    String((shift && shift.value) || "").trim();
+
+
+                if (!shiftName) {
+                    err.textContent = "Select the shift first.";
+                    return;
+                }
+
+
+                err.textContent = "";
+                btn.disabled = true;
+                btn.textContent = "Starting...";
+
+
+                fetch(
+                    "/api/oee-machine/external-jc/start-run",
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            machine_id: ctx.machine_id,
+                            job_card_no: card.job_card_no,
+                            process_name: proc,
+                            shift_name: shiftName,
+                            entry_date: String(document.getElementById('oee-ui-date-v58')?.value || '').trim(),
+                            operator_master_id:
+                                (
+                                    typeof
+                                    machineOeeActualOperatorIdV1
+                                    === "function"
+                                )
+                                    ? machineOeeActualOperatorIdV1()
+                                    : null
+                        })
+                    }
+                )
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+
+                    if (!j.success) {
+                        btn.disabled = false;
+                        btn.textContent =
+                            "Start on "
+                            + (ctx.machine_no || "machine");
+                        err.textContent =
+                            j.error || "Could not start.";
+                        return;
+                    }
+
+                    try {
+                        sessionStorage.setItem(
+                            "nmtg_oee_start_date_once_v1",
+                            JSON.stringify({
+                                machine_id: String(
+                                    (window.NMTG_MACHINE_OEE_CONTEXT || {}).machine_id || ""
+                                ),
+                                entry_date: String(
+                                    document.getElementById("oee-ui-date-v58")?.value || ""
+                                ).trim(),
+                                shift_name: shiftName
+                            })
+                        );
+                    } catch (_) {}
+                    window.location.reload();
+                })
+                .catch(function (e) {
+                    btn.disabled = false;
+                    btn.textContent =
+                        "Start on "
+                        + (ctx.machine_no || "machine");
+                    err.textContent = e.message;
+                });
+            });
+    }
+
+    window.__extRenderV1 = renderV1;
+
+
+    var lastTried = "";
+
+
+    function tryExternalV1() {
+
+        var jc = jcNowV1();
+
+
+        if (!jc || normalFoundV1()) {
+            return;
+        }
+
+
+        /* a run is active: nothing to fetch */
+        if (document.querySelector(".oee-ui-jc-details-v58")) {
+            return;
+        }
+
+
+        if (lastTried === jc) {
+            return;
+        }
+
+
+        lastTried = jc;
+
+
+        fetch(
+            "/api/oee-machine/external-jc/lookup?job_card_no="
+            + encodeURIComponent(jc)
+        )
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+
+            if (!j || !j.success || !j.card) {
+                return;
+            }
+
+
+            /* OEE_EXT_SINGLE_OPTIONS_V1
+               the renderer loads the process list itself,
+               once per job card */
+            renderV1(j.card, []);
+        })
+        .catch(function () {});
+    }
+
+
+    document.addEventListener(
+        "click",
+        function (ev) {
+
+            var t = ev.target;
+
+            if (
+                t
+                && t.closest
+                && t.closest("#machine-oee-fetch-btn")
+            ) {
+                lastTried = "";
+                [700, 1400, 2200].forEach(function (ms) {
+                    setTimeout(tryExternalV1, ms);
+                });
+            }
+        },
+        true
+    );
+
+
+    document.addEventListener(
+        "keydown",
+        function (ev) {
+
+            if (ev.key !== "Enter") {
+                return;
+            }
+
+            var t = ev.target;
+
+            if (t && t.id === "machine-oee-jc-input") {
+                lastTried = "";
+                [700, 1400, 2200].forEach(function (ms) {
+                    setTimeout(tryExternalV1, ms);
+                });
+            }
+        },
+        true
+    );
+
+})();
+
+
+/*
+ * OEE_EXTERNAL_JC_UI_V2
+ *
+ * The page already has a "not found in MES" state that asks
+ * for an item code from the physical copy. It renders after
+ * the fetch resolves, so the V1 panel was being drawn and then
+ * immediately overwritten.
+ *
+ * This watches for that state instead of racing it: when the
+ * job card turns out to be on the uploaded sheet, the panel is
+ * replaced. When it is not on the sheet, the page's own
+ * item-code flow is left exactly as it is.
+ */
+(function () {
+
+    if (window.__oeeExternalJcUiV2) {
+        return;
+    }
+
+    window.__oeeExternalJcUiV2 = true;
+
+
+    var busy = false;
+    var doneFor = "";
+
+
+    function hostV2() {
+        return document.getElementById(
+            "machine-oee-jc-result-v1"
+        );
+    }
+
+
+    function notFoundJcV2() {
+
+        var host = hostV2();
+
+        if (!host) {
+            return "";
+        }
+
+
+        /* already ours */
+        if (document.getElementById("oee-ext-jc-v1")) {
+            return "";
+        }
+
+
+        /*
+         * OEE_EXTERNAL_JC_DETECT_V2
+         *
+         * The page words this state more than one way, and the
+         * shorter wording carries no job card number, so the
+         * number is taken from what was actually fetched.
+         */
+        var text = String(host.textContent || "");
+
+
+        var isNotFound = (
+            text.indexOf("not in MES") >= 0
+            || text.indexOf("not found in MES") >= 0
+            || text.indexOf("Enter item code") >= 0
+        );
+
+
+        if (!isNotFound) {
+            return "";
+        }
+
+
+        var m = text.match(
+            /Job\s*Card\s+([A-Za-z0-9\-\/_]+)\s+not/i
+        );
+
+
+        if (m) {
+            return m[1];
+        }
+
+
+        if (window.__extJcCandidateV1) {
+            return String(window.__extJcCandidateV1).trim();
+        }
+
+
+        var box =
+            document.getElementById("machine-oee-jc-input");
+
+
+        return String((box && box.value) || "").trim();
+    }
+
+
+    function runV2() {
+
+        if (busy) {
+            return;
+        }
+
+
+        var jc = notFoundJcV2();
+
+
+        if (!jc || doneFor === jc) {
+            return;
+        }
+
+
+        busy = true;
+
+
+        fetch(
+            "/api/oee-machine/external-jc/lookup?job_card_no="
+            + encodeURIComponent(jc)
+        )
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+
+            if (!j || !j.success || !j.card) {
+                /* genuinely unknown: leave the page's own flow */
+                doneFor = jc;
+                busy = false;
+                return;
+            }
+
+
+            /* OEE_EXT_SINGLE_OPTIONS_V1 */
+            doneFor = jc;
+            busy = false;
+
+            if (typeof window.__extRenderV1 === "function") {
+                window.__extRenderV1(j.card, []);
+            }
+        })
+        .catch(function () {
+            busy = false;
+        });
+    }
+
+
+    var pending = null;
+
+
+    function scheduleV2() {
+
+        if (pending) {
+            return;
+        }
+
+        pending = setTimeout(
+            function () {
+                pending = null;
+                try {
+                    runV2();
+                } catch (_) {}
+            },
+            180
+        );
+    }
+
+
+    try {
+
+        new MutationObserver(scheduleV2)
+            .observe(
+                document.body,
+                { childList: true, subtree: true }
+            );
+
+    } catch (_) {}
+
+
+    /* a new fetch means a new chance */
+    document.addEventListener(
+        "click",
+        function (ev) {
+            var t = ev.target;
+            if (
+                t
+                && t.closest
+                && t.closest("#machine-oee-fetch-btn")
+            ) {
+                doneFor = "";
+
+                var jcBox =
+                    document.getElementById(
+                        "machine-oee-jc-input"
+                    );
+
+                var jcNow =
+                    String(
+                        (jcBox && jcBox.value) || ""
+                    ).trim();
+
+                if (jcNow) {
+                    window.__extJcCandidateV1 = jcNow;
+                }
+            }
+        },
+        true
+    );
+
+
+    [600, 1500, 2600].forEach(
+        function (ms) {
+            setTimeout(scheduleV2, ms);
+        }
+    );
+
+})();
+
+
+/*
+ * OEE_JC_AUTOFETCH_V1
+ *
+ * The operator types or scans the number and the details
+ * appear. No Enter, no Fetch button press.
+ *
+ * Fires once the box has been still for a moment, so a number
+ * being typed digit by digit is not fetched half-written, and
+ * never twice for the same value.
+ */
+(function () {
+
+    if (window.__oeeJcAutofetchV1) {
+        return;
+    }
+
+    window.__oeeJcAutofetchV1 = true;
+
+
+    var timer = null;
+    var lastSent = "";
+
+
+    function fireV1() {
+
+        var box =
+            document.getElementById("machine-oee-jc-input");
+
+
+        if (!box) {
+            return;
+        }
+
+
+        var jc = String(box.value || "").trim();
+
+
+        if (jc.length < 4 || jc === lastSent) {
+            return;
+        }
+
+
+        /* a run is active: the box is not in play */
+        if (document.querySelector(".oee-ui-jc-details-v58")) {
+            return;
+        }
+
+
+        lastSent = jc;
+        window.__extJcCandidateV1 = jc;
+
+
+        var btn =
+            document.getElementById("machine-oee-fetch-btn");
+
+
+        if (btn) {
+            btn.click();
+        }
+    }
+
+
+    document.addEventListener(
+        "input",
+        function (ev) {
+
+            var t = ev.target;
+
+            if (!t || t.id !== "machine-oee-jc-input") {
+                return;
+            }
+
+
+            if (timer) {
+                clearTimeout(timer);
+            }
+
+
+            timer = setTimeout(fireV1, 700);
+        },
+        true
+    );
+
+})();
+
+
+/*
+ * OEE_EXTERNAL_ITEM_HOLD_V1
+ *
+ * The row sync fills the Item cell from the normally fetched
+ * job card and writes a dash when there is none. An outside
+ * job card has no such record, so the name it rendered was
+ * being wiped a moment later.
+ *
+ * While an outside card is on screen, the cell is held to the
+ * name from the sheet.
+ */
+(function () {
+
+    if (window.__oeeExternalItemHoldV1) {
+        return;
+    }
+
+    window.__oeeExternalItemHoldV1 = true;
+
+
+    function runV1() {
+
+        var card = window.__oeeExternalCardV1;
+
+
+        if (!card || !card.item_name) {
+            return;
+        }
+
+
+        /* only while the outside card is showing */
+        if (!document.getElementById("oee-ext-jc-v1")) {
+            return;
+        }
+
+
+        var cell =
+            document.getElementById(
+                "machine-oee-jc-item-v2"
+            );
+
+
+        if (!cell) {
+            return;
+        }
+
+
+        var want = String(card.item_name).trim();
+
+
+        if (cell.textContent.trim() !== want) {
+            cell.textContent = want;
+        }
+    }
+
+
+    var pending = null;
+
+
+    function scheduleV1() {
+
+        if (pending) {
+            return;
+        }
+
+        pending = setTimeout(
+            function () {
+                pending = null;
+                try {
+                    runV1();
+                } catch (_) {}
+            },
+            120
+        );
+    }
+
+
+    try {
+
+        new MutationObserver(scheduleV1)
+            .observe(
+                document.body,
+                { childList: true, subtree: true }
+            );
+
+    } catch (_) {}
+
+
+    [300, 900, 1800].forEach(
+        function (ms) {
+            setTimeout(scheduleV1, ms);
+        }
+    );
+
+})();
+
+
+/*
+ * OEE_EXT_PRECHECK_V1
+ *
+ * The 404 came from asking JMS about a job card we already
+ * know is not in JMS. The outside-job-card list is small and
+ * changes once a fortnight, so it is loaded once per page and
+ * checked before the fetch goes out.
+ *
+ * A known outside job card renders straight from that list and
+ * never touches /api/quality_check/fetch, so there is no
+ * failed request to log. Anything else goes through the normal
+ * path untouched, and the not-found takeover still covers a
+ * sheet uploaded after this page was opened.
+ *
+ * Chosen over changing that endpoint's status code, because it
+ * is also called by two built Vue bundles whose handling of a
+ * 404 cannot be read from the minified output.
+ */
+(function () {
+
+    if (window.__oeeExtPrecheckV1) {
+        return;
+    }
+
+    window.__oeeExtPrecheckV1 = true;
+
+
+    var known = null;
+
+
+    function loadV1() {
+
+        fetch("/api/oee-machine/external-jc/list")
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+
+                known = {};
+
+                if (j && j.job_cards) {
+
+                    j.job_cards.forEach(function (row) {
+
+                        var key =
+                            String(
+                                row.job_card_no || ""
+                            ).trim();
+
+                        if (key) {
+                            known[key] = row;
+                        }
+                    });
+                }
+            })
+            .catch(function () {
+                known = {};
+            });
+    }
+
+
+    window.setTimeout(loadV1, 0);
+
+
+    function hookV1() {
+
+        var orig = window.machineOeeFetchJcV1;
+
+
+        if (
+            typeof orig !== "function"
+            || orig.__extPreV1 === true
+        ) {
+            return;
+        }
+
+
+        var wrapped = function () {
+
+            try {
+
+                var box =
+                    document.getElementById(
+                        "machine-oee-jc-input"
+                    );
+
+
+                var jc =
+                    String((box && box.value) || "").trim();
+
+
+                if (
+                    jc
+                    && known
+                    && Object.prototype.hasOwnProperty.call(
+                        known, jc
+                    )
+                    && typeof window.__extRenderV1
+                        === "function"
+                ) {
+
+                    window.__extRenderV1(known[jc], []);
+                    return;
+                }
+
+            } catch (_) {}
+
+
+            return orig.apply(this, arguments);
+        };
+
+
+        wrapped.__extPreV1 = true;
+
+        window.machineOeeFetchJcV1 = wrapped;
+    }
+
+
+    hookV1();
+    setTimeout(hookV1, 600);
+    setTimeout(hookV1, 1500);
+    setTimeout(hookV1, 3000);
+
+})();
+
+
+/*
+ * OEE_FETCH_DEDUPE_V1
+ *
+ * Three independent places ask for the same process options
+ * when a job card is fetched: the page's no-zone check, the
+ * page's process loader, and the route-visibility block. Each
+ * is legitimate on its own and none of them knows about the
+ * others, which is how one job card produced four identical
+ * requests and an item name that flickered while each
+ * response re-rendered the row.
+ *
+ * Guarding each caller separately is what produced the mess in
+ * the first place, so the de-duplication lives at the network
+ * layer instead: identical GETs to these read-only endpoints
+ * share one request for a few seconds.
+ *
+ * Read-only lookups only. Nothing that writes is touched.
+ */
+(function () {
+
+    if (window.__oeeFetchDedupeV1) {
+        return;
+    }
+
+    window.__oeeFetchDedupeV1 = true;
+
+
+    var SHARE = [
+        "/api/oee-machine/process-change-options",
+        "/api/oee-machine/external-jc/lookup",
+        "/api/oee-machine/external-jc/list"
+    ];
+
+
+    var TTL = 4000;
+
+    var cache = {};
+
+
+    var nativeFetch = window.fetch.bind(window);
+
+
+    function shareableV1(url, init) {
+
+        if (init && init.method
+            && String(init.method).toUpperCase() !== "GET") {
+            return false;
+        }
+
+
+        for (var i = 0; i < SHARE.length; i++) {
+            if (url.indexOf(SHARE[i]) >= 0) {
+                return true;
+            }
+        }
+
+
+        return false;
+    }
+
+
+    window.fetch = function (input, init) {
+
+        var url =
+            (typeof input === "string")
+                ? input
+                : (input && input.url) || "";
+
+
+        if (!shareableV1(url, init)) {
+            return nativeFetch(input, init);
+        }
+
+
+        var now = Date.now();
+        var hit = cache[url];
+
+
+        if (hit && (now - hit.at) < TTL) {
+            return hit.p.then(function (r) {
+                return r.clone();
+            });
+        }
+
+
+        var p = nativeFetch(input, init);
+
+
+        cache[url] = { at: now, p: p };
+
+
+        /* a failure must not be cached */
+        p.catch(function () {
+            if (cache[url] && cache[url].p === p) {
+                delete cache[url];
+            }
+        });
+
+
+        return p.then(function (r) {
+            return r.clone();
+        });
+    };
+
+})();
+
+/*
+ * OEE_EXT_NET_GUARD_V1
+ *
+ * OEE_EXT_PRECHECK_V1 only wraps machineOeeFetchJcV1, so the
+ * page-reload path (fetchDetailsV58) still asked JMS about a
+ * job card we already know is not in JMS, which is the 404 in
+ * the console and the dash in the Item box.
+ *
+ * The guard sits at the network layer instead, so every caller
+ * is covered whatever order they run in. A known outside job
+ * card is answered from the uploaded sheet in the same shape
+ * that endpoint returns. Anything else passes straight
+ * through.
+ */
+(function () {
+    if (window.__oeeExtNetGuardV1) { return; }
+    window.__oeeExtNetGuardV1 = true;
+
+    var TARGET = "/api/quality_check/fetch/";
+    var knownP = null;
+
+    function knownV1() {
+        if (!knownP) {
+            knownP = fetch("/api/oee-machine/external-jc/list")
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+                    var m = {};
+                    var rows = (j && j.job_cards) || [];
+                    rows.forEach(function (row) {
+                        var k =
+                            String(row.job_card_no || "").trim();
+                        if (k) { m[k] = row; }
+                    });
+                    return m;
+                })
+                .catch(function () { return {}; });
+        }
+        return knownP;
+    }
+
+    knownV1();
+
+    function bodyV1(jc, row) {
+        var qty = Number(row && row.qty) || 0;
+        return {
+            success: true,
+            job_card_no: jc,
+            is_external_jc: true,
+            items: [{
+                id: 0,
+                job_card_no: jc,
+                item_name:
+                    String((row && row.item_name) || "").trim(),
+                item_size:
+                    String((row && row.item_size) || "").trim(),
+                item_code: "",
+                job_card_qty: qty,
+                so_qty: qty,
+                pending_qty: qty,
+                actual_qty: 0,
+                rejected_qty: 0,
+                hold_qty: 0,
+                wip_status: "",
+                is_external_jc: true
+            }]
+        };
+    }
+
+    var nativeFetchExtV1 = window.fetch.bind(window);
+
+    window.fetch = function (input, init) {
+        var url =
+            (typeof input === "string")
+                ? input
+                : (input && input.url) || "";
+
+        if (url.indexOf(TARGET) < 0) {
+            return nativeFetchExtV1(input, init);
+        }
+
+        var jc = "";
+
+        try {
+            jc = decodeURIComponent(
+                url.split(TARGET)[1].split("?")[0]
+            ).trim();
+        } catch (_) { jc = ""; }
+
+        if (!jc) {
+            return nativeFetchExtV1(input, init);
+        }
+
+        return knownV1().then(function (map) {
+            if (
+                !Object.prototype.hasOwnProperty.call(map, jc)
+            ) {
+                return nativeFetchExtV1(input, init);
+            }
+            return new Response(
+                JSON.stringify(bodyV1(jc, map[jc])),
+                {
+                    status: 200,
+                    headers: {
+                        "Content-Type": "application/json"
+                    }
+                }
+            );
+        });
+    };
+})();
+
+/*
+ * OEE_ANYSTAGE_START_BTN_V1
+ *
+ * A job card whose material sits at another stage never gets a
+ * ready card, so it never gets a Start button. The fallback
+ * card drawn in the result host is wiped by a later render, so
+ * the button lives beside the Process / Setup row instead,
+ * which is stable, and appears only while the page itself is
+ * offering no Start and no run is active.
+ *
+ * These runs go to start-run-oee-only: they record the OEE
+ * entry and never touch traceability.
+ */
+(function () {
+    if (window.__oeeAnyStageStartV1) { return; }
+    window.__oeeAnyStageStartV1 = true;
+
+    var BTN_ID = "oee-anystage-start-v2";
+    var BAR_ID = "oee-anystage-start-bar-v2";
+
+    function ctxV1() {
+        return window.NMTG_MACHINE_OEE_CONTEXT || {};
+    }
+
+    function visibleV1(el) {
+        if (!el) { return false; }
+        var r = el.getBoundingClientRect();
+        return (r.width > 0 || r.height > 0);
+    }
+
+    function runActiveV1() {
+        return visibleV1(
+            document.getElementById(
+                "machine-oee-production-entry-v1"
+            )
+        );
+    }
+
+    function pageHasStartV1() {
+        var externalStart =
+            document.getElementById("oee-ext-start-v1");
+
+        if (visibleV1(externalStart)) {
+            return true;
+        }
+        var all =
+            document.querySelectorAll(".machine-start-btn-v1");
+        for (var i = 0; i < all.length; i++) {
+            if (all[i].id === BTN_ID) { continue; }
+            if (visibleV1(all[i])) { return true; }
+        }
+        return false;
+    }
+
+    function pickedV1() {
+        var tag =
+            document.querySelector(
+                "#machine-oee-process-select-v2 .pc-tag-v1"
+            )
+            || document.querySelector(
+                "#machine-oee-process-change-v1 .pc-tag-v1"
+            );
+
+        if (!tag) { return ""; }
+
+        return String(
+            (tag.firstChild && tag.firstChild.nodeValue)
+            || tag.textContent
+            || ""
+        ).replace(/[\u00d7x]\s*$/i, "").trim();
+    }
+
+    function jcV1() {
+        var box =
+            document.getElementById("machine-oee-jc-input");
+        return String((box && box.value) || "").trim();
+    }
+
+    function itemV1() {
+        var cell =
+            document.getElementById("machine-oee-jc-item-v2");
+        var v =
+            String((cell && cell.textContent) || "").trim();
+        return (v === "\u2014") ? "" : v;
+    }
+
+    function removeV1() {
+        var bar = document.getElementById(BAR_ID);
+        if (bar && bar.parentElement) {
+            bar.parentElement.removeChild(bar);
+        }
+    }
+
+    async function startV1(btn) {
+
+        var proc = pickedV1();
+
+        if (!proc) {
+            ERP.toast("Select a process first.", "warn");
+            return;
+        }
+
+        var shift =
+            document.getElementById("machine-oee-shift-v1");
+
+        var shiftName =
+            String((shift && shift.value) || "").trim();
+
+        if (!shiftName) {
+            ERP.toast("Please select Shift first.", "warn");
+            return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = "Starting...";
+
+        try {
+
+            var r =
+                await fetch(
+                    "/api/oee-machine/start-run-oee-only",
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            machine_id: ctxV1().machine_id,
+                            job_card_no: jcV1(),
+                            process_name: proc,
+                            shift_name: shiftName,
+                            entry_date: String(document.getElementById('oee-ui-date-v58')?.value || '').trim(),
+                            operator_master_id:
+                                (
+                                    typeof window
+                                        .machineOeeActualOperatorIdV1
+                                    === "function"
+                                        ? window
+                                            .machineOeeActualOperatorIdV1()
+                                        : null
+                                )
+                        })
+                    }
+                );
+
+            var o = await r.json();
+
+            if (!r.ok || o.success === false) {
+                throw new Error(
+                    o.error || "Unable to start Job Card."
+                );
+            }
+
+            try {
+                        sessionStorage.setItem(
+                            "nmtg_oee_start_date_once_v1",
+                            JSON.stringify({
+                                machine_id: String(
+                                    (window.NMTG_MACHINE_OEE_CONTEXT || {}).machine_id || ""
+                                ),
+                                entry_date: String(
+                                    document.getElementById("oee-ui-date-v58")?.value || ""
+                                ).trim(),
+                                shift_name: shiftName
+                            })
+                        );
+            } catch (_) {}
+            window.location.reload();
+
+        } catch (e) {
+
+            btn.disabled = false;
+            btn.textContent =
+                "Start on " + (ctxV1().machine_no || "machine");
+
+            ERP.toast(
+                e.message || "Unable to start Job Card.",
+                "error"
+            );
+        }
+    }
+
+    function syncV1() {
+
+        var row = document.querySelector(".jcrow-v2");
+
+        if (
+            !row
+            || runActiveV1()
+            || pageHasStartV1()
+            || !jcV1()
+            || !pickedV1()
+        ) {
+            removeV1();
+            return;
+        }
+
+        if (document.getElementById(BTN_ID)) { return; }
+
+        var bar = document.createElement("div");
+
+        bar.id = BAR_ID;
+        bar.style.cssText =
+            "display:flex;justify-content:flex-end;margin:10px 0 0 0;";
+
+        var btn = document.createElement("button");
+
+        btn.type = "button";
+        btn.id = BTN_ID;
+        btn.className = "machine-start-btn-v1";
+        btn.textContent =
+            "Start on " + (ctxV1().machine_no || "machine");
+
+        btn.addEventListener("click", function () {
+            startV1(btn);
+        });
+
+        bar.appendChild(btn);
+
+        if (row.parentElement) {
+            row.parentElement.insertBefore(bar, row.nextSibling);
+        }
+    }
+
+    var pend = null;
+
+    function scheduleV1() {
+        if (pend) { return; }
+        pend = setTimeout(function () {
+            pend = null;
+            try { syncV1(); } catch (_) {}
+        }, 150);
+    }
+
+    try {
+        new MutationObserver(scheduleV1).observe(
+            document.body,
+            { childList: true, subtree: true }
+        );
+    } catch (_) {}
+
+    document.addEventListener("click", scheduleV1, true);
+    document.addEventListener("change", scheduleV1, true);
+
+    [400, 1000, 2000].forEach(function (ms) {
+        setTimeout(scheduleV1, ms);
+    });
+})();

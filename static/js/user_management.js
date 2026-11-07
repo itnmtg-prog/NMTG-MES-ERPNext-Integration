@@ -315,7 +315,11 @@ function hideEditRole() {
 }
 
 function highlightRolePill(role) {
-  ["admin", "supervisor", "operator"].forEach(r => {
+  [
+    "admin", "plant_head", "supervisor", "operator", "purchase",
+    "ppc", "quality", "assembly", "packaging", "store", "sales",
+    "dispatch"
+  ].forEach(r => {
     document.getElementById(`role-pill-${r}`).classList.toggle("selected", r === role);
   });
 }

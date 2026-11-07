@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% set active_page = "raw_material_shortage" %}
+
+{% block title %}
+Material Planning | NMTG
+{% endblock %}
+
+
+{% block extra_head %}
+
+<link
+    rel="stylesheet"
+    href="{{ url_for('static', filename='vue/raw-material-shortage/app.css') }}?v={{ version }}"
+>
+
+{% endblock %}
+
+
+{% block content %}
+
+<div id="raw-material-shortage-vue-app"></div>
+
+{% endblock %}
+
+
+{% block extra_scripts %}
+
+<script
+    type="module"
+    src="{{ url_for('static', filename='vue/raw-material-shortage/app.js') }}?v={{ version }}"
+></script>
+
+{% endblock %}

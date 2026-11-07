@@ -43,6 +43,30 @@ from db import get_connection
 oee_machine_summary_bp = Blueprint("oee_machine_summary", __name__)
 
 
+# FASTAPI_CTX_BRIDGE_V1
+# The helpers below read the session and the query string. Under Flask
+# that is flask.session and flask.request.args. Under FastAPI the router
+# sets jms_ctx to (session_dict, query_dict) first, and the very same
+# helpers work with no second copy of the logic.
+import contextvars
+
+jms_ctx = contextvars.ContextVar("jms_ctx", default=None)
+
+
+def _sess():
+    ctx = jms_ctx.get()
+    if ctx is not None:
+        return ctx[0]
+    return session
+
+
+def _args():
+    ctx = jms_ctx.get()
+    if ctx is not None:
+        return ctx[1]
+    return request.args
+
+
 # ============================================================
 # HELPERS
 # ============================================================
@@ -79,7 +103,7 @@ def _pct(x):
 
 
 def _access_role():
-    role = (session.get("role") or "").strip().lower()
+    role = (_sess().get("role") or "").strip().lower()
     if role not in (
         "admin",
         "supervisor",
@@ -131,8 +155,8 @@ def _resolve_preset(preset):
 
 def _parse_dates():
     fmt = "%Y-%m-%d"
-    fd_s = (request.args.get("from_date") or "").strip()
-    td_s = (request.args.get("to_date")   or "").strip()
+    fd_s = (_args().get("from_date") or "").strip()
+    td_s = (_args().get("to_date")   or "").strip()
 
     fd = td = None
     try:
@@ -147,7 +171,7 @@ def _parse_dates():
         td = None
 
     if not fd and not td:
-        p_fd, p_td = _resolve_preset(request.args.get("preset"))
+        p_fd, p_td = _resolve_preset(_args().get("preset"))
         if p_fd:
             fd, td = p_fd, p_td
 
@@ -157,8 +181,11 @@ def _parse_dates():
         fd = td
 
     if not fd or not td:
+        # OEE_SUMMARY_TODAY_DEFAULT_V1
+        # The page lands on TODAY. Month-to-date was the old
+        # default. Presets and custom dates still override this.
         t = _today()
-        fd = t.replace(day=1)
+        fd = t
         td = t
 
     if fd > td:
@@ -167,10 +194,68 @@ def _parse_dates():
     return fd, td
 
 
-def _optional_filters():
-    zone = (request.args.get("zone") or "").strip() or None
+# OEE_SUMMARY_ZONE_SCOPE_V2
+# A shared zone login (zonea .. zonee) is a workstation account
+# that belongs to exactly one zone. The OEE Summary page OPENS on
+# that zone. It is a default only. Every zone stays selectable and
+# readable, for every login.
+#
+# Returns the zone for the current session, or None for admin,
+# plant head, supervisor and any login not bound to a zone.
+def _session_zone():
+    user_id = _sess().get("user_id")
 
-    mid_s = (request.args.get("machine_id") or "").strip()
+    if not user_id:
+        return None
+
+    conn = None
+    cur = None
+
+    try:
+        conn = get_connection()
+        cur = conn.cursor(dictionary=True)
+
+        cur.execute(
+            """
+            SELECT UPPER(TRIM(zone)) AS zone
+            FROM oee_zone_logins
+            WHERE user_id = %s
+              AND is_active = 1
+              AND zone IS NOT NULL
+              AND TRIM(zone) <> ''
+            LIMIT 1
+            """,
+            (user_id,),
+        )
+
+        row = cur.fetchone() or {}
+
+    except Exception:
+        # The zone default is a convenience, never a reason to fail
+        # the page. Fall back to no default at all.
+        return None
+
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+
+    zone = str(row.get("zone") or "").strip()
+
+    return zone or None
+
+
+def _optional_filters():
+    zone = (_args().get("zone") or "").strip() or None
+
+    # OEE_SUMMARY_ZONE_SCOPE_V2
+    # No override here. The login's own zone reaches this function
+    # as an ordinary ?zone= value, because the page pre-selects it
+    # in the dropdown. Choosing All sends no zone and must keep
+    # meaning every zone, so the request is taken as it comes.
+
+    mid_s = (_args().get("machine_id") or "").strip()
     machine_id = None
     if mid_s:
         try:
@@ -178,7 +263,7 @@ def _optional_filters():
         except ValueError:
             machine_id = None
 
-    oid_s = (request.args.get("operator_master_id") or "").strip()
+    oid_s = (_args().get("operator_master_id") or "").strip()
     operator_master_id = None
     if oid_s:
         try:
@@ -265,16 +350,17 @@ def _oee_from_sums(planned, ar_loss, pr_loss, run, ok, rej, hold, target_qty=Non
 # PAGE ROUTE
 # ============================================================
 
+# OEE_SUMMARY_OLD_PAGE_RETIRED_V1
+# The original HTML page is retired. Every visitor is sent to the Vue
+# page, so bookmarks and the sidebar link keep working.
 @oee_machine_summary_bp.route("/oee-machine-summary")
 def oee_machine_summary_page():
     role = (session.get("role") or "").strip().lower()
     if role not in ("admin", "supervisor", "operator", "plant_head"):
         return redirect(url_for("auth.login"))
 
-    return render_template(
-        "oee_machine_summary.html",
-        active_page="oee_machine_summary",
-        can_export=_can_export(role),
+    return redirect(
+        url_for("oee_machine_summary.oee_machine_summary_page_vue_v1")
     )
 
 
@@ -282,8 +368,7 @@ def oee_machine_summary_page():
 # API — FILTER DROPDOWNS
 # ============================================================
 
-@oee_machine_summary_bp.route("/api/oee-machine-summary/filters")
-def api_oee_machine_summary_filters():
+def filters_core_v1():
     try:
         _access_role()
 
@@ -301,6 +386,12 @@ def api_oee_machine_summary_filters():
             """
         )
         zones = [r["zone"] for r in cur.fetchall()]
+
+        # OEE_SUMMARY_ZONE_SCOPE_V2
+        # Every zone is returned to every login. The session's own
+        # zone travels separately as zone_default, and the page only
+        # pre-selects it.
+        zone_default = _session_zone()
 
         cur.execute(
             """
@@ -325,17 +416,21 @@ def api_oee_machine_summary_filters():
         cur.close()
         conn.close()
 
-        return _jsonify({
+        return ({
             "zones":     zones,
             "machines":  machines,
             "operators": operators,
-        })
+
+            # OEE_SUMMARY_ZONE_SCOPE_V2
+            # Empty string for every login that is not zone bound.
+            "zone_default": zone_default or "",
+        }, 200)
 
     except PermissionError as exc:
-        return _jsonify({"error": str(exc)}, 403)
+        return ({"error": str(exc)}, 403)
     except Exception as exc:
         import traceback
-        return _jsonify({"error": str(exc), "trace": traceback.format_exc()}, 500)
+        return ({"error": str(exc), "trace": traceback.format_exc()}, 500)
 
 
 # ============================================================
@@ -1191,416 +1286,9 @@ def _exp_ratio(v):
 
 # --------- endpoint --------------------------------------------------
 
-@oee_machine_summary_bp.route("/api/oee-machine-summary/export-excel")
-def api_oee_machine_summary_export_excel():
-    try:
-        role = _access_role()
-        if not _can_export(role):
-            return _jsonify(
-                {"error": "Excel export is only available to Admin and Supervisor."},
-                403,
-            )
-
-        fd, td = _parse_dates()
-        mid_s = (request.args.get("machine_id") or "").strip()
-        if not mid_s:
-            return _jsonify({"error": "machine_id is required"}, 400)
-        try:
-            machine_id = int(mid_s)
-        except ValueError:
-            return _jsonify({"error": "machine_id must be an integer"}, 400)
-
-        conn = get_connection()
-        cur  = conn.cursor(dictionary=True)
-
-        # ---- machine info ----
-        cur.execute(
-            """
-            SELECT id, machine_no, machine_name, machine_category, zone
-            FROM oee_machines
-            WHERE id = %s
-            LIMIT 1
-            """,
-            (machine_id,),
-        )
-        machine = cur.fetchone()
-        if not machine:
-            cur.close(); conn.close()
-            return _jsonify({"error": "Machine not found."}, 404)
-
-        # ---- loss types (Gujarati names for row 2, columns AH..BH) ----
-        cur.execute(
-            """
-            SELECT loss_code, loss_name
-            FROM oee_loss_types
-            """
-        )
-        loss_name_by_code = {r["loss_code"]: r["loss_name"] for r in cur.fetchall()}
-
-        # ---- entries ----
-        cur.execute(
-            """
-            SELECT
-                id, entry_date, shift_name,
-                machine_no, machine_name, zone,
-                operator_employee_no, operator_name,
-                job_card_no, item_name, process_name,
-                cycle_minutes, cycle_seconds,
-                load_unload_minutes, load_unload_seconds,
-                ok_qty, rejected_qty, hold_qty,
-                start_time, end_time,
-                planned_minutes, run_minutes, total_loss_minutes,
-                ideal_cycle_minutes, target_qty, total_qty, plan_vs_actual,
-                detailed_qr_ratio, detailed_ar_ratio,
-                detailed_pr_ratio, detailed_oee_ratio,
-                remarks,
-                available_time_minutes, ar_loss_minutes, utilization_minutes,
-                pr_loss_minutes, after_pr_minutes
-            FROM oee_entries
-            WHERE record_status = 'active'
-              AND machine_id = %s
-              AND entry_date BETWEEN %s AND %s
-              AND activity_type IS NULL
-            ORDER BY entry_date, shift_name, start_time, id
-            """,
-            (machine_id, str(fd), str(td)),
-        )
-        entries = cur.fetchall()
-
-        # ---- losses per entry (pivot to A1..A27 dict) ----
-        entry_ids = [e["id"] for e in entries]
-        losses_by_entry = {eid: {c: 0.0 for c in _ALL_LOSS_CODES} for eid in entry_ids}
-
-        if entry_ids:
-            placeholders = ",".join(["%s"] * len(entry_ids))
-            cur.execute(
-                f"""
-                SELECT oee_entry_id, loss_code_snapshot, loss_minutes
-                FROM oee_entry_losses
-                WHERE oee_entry_id IN ({placeholders})
-                """,
-                entry_ids,
-            )
-            for lr in cur.fetchall():
-                eid  = lr["oee_entry_id"]
-                code = str(lr["loss_code_snapshot"] or "").strip().upper()
-                if eid in losses_by_entry and code in losses_by_entry[eid]:
-                    try:
-                        losses_by_entry[eid][code] += float(lr["loss_minutes"] or 0)
-                    except (TypeError, ValueError):
-                        pass
-
-        cur.close()
-        conn.close()
-
-        # ============================================================
-        # Build workbook
-        # ============================================================
-        wb = Workbook()
-        ws = wb.active
-        sheet_title = f" {machine['machine_no']}-{machine['machine_name']}"[:31]
-        ws.title = sheet_title
-
-        # ---- row 1: A1..A27 codes in AH1..BH1 ----
-        col_start_loss = len(_EXP_BASE_HEADERS) + 1   # 34 (AH)
-        for i, code in enumerate(_ALL_LOSS_CODES):
-            cell = ws.cell(row=1, column=col_start_loss + i, value=code)
-            cell.font      = _EXP_HEADER_FONT
-            cell.fill      = _EXP_LOSS_FILL
-            cell.alignment = _EXP_CENTER
-            cell.border    = _EXP_BORDER
-
-        # ---- row 2: full header row ----
-        # base 1..33
-        for i, (label, width) in enumerate(_EXP_BASE_HEADERS, start=1):
-            cell = ws.cell(row=2, column=i, value=label)
-            cell.font      = _EXP_HEADER_FONT
-            cell.fill      = _EXP_HEADER_FILL
-            cell.alignment = _EXP_CENTER
-            cell.border    = _EXP_BORDER
-            ws.column_dimensions[get_column_letter(i)].width = width
-
-        # loss column headers (Gujarati names) 34..60
-        for i, code in enumerate(_ALL_LOSS_CODES):
-            col = col_start_loss + i
-            gujarati = loss_name_by_code.get(code, code)
-            cell = ws.cell(row=2, column=col, value=gujarati)
-            cell.font      = Font(name="Arial", size=9, bold=True, color="FFFFFF")
-            cell.fill      = _EXP_LOSS_FILL
-            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-            cell.border    = _EXP_BORDER
-            ws.column_dimensions[get_column_letter(col)].width = 14
-
-        # summary block 61..69
-        col_start_summary = col_start_loss + len(_ALL_LOSS_CODES)   # 61 (BI)
-        for i, (label, width) in enumerate(_EXP_SUMMARY_HEADERS):
-            col = col_start_summary + i
-            cell = ws.cell(row=2, column=col, value=label)
-            cell.font      = _EXP_HEADER_FONT
-            cell.fill      = _EXP_SUMMARY_FILL
-            cell.alignment = _EXP_CENTER
-            cell.border    = _EXP_BORDER
-            ws.column_dimensions[get_column_letter(col)].width = width
-
-        ws.row_dimensions[1].height = 22
-        ws.row_dimensions[2].height = 72
-        ws.freeze_panes = "A3"
-
-        # ---- data rows starting at row 3 ----
-        for r_idx, e in enumerate(entries, start=3):
-            cycle_time_v      = _exp_minsec_to_time(e["cycle_minutes"], e["cycle_seconds"])
-            load_time_v       = _exp_minsec_to_time(e["load_unload_minutes"], e["load_unload_seconds"])
-            start_time_v      = _exp_time_value(e["start_time"])
-            end_time_v        = _exp_time_value(e["end_time"])
-
-            has_any_loss = any(
-                (losses_by_entry.get(e["id"], {}).get(c) or 0) > 0
-                for c in _ALL_LOSS_CODES
-            )
-            loss_reason = "Detailed Loss Entered" if has_any_loss else ""
-            status_val  = "Completed" if int(e["ok_qty"] or 0) > 0 else "Pending"
-
-            base_values = [
-                e["entry_date"],
-                _exp_shift_to_display(e["shift_name"]),
-                e["machine_no"],
-                e["machine_name"],
-                "",                                          # Zone Supervisor (not stored)
-                e["operator_employee_no"] or "",
-                e["operator_name"] or "",
-                e["job_card_no"] or "",
-                "",                                          # Model
-                "",                                          # Size
-                "",                                          # Parts
-                e["process_name"] or "",
-                cycle_time_v,
-                load_time_v,
-                int(e["ok_qty"] or 0),
-                int(e["rejected_qty"] or 0),
-                int(e["hold_qty"] or 0),
-                start_time_v,
-                end_time_v,
-                float(e["planned_minutes"] or 0),
-                float(e["run_minutes"] or 0) if e["run_minutes"] is not None else None,
-                float(e["total_loss_minutes"] or 0),
-                float(e["ideal_cycle_minutes"] or 0),
-                float(e["target_qty"] or 0) if e["target_qty"] is not None else None,
-                int(e["total_qty"] or 0),
-                _exp_ratio(e["plan_vs_actual"]),
-                _exp_ratio(e["detailed_qr_ratio"]),
-                _exp_ratio(e["detailed_ar_ratio"]),
-                _exp_ratio(e["detailed_pr_ratio"]),
-                _exp_ratio(e["detailed_oee_ratio"]),
-                loss_reason,
-                e["remarks"] or "",
-                status_val,
-            ]
-            for c_idx, val in enumerate(base_values, start=1):
-                cell = ws.cell(row=r_idx, column=c_idx, value=val)
-                cell.font = _EXP_BODY_FONT
-                cell.border = _EXP_BORDER
-
-            # cell number formats for the base block
-            ws.cell(row=r_idx, column=1).number_format  = "yyyy-mm-dd"
-            ws.cell(row=r_idx, column=13).number_format = "hh:mm:ss"    # cycle
-            ws.cell(row=r_idx, column=14).number_format = "hh:mm:ss"    # load
-            ws.cell(row=r_idx, column=18).number_format = "hh:mm"       # start
-            ws.cell(row=r_idx, column=19).number_format = "hh:mm"       # end
-            ws.cell(row=r_idx, column=20).number_format = "0.00"        # planned
-            ws.cell(row=r_idx, column=21).number_format = "0.00"        # run
-            ws.cell(row=r_idx, column=22).number_format = "0.00"        # loss
-            ws.cell(row=r_idx, column=23).number_format = "0.0000"      # ideal ct
-            ws.cell(row=r_idx, column=24).number_format = "0.00"        # target qty
-            for pct_col in (26, 27, 28, 29, 30):
-                ws.cell(row=r_idx, column=pct_col).number_format = "0.00%"
-
-            # losses A1..A27
-            e_losses = losses_by_entry.get(e["id"], {})
-            for i, code in enumerate(_ALL_LOSS_CODES):
-                col   = col_start_loss + i
-                value = e_losses.get(code, 0.0)
-                cell  = ws.cell(row=r_idx, column=col, value=value if value else None)
-                cell.font   = _EXP_BODY_FONT
-                cell.border = _EXP_BORDER
-                cell.number_format = "0.00"
-
-            # summary block BI..BQ
-            summary_vals = [
-                float(e["available_time_minutes"] or 0),
-                float(e["ar_loss_minutes"] or 0),
-                float(e["utilization_minutes"] or 0),
-                float(e["pr_loss_minutes"] or 0),
-                float(e["after_pr_minutes"] or 0),
-                _exp_ratio(e["detailed_ar_ratio"]),
-                _exp_ratio(e["detailed_pr_ratio"]),
-                _exp_ratio(e["detailed_qr_ratio"]),
-                _exp_ratio(e["detailed_oee_ratio"]),
-            ]
-            for i, val in enumerate(summary_vals):
-                col  = col_start_summary + i
-                cell = ws.cell(row=r_idx, column=col, value=val)
-                cell.font   = _EXP_BODY_FONT
-                cell.border = _EXP_BORDER
-                cell.number_format = "0.00" if i < 5 else "0.00%"
-
-        # ============================================================
-        # Activity rows (Tool Room / Development) — appended below
-        # ============================================================
-        conn2 = get_connection()
-        cur2  = conn2.cursor(dictionary=True)
-        cur2.execute(
-            """
-            SELECT
-                id, entry_date, shift_name,
-                machine_no, machine_name, zone,
-                operator_employee_no, operator_name,
-                item_name, activity_type,
-                start_time, end_time,
-                planned_minutes, ar_loss_minutes,
-                utilization_minutes, total_loss_minutes,
-                remarks
-            FROM oee_entries
-            WHERE record_status = 'active'
-              AND machine_id = %s
-              AND entry_date BETWEEN %s AND %s
-              AND activity_type IS NOT NULL
-            ORDER BY entry_date, shift_name, start_time, id
-            """,
-            (machine_id, str(fd), str(td)),
-        )
-        activity_entries = cur2.fetchall()
-
-        # activity-losses pivot
-        act_ids = [a['id'] for a in activity_entries]
-        act_losses = {aid: {c: 0.0 for c in _ALL_LOSS_CODES} for aid in act_ids}
-        if act_ids:
-            ph = ','.join(['%s'] * len(act_ids))
-            cur2.execute(
-                f"SELECT oee_entry_id, loss_code_snapshot, loss_minutes "
-                f"FROM oee_entry_losses WHERE oee_entry_id IN ({ph})",
-                act_ids,
-            )
-            for lr in cur2.fetchall():
-                aid  = lr['oee_entry_id']
-                code = str(lr['loss_code_snapshot'] or '').strip().upper()
-                if aid in act_losses and code in act_losses[aid]:
-                    try:
-                        act_losses[aid][code] += float(lr['loss_minutes'] or 0)
-                    except (TypeError, ValueError):
-                        pass
-        cur2.close(); conn2.close()
-
-        # write section header row + activity rows
-        if activity_entries:
-            sep_row = ws.max_row + 2
-            hdr_cell = ws.cell(row=sep_row, column=1, value='ACTIVITIES (Tool Room / Development)')
-            hdr_cell.font = Font(name='Arial', size=11, bold=True, color='FFFFFF')
-            hdr_cell.fill = PatternFill('solid', fgColor='C0504D')
-            hdr_cell.alignment = _EXP_LEFT
-            ws.merge_cells(start_row=sep_row, start_column=1, end_row=sep_row, end_column=12)
-
-            data_row = sep_row + 1
-            for a in activity_entries:
-                cycle_time_v = _exp_minsec_to_time(0, 0)
-                load_time_v  = _exp_minsec_to_time(0, 0)
-                start_time_v = _exp_time_value(a['start_time'])
-                end_time_v   = _exp_time_value(a['end_time'])
-                planned      = float(a['planned_minutes'] or 0)
-                ar_loss      = float(a['ar_loss_minutes'] or 0)
-                total_loss   = float(a['total_loss_minutes'] or 0)
-                util         = float(a['utilization_minutes'] or 0)
-                ar_ratio     = (util / planned) if planned > 0 else 0.0
-
-                base_values = [
-                    a['entry_date'],
-                    _exp_shift_to_display(a['shift_name']),
-                    a['machine_no'],
-                    a['machine_name'],
-                    '',
-                    a['operator_employee_no'] or '',
-                    a['operator_name'] or '',
-                    '',
-                    a['activity_type'] or '',
-                    '',
-                    '',
-                    a['item_name'] or '',
-                    None,
-                    None,
-                    0, 0, 0,
-                    start_time_v,
-                    end_time_v,
-                    planned,
-                    None,
-                    total_loss,
-                    None,
-                    None,
-                    0,
-                    None,
-                    None,
-                    ar_ratio,
-                    None,
-                    None,
-                    'Detailed Loss Entered' if total_loss > 0 else '',
-                    a['remarks'] or '',
-                    'Completed',
-                ]
-                for c_idx, val in enumerate(base_values, start=1):
-                    cell = ws.cell(row=data_row, column=c_idx, value=val)
-                    cell.font = _EXP_BODY_FONT
-                    cell.border = _EXP_BORDER
-                ws.cell(row=data_row, column=1).number_format  = 'yyyy-mm-dd'
-                ws.cell(row=data_row, column=18).number_format = 'hh:mm'
-                ws.cell(row=data_row, column=19).number_format = 'hh:mm'
-                ws.cell(row=data_row, column=20).number_format = '0.00'
-                ws.cell(row=data_row, column=22).number_format = '0.00'
-                ws.cell(row=data_row, column=28).number_format = '0.00%'
-
-                # A1..A27 losses
-                e_losses = act_losses.get(a['id'], {})
-                col_start_loss = len(_EXP_BASE_HEADERS) + 1
-                for i, code in enumerate(_ALL_LOSS_CODES):
-                    col   = col_start_loss + i
-                    value = e_losses.get(code, 0.0)
-                    cell  = ws.cell(row=data_row, column=col, value=value if value else None)
-                    cell.font   = _EXP_BODY_FONT
-                    cell.border = _EXP_BORDER
-                    cell.number_format = '0.00'
-
-                # summary block: only AR applies
-                col_start_summary = col_start_loss + len(_ALL_LOSS_CODES)
-                summary_vals = [planned, ar_loss, util, 0.0, util, ar_ratio, 0.0, 0.0, ar_ratio]
-                for i, val in enumerate(summary_vals):
-                    col  = col_start_summary + i
-                    cell = ws.cell(row=data_row, column=col, value=val)
-                    cell.font   = _EXP_BODY_FONT
-                    cell.border = _EXP_BORDER
-                    cell.number_format = '0.00' if i < 5 else '0.00%'
-                data_row += 1
-
-        # ---- serialize to bytes and return ----
-        buf = io.BytesIO()
-        wb.save(buf)
-        buf.seek(0)
-
-        zone_prefix = (machine.get("zone") or "").strip()
-        filename    = (
-            f"{zone_prefix + ' ' if zone_prefix else ''}"
-            f"{machine['machine_no']} {machine['machine_name']}"
-            f" {fd}_to_{td}.xlsx"
-        ).replace("/", "_")
-
-        return send_file(
-            buf,
-            as_attachment=True,
-            download_name=filename,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-
-    except PermissionError as exc:
-        return _jsonify({"error": str(exc)}, 403)
-    except Exception as exc:
-        import traceback
-        return _jsonify({"error": str(exc), "trace": traceback.format_exc()}, 500)
+# OEE_EXPORT_EXCEL_REMOVED_V1
+# Per-machine export retired. The Export Summary workbook carries the
+# Daily, Job Card wise and DPR sheets instead.
 
 
 # =========================================================================
@@ -1614,22 +1302,17 @@ def api_oee_machine_summary_export_excel():
 # AUTO_OEE_ENTRY_CAN_EDIT_HELPERS_V1
 def _oee_entry_can_edit_flat(row):
     """Row-level can_edit for OEE Summary sessions list."""
-    from flask import session as _session
     from datetime import datetime
-    role = str(_session.get("role") or "").strip().lower()
-    user_id = _session.get("user_id")
-    if role in ("supervisor", "admin", "plant_head"):
+    role = str(_sess().get("role") or "").strip().lower()
+    # OEE_ENTRY_ROLE_GATES_V2 - plant head only, plus owning operator.
+    if role in ("plant_head", "admin"):
         return True
     if role != "operator":
         return False
-    op_uid = row.get("operator_user_id")
-    if not user_id or not op_uid:
-        return False
-    try:
-        if int(user_id) != int(op_uid):
-            return False
-    except (TypeError, ValueError):
-        return False
+    # OEE_ENTRY_OPERATOR_IDENTITY_V1
+    # Shared zone login cannot identify the human, so the Edit
+    # button shows for any operator inside the 24h window and
+    # ownership is proved by the name/code at save time.
     created = row.get("created_at")
     if created is None:
         return False
@@ -1643,14 +1326,12 @@ def _oee_entry_can_edit_flat(row):
 
 
 def _oee_entry_can_delete_flat():
-    """Only supervisor/admin can delete."""
-    from flask import session as _session
-    role = str(_session.get("role") or "").strip().lower()
-    return role in ("supervisor", "admin")
+    """OEE_ENTRY_ROLE_GATES_V2 - only plant head can delete."""
+    role = str(_sess().get("role") or "").strip().lower()
+    return role in ("plant_head", "admin")
 
 
-@oee_machine_summary_bp.route("/api/oee-machine-summary/flat")
-def api_oee_machine_summary_flat_v129():
+def flat_core_v1():
     try:
         _access_role()
 
@@ -1685,10 +1366,18 @@ def api_oee_machine_summary_flat_v129():
             "  e.target_qty, e.plan_vs_actual, e.formula_profile, "
             "  e.detailed_ar_ratio AS ar, e.detailed_pr_ratio AS pr, "
             "  e.detailed_qr_ratio AS qr, e.detailed_oee_ratio AS oee, "
-            "  e.created_at "
+            # OEE_FLAT_SIZE_V1
+            "  e.created_at, "
+            "  (SELECT jci.size FROM job_card_items jci "
+            "    WHERE jci.job_card_no "
+            "        = (e.job_card_no COLLATE utf8mb4_0900_ai_ci) "
+            "      AND jci.item_name "
+            "        = (e.item_name COLLATE utf8mb4_0900_ai_ci) "
+            "    LIMIT 1) AS jc_size "
             "FROM oee_entries e "
             "WHERE " + " AND ".join(w) + " "
-            "ORDER BY e.entry_date DESC, e.shift_name, e.start_time, e.id",
+            # OEE_FLAT_ORDER_V2  machine, then the order the machine ran them
+            "ORDER BY e.entry_date DESC, e.machine_no, e.start_time, e.id",
             p,
         )
         raw_sessions = cur.fetchall() or []
@@ -1998,6 +1687,7 @@ def api_oee_machine_summary_flat_v129():
                 "employee_no":         r["operator_employee_no"] or "",
                 "job_card_no":         r["job_card_no"] or "",
                 "item_name":           r["item_name"] or "",
+                "size":                r.get("jc_size") or "",
                 "process_name":        r["process_name"] or "",
                 "cycle_minutes":       _int(r["cycle_minutes"]),
                 "cycle_seconds":       _int(r["cycle_seconds"]),
@@ -2152,7 +1842,7 @@ def api_oee_machine_summary_flat_v129():
                     t["remark"] or "",
             })
 
-        return _jsonify({
+        return ({
             "period":    {"from_date": str(fd), "to_date": str(td)},
             "totals": {
                 "session_count":     len(sessions),
@@ -2168,12 +1858,608 @@ def api_oee_machine_summary_flat_v129():
             "activities":   activities,
             "tool_entries": tool_entries,
             "top_losses":   top,
-        })
+        }, 200)
 
     except PermissionError as exc:
-        return _jsonify({"error": str(exc)}, 403)
+        return ({"error": str(exc)}, 403)
     except Exception as exc:
         import traceback
-        return _jsonify({"error": str(exc), "trace": traceback.format_exc()}, 500)
+        return ({"error": str(exc), "trace": traceback.format_exc()}, 500)
 
 # OEE_MACHINE_SUMMARY_FLAT_API_V129_END
+
+
+# OEE_SUMMARY_MULTI_EXPORT_V1
+# Daily / Operator wise / Machine wise / Zone wise workbook.
+# The per-machine reference-layout export above is untouched.
+def export_summary_core_v1():
+    try:
+        role = _access_role()
+
+        if not _can_export(role):
+            return (
+                {"error": "Excel export is only available to Admin and Supervisor."},
+                403,
+            )
+
+        fd, td = _parse_dates()
+        zone, machine_id, operator_master_id = _optional_filters()
+        shift = (_args().get("shift") or "").strip() or None
+
+        where = [
+            "e.record_status = 'active'",
+            "e.activity_type IS NULL",
+            "e.entry_date BETWEEN %s AND %s",
+        ]
+        params = [str(fd), str(td)]
+
+        if zone:
+            where.append("e.zone = %s")
+            params.append(zone)
+        if machine_id:
+            where.append("e.machine_id = %s")
+            params.append(machine_id)
+        if operator_master_id:
+            where.append("e.operator_master_id = %s")
+            params.append(operator_master_id)
+        if shift:
+            where.append("TRIM(e.shift_name) = %s")
+            params.append(shift)
+
+        # OEE_EXPORT_ENTRY_IDS_V1
+        ids_raw = (_args().get("entry_ids") or "").strip()
+        if ids_raw:
+            ids = []
+            for part in ids_raw.split(","):
+                part = part.strip()
+                if part.isdigit():
+                    ids.append(int(part))
+            ids = ids[:2000]
+            if ids:
+                where.append("e.id IN (" + ",".join(["%s"] * len(ids)) + ")")
+                params.extend(ids)
+
+        w = " AND ".join(where)
+
+        sums = (
+            "COUNT(e.id) AS entry_count, "
+            "COUNT(DISTINCT e.job_card_no) AS job_count, "
+            "COALESCE(SUM(e.ok_qty), 0) AS ok_qty, "
+            "COALESCE(SUM(e.rejected_qty), 0) AS rejected_qty, "
+            "COALESCE(SUM(e.hold_qty), 0) AS hold_qty, "
+            "COALESCE(SUM(e.planned_minutes), 0) AS planned_min, "
+            "COALESCE(SUM(e.run_minutes), 0) AS run_min, "
+            "COALESCE(SUM(e.ar_loss_minutes), 0) AS ar_loss_min, "
+            "COALESCE(SUM(e.pr_loss_minutes), 0) AS pr_loss_min, "
+            "COALESCE(SUM(e.target_qty), 0) AS target_qty"
+        )
+
+        conn = get_connection()
+        cur = conn.cursor(dictionary=True)
+
+        cur.execute(
+            f"SELECT e.entry_date AS k1, "
+            f"COALESCE(GROUP_CONCAT(DISTINCT TRIM(e.shift_name) ORDER BY TRIM(e.shift_name) SEPARATOR ', '), '') AS k2, "
+            f"{sums} FROM oee_entries e WHERE {w} "
+            f"GROUP BY k1 ORDER BY k1",
+            list(params),
+        )
+        rows_daily = cur.fetchall()
+
+        # OEE_SUMMARY_JC_SHEET_V2
+        # Job Card sheet uses the reference OEE report layout, one row per
+        # entry, ordered by job card. Same filters as the other sheets.
+        cur.execute("SELECT loss_code, loss_name FROM oee_loss_types")
+        jc_loss_names = {r["loss_code"]: r["loss_name"] for r in cur.fetchall()}
+
+        cur.execute(
+            f"""
+            SELECT
+                e.id, e.entry_date, e.shift_name,
+                e.machine_no, e.machine_name, e.zone,
+                e.operator_employee_no, e.operator_name,
+                e.job_card_no, e.item_name, e.process_name,
+                e.cycle_minutes, e.cycle_seconds,
+                e.load_unload_minutes, e.load_unload_seconds,
+                e.ok_qty, e.rejected_qty, e.hold_qty,
+                e.start_time, e.end_time,
+                e.planned_minutes, e.run_minutes, e.total_loss_minutes,
+                e.ideal_cycle_minutes, e.target_qty, e.total_qty,
+                e.plan_vs_actual,
+                e.detailed_qr_ratio, e.detailed_ar_ratio,
+                e.detailed_pr_ratio, e.detailed_oee_ratio,
+                e.remarks,
+                e.available_time_minutes, e.ar_loss_minutes,
+                e.utilization_minutes, e.pr_loss_minutes, e.after_pr_minutes,
+                -- OEE_JC_MODEL_SIZE_V1
+                (SELECT jci.size
+                   FROM job_card_items jci
+                  WHERE (TRIM(jci.job_card_no) COLLATE utf8mb4_unicode_ci)
+                      = (TRIM(e.job_card_no)   COLLATE utf8mb4_unicode_ci)
+                    AND (TRIM(jci.item_name)   COLLATE utf8mb4_unicode_ci)
+                      = (TRIM(e.item_name)     COLLATE utf8mb4_unicode_ci)
+                  LIMIT 1)                        AS jc_size
+            FROM oee_entries e
+            WHERE {w}
+            ORDER BY e.entry_date DESC, e.machine_no, e.start_time, e.id
+            """,
+            list(params),
+        )
+        jc_entries = cur.fetchall()
+
+        jc_ids = [r["id"] for r in jc_entries]
+        jc_losses = {i: {c: 0.0 for c in _ALL_LOSS_CODES} for i in jc_ids}
+
+        if jc_ids:
+            ph = ",".join(["%s"] * len(jc_ids))
+            cur.execute(
+                f"SELECT oee_entry_id, loss_code_snapshot, loss_minutes "
+                f"FROM oee_entry_losses WHERE oee_entry_id IN ({ph})",
+                jc_ids,
+            )
+            for lr in cur.fetchall():
+                eid = lr["oee_entry_id"]
+                code = str(lr["loss_code_snapshot"] or "").strip().upper()
+                if eid in jc_losses and code in jc_losses[eid]:
+                    try:
+                        jc_losses[eid][code] += float(lr["loss_minutes"] or 0)
+                    except (TypeError, ValueError):
+                        pass
+
+        cur.close()
+        conn.close()
+
+        headers = [
+            ("", 20),
+            ("Detail", 26),
+            ("Entries", 9),
+            ("Job Cards", 10),
+            ("Planned Min", 12),
+            ("Utilization Min", 14),
+            ("Run Min", 10),
+            ("AR Loss Min", 12),
+            ("PR Loss Min", 12),
+            ("OK Qty", 9),
+            ("Reject Qty", 10),
+            ("Rework Qty", 10),
+            ("Total Qty", 10),
+            ("Target Qty", 10),
+            ("AR %", 8),
+            ("PR %", 8),
+            ("QR %", 8),
+            ("OEE %", 9),
+        ]
+
+        filter_bits = [f"Period {fd} to {td}"]
+        if zone:
+            filter_bits.append(f"Zone {zone}")
+        if shift:
+            filter_bits.append(f"Shift {shift}")
+        if machine_id:
+            filter_bits.append(f"Machine id {machine_id}")
+        if operator_master_id:
+            filter_bits.append(f"Operator id {operator_master_id}")
+        filter_line = "   |   ".join(filter_bits)
+
+        def _row_values(r):
+            blk = _oee_from_sums(
+                planned=r["planned_min"],
+                ar_loss=r["ar_loss_min"],
+                pr_loss=r["pr_loss_min"],
+                run=r["run_min"],
+                ok=r["ok_qty"],
+                rej=r["rejected_qty"],
+                hold=r["hold_qty"],
+                target_qty=r["target_qty"],
+            )
+            return [
+                str(r.get("k1") or ""),
+                str(r.get("k2") or ""),
+                _int(r.get("entry_count")),
+                _int(r.get("job_count")),
+                blk["planned_minutes"],
+                blk["utilization_minutes"],
+                blk["run_minutes"],
+                blk["ar_loss_minutes"],
+                blk["pr_loss_minutes"],
+                blk["ok_qty"],
+                blk["rejected_qty"],
+                blk["hold_qty"],
+                blk["total_qty"],
+                blk["target_qty"] or 0,
+                blk["ar"],
+                blk["pr"],
+                blk["qr"],
+                blk["oee"],
+            ]
+
+        def _totals_values(rows, label):
+            tot = {
+                "planned_min": 0.0, "ar_loss_min": 0.0, "pr_loss_min": 0.0,
+                "run_min": 0.0, "ok_qty": 0, "rejected_qty": 0,
+                "hold_qty": 0, "target_qty": 0.0,
+                "entry_count": 0, "job_count": 0,
+            }
+            for r in rows:
+                for k in tot:
+                    tot[k] += _f(r.get(k))
+            blk = _oee_from_sums(
+                planned=tot["planned_min"],
+                ar_loss=tot["ar_loss_min"],
+                pr_loss=tot["pr_loss_min"],
+                run=tot["run_min"],
+                ok=tot["ok_qty"],
+                rej=tot["rejected_qty"],
+                hold=tot["hold_qty"],
+                target_qty=tot["target_qty"],
+            )
+            return [
+                label, "",
+                _int(tot["entry_count"]),
+                _int(tot["job_count"]),
+                blk["planned_minutes"],
+                blk["utilization_minutes"],
+                blk["run_minutes"],
+                blk["ar_loss_minutes"],
+                blk["pr_loss_minutes"],
+                blk["ok_qty"],
+                blk["rejected_qty"],
+                blk["hold_qty"],
+                blk["total_qty"],
+                blk["target_qty"] or 0,
+                blk["ar"],
+                blk["pr"],
+                blk["qr"],
+                blk["oee"],
+            ]
+
+        def _build_sheet(ws, title, first_header, rows):
+            ws.title = title
+
+            c = ws.cell(row=1, column=1, value=f"NMTG OEE Summary  -  {title}")
+            c.font = Font(name="Arial", size=12, bold=True)
+            c2 = ws.cell(row=2, column=1, value=filter_line)
+            c2.font = Font(name="Arial", size=9, italic=True)
+
+            for i, (label, width) in enumerate(headers, start=1):
+                text = first_header if i == 1 else label
+                cell = ws.cell(row=4, column=i, value=text)
+                cell.font = _EXP_HEADER_FONT
+                cell.fill = _EXP_HEADER_FILL
+                cell.alignment = _EXP_CENTER
+                cell.border = _EXP_BORDER
+                ws.column_dimensions[get_column_letter(i)].width = width
+
+            r_at = 5
+            for r in rows:
+                for i, val in enumerate(_row_values(r), start=1):
+                    cell = ws.cell(row=r_at, column=i, value=val)
+                    cell.font = _EXP_BODY_FONT
+                    cell.border = _EXP_BORDER
+                    cell.alignment = _EXP_LEFT if i <= 2 else _EXP_CENTER
+                    if 5 <= i <= 9:
+                        cell.number_format = "0.00"
+                    if i >= 15:
+                        cell.number_format = "0.0%"
+                r_at += 1
+
+            for i, val in enumerate(_totals_values(rows, "TOTAL"), start=1):
+                cell = ws.cell(row=r_at, column=i, value=val)
+                cell.font = Font(name="Arial", size=10, bold=True)
+                cell.fill = _EXP_SUMMARY_FILL
+                cell.border = _EXP_BORDER
+                cell.alignment = _EXP_LEFT if i <= 2 else _EXP_CENTER
+                if 5 <= i <= 9:
+                    cell.number_format = "0.00"
+                if i >= 15:
+                    cell.number_format = "0.0%"
+
+            ws.freeze_panes = "A5"
+            if rows:
+                ws.auto_filter.ref = f"A4:{get_column_letter(len(headers))}{r_at - 1}"
+
+        wb = Workbook()
+        _build_sheet(wb.active, "Daily", "Date", rows_daily)
+        # OEE_SUMMARY_SHEETS_TRIM_V1
+        # Operator wise, Machine wise and Zone wise sheets removed.
+        ws_jc_detail = wb.create_sheet("Job Card wise")
+        _exp_write_detail_sheet_v1(
+            ws_jc_detail, jc_entries, jc_losses, jc_loss_names
+        )
+        ws_jc_detail.row_dimensions[1].height = 22
+        ws_jc_detail.row_dimensions[2].height = 72
+        ws_jc_detail.freeze_panes = "A3"
+
+        # OEE_SUMMARY_DPR_SHEET_V1
+        ws_dpr = wb.create_sheet("DPR")
+
+        _dpr_headers = [
+            ("DATE", 13), ("SHIFT", 8), ("MACHINE", 19), ("JOB CARD NO.", 15),
+            ("MODEL", 43), ("SIZE", 32), ("PARTS", 13), ("OPERATION", 18),
+            ("PRODUCTION QTY", 16), ("REJECTION QTY", 13), ("REWORK QTY", 15),
+        ]
+        _dpr_head_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        _dpr_head_fill = PatternFill("solid", fgColor="1F4E78")
+        _dpr_body_font = Font(name="Calibri", size=11)
+
+        for _i, (_lbl, _wd) in enumerate(_dpr_headers, start=1):
+            _hc = ws_dpr.cell(row=1, column=_i, value=_lbl)
+            _hc.font = _dpr_head_font
+            _hc.fill = _dpr_head_fill
+            _hc.alignment = _EXP_CENTER
+            ws_dpr.column_dimensions[get_column_letter(_i)].width = _wd
+
+        def _dpr_shift_no(name):
+            digits = "".join(ch for ch in str(name or "") if ch.isdigit())
+            if digits:
+                return int(digits)
+            return str(name or "")
+
+        def _dpr_jc(value):
+            s = str(value or "").strip()
+            if s.isdigit():
+                return int(s)
+            return s
+
+        _dpr_rows = sorted(
+            jc_entries,
+            key=lambda r: (
+                str(r.get("machine_name") or ""),
+                str(r.get("entry_date") or ""),
+                str(r.get("shift_name") or ""),
+                str(r.get("start_time") or ""),
+            ),
+        )
+
+        _dr = 2
+        for _de in _dpr_rows:
+            _dvals = [
+                _de.get("entry_date"),
+                _dpr_shift_no(_de.get("shift_name")),
+                _de.get("machine_name") or "",
+                _dpr_jc(_de.get("job_card_no")),
+                _de.get("item_name") or "",
+                _de.get("jc_size") or "",
+                "",
+                _de.get("process_name") or "",
+                int(_de.get("ok_qty") or 0),
+                int(_de.get("rejected_qty") or 0),
+                int(_de.get("hold_qty") or 0),
+            ]
+            for _i, _v in enumerate(_dvals, start=1):
+                _dc = ws_dpr.cell(row=_dr, column=_i, value=_v)
+                _dc.font = _dpr_body_font
+            ws_dpr.cell(row=_dr, column=1).number_format = "yyyy-mm-dd"
+            _dr += 1
+
+        ws_dpr.freeze_panes = "A2"
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+
+        # OEE_EXPORT_NAME_RANGE_V1
+        _dts = [r.get("k1") for r in rows_daily if r.get("k1")]
+        _fd2 = min(_dts) if _dts else fd
+        _td2 = max(_dts) if _dts else td
+        if str(_fd2) == str(_td2):
+            filename = f"NMTG OEE Summary {_fd2}.xlsx".replace("/", "_")
+        else:
+            filename = f"NMTG OEE Summary {_fd2}_to_{_td2}.xlsx".replace("/", "_")
+
+        return (
+            {"_file_bytes": buf.getvalue(), "_filename": filename},
+            200,
+        )
+
+    except PermissionError as exc:
+        return ({"error": str(exc)}, 403)
+    except Exception as exc:
+        import traceback
+        return ({"error": str(exc), "trace": traceback.format_exc()}, 500)
+
+
+# OEE_EXP_DETAIL_SHEET_V1
+# Writes the reference OEE report layout into any worksheet.
+# Extracted from the per-machine export so the two cannot drift.
+def _exp_write_detail_sheet_v1(ws, entries, losses_by_entry, loss_name_by_code):
+    col_start_loss = len(_EXP_BASE_HEADERS) + 1
+    col_start_summary = col_start_loss + len(_ALL_LOSS_CODES)
+
+    # ---- row 1: A1..A27 codes in AH1..BH1 ----
+    col_start_loss = len(_EXP_BASE_HEADERS) + 1   # 34 (AH)
+    for i, code in enumerate(_ALL_LOSS_CODES):
+        cell = ws.cell(row=1, column=col_start_loss + i, value=code)
+        # OEE_LOSS_HEADER_FONT_V1 dark text, the light blue fill made white unreadable
+        cell.font      = Font(name="Arial", size=10, bold=True, color="1F3864")
+        cell.fill      = _EXP_LOSS_FILL
+        cell.alignment = _EXP_CENTER
+        cell.border    = _EXP_BORDER
+
+    # ---- row 2: full header row ----
+    # base 1..33
+    for i, (label, width) in enumerate(_EXP_BASE_HEADERS, start=1):
+        cell = ws.cell(row=2, column=i, value=label)
+        cell.font      = _EXP_HEADER_FONT
+        cell.fill      = _EXP_HEADER_FILL
+        cell.alignment = _EXP_CENTER
+        cell.border    = _EXP_BORDER
+        ws.column_dimensions[get_column_letter(i)].width = width
+
+    # loss column headers (Gujarati names) 34..60
+    for i, code in enumerate(_ALL_LOSS_CODES):
+        col = col_start_loss + i
+        gujarati = loss_name_by_code.get(code, code)
+        cell = ws.cell(row=2, column=col, value=gujarati)
+        cell.font      = Font(name="Arial", size=9, bold=True, color="1F3864")
+        cell.fill      = _EXP_LOSS_FILL
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border    = _EXP_BORDER
+        ws.column_dimensions[get_column_letter(col)].width = 14
+
+    # summary block 61..69
+    col_start_summary = col_start_loss + len(_ALL_LOSS_CODES)   # 61 (BI)
+    for i, (label, width) in enumerate(_EXP_SUMMARY_HEADERS):
+        col = col_start_summary + i
+        cell = ws.cell(row=2, column=col, value=label)
+        cell.font      = _EXP_HEADER_FONT
+        cell.fill      = _EXP_SUMMARY_FILL
+        cell.alignment = _EXP_CENTER
+        cell.border    = _EXP_BORDER
+        ws.column_dimensions[get_column_letter(col)].width = width
+
+    ws.row_dimensions[1].height = 22
+    ws.row_dimensions[2].height = 72
+    ws.freeze_panes = "A3"
+
+    # ---- data rows starting at row 3 ----
+    for r_idx, e in enumerate(entries, start=3):
+        cycle_time_v      = _exp_minsec_to_time(e["cycle_minutes"], e["cycle_seconds"])
+        load_time_v       = _exp_minsec_to_time(e["load_unload_minutes"], e["load_unload_seconds"])
+        start_time_v      = _exp_time_value(e["start_time"])
+        end_time_v        = _exp_time_value(e["end_time"])
+
+        has_any_loss = any(
+            (losses_by_entry.get(e["id"], {}).get(c) or 0) > 0
+            for c in _ALL_LOSS_CODES
+        )
+        loss_reason = "Detailed Loss Entered" if has_any_loss else ""
+        status_val  = "Completed" if int(e["ok_qty"] or 0) > 0 else "Pending"
+
+        base_values = [
+            e["entry_date"],
+            _exp_shift_to_display(e["shift_name"]),
+            e["machine_no"],
+            e["machine_name"],
+            "",                                          # Zone Supervisor (not stored)
+            e["operator_employee_no"] or "",
+            e["operator_name"] or "",
+            e["job_card_no"] or "",
+            e.get("item_name") or "",                    # Model
+            e.get("jc_size") or "",                      # Size
+            "",                                          # Parts
+            e["process_name"] or "",
+            cycle_time_v,
+            load_time_v,
+            int(e["ok_qty"] or 0),
+            int(e["rejected_qty"] or 0),
+            int(e["hold_qty"] or 0),
+            start_time_v,
+            end_time_v,
+            float(e["planned_minutes"] or 0),
+            float(e["run_minutes"] or 0) if e["run_minutes"] is not None else None,
+            float(e["total_loss_minutes"] or 0),
+            float(e["ideal_cycle_minutes"] or 0),
+            float(e["target_qty"] or 0) if e["target_qty"] is not None else None,
+            int(e["total_qty"] or 0),
+            _exp_ratio(e["plan_vs_actual"]),
+            _exp_ratio(e["detailed_qr_ratio"]),
+            _exp_ratio(e["detailed_ar_ratio"]),
+            _exp_ratio(e["detailed_pr_ratio"]),
+            _exp_ratio(e["detailed_oee_ratio"]),
+            loss_reason,
+            e["remarks"] or "",
+            status_val,
+        ]
+        for c_idx, val in enumerate(base_values, start=1):
+            cell = ws.cell(row=r_idx, column=c_idx, value=val)
+            cell.font = _EXP_BODY_FONT
+            cell.border = _EXP_BORDER
+
+        # cell number formats for the base block
+        ws.cell(row=r_idx, column=1).number_format  = "yyyy-mm-dd"
+        ws.cell(row=r_idx, column=13).number_format = "hh:mm:ss"    # cycle
+        ws.cell(row=r_idx, column=14).number_format = "hh:mm:ss"    # load
+        ws.cell(row=r_idx, column=18).number_format = "hh:mm"       # start
+        ws.cell(row=r_idx, column=19).number_format = "hh:mm"       # end
+        ws.cell(row=r_idx, column=20).number_format = "0.00"        # planned
+        ws.cell(row=r_idx, column=21).number_format = "0.00"        # run
+        ws.cell(row=r_idx, column=22).number_format = "0.00"        # loss
+        ws.cell(row=r_idx, column=23).number_format = "0.0000"      # ideal ct
+        ws.cell(row=r_idx, column=24).number_format = "0.00"        # target qty
+        for pct_col in (26, 27, 28, 29, 30):
+            ws.cell(row=r_idx, column=pct_col).number_format = "0.00%"
+
+        # losses A1..A27
+        e_losses = losses_by_entry.get(e["id"], {})
+        for i, code in enumerate(_ALL_LOSS_CODES):
+            col   = col_start_loss + i
+            value = e_losses.get(code, 0.0)
+            cell  = ws.cell(row=r_idx, column=col, value=value if value else None)
+            cell.font   = _EXP_BODY_FONT
+            cell.border = _EXP_BORDER
+            cell.number_format = "0.00"
+
+        # summary block BI..BQ
+        summary_vals = [
+            float(e["available_time_minutes"] or 0),
+            float(e["ar_loss_minutes"] or 0),
+            float(e["utilization_minutes"] or 0),
+            float(e["pr_loss_minutes"] or 0),
+            float(e["after_pr_minutes"] or 0),
+            _exp_ratio(e["detailed_ar_ratio"]),
+            _exp_ratio(e["detailed_pr_ratio"]),
+            _exp_ratio(e["detailed_qr_ratio"]),
+            _exp_ratio(e["detailed_oee_ratio"]),
+        ]
+        for i, val in enumerate(summary_vals):
+            col  = col_start_summary + i
+            cell = ws.cell(row=r_idx, column=col, value=val)
+            cell.font   = _EXP_BODY_FONT
+            cell.border = _EXP_BORDER
+            cell.number_format = "0.00" if i < 5 else "0.00%"
+
+
+# OEE_SUMMARY_VUE_PAGE_V1
+# Vue rebuild of the OEE Summary page. The original page at
+# /oee-machine-summary is untouched and stays the live one until
+# this version is accepted.
+@oee_machine_summary_bp.route("/oee-machine-summary-vue")
+def oee_machine_summary_page_vue_v1():
+    role = (session.get("role") or "").strip().lower()
+
+    if role not in ("admin", "supervisor", "operator", "plant_head"):
+        return redirect(url_for("auth.login"))
+
+    return render_template(
+        "oee_machine_summary_vue.html",
+        active_page="oee_machine_summary",
+        can_export=_can_export(role),
+        session_zone=_session_zone(),
+    )
+
+# FASTAPI_PORT_WRAPPERS_V1
+# Thin Flask doorways over the shared cores. The FastAPI router calls the
+# very same cores, so there is one copy of the logic. When Flask goes,
+# only these wrappers are deleted.
+@oee_machine_summary_bp.route("/api/oee-machine-summary/filters")
+def api_oee_machine_summary_filters():
+    payload, status = filters_core_v1()
+    return _jsonify(payload, status)
+
+
+@oee_machine_summary_bp.route("/api/oee-machine-summary/flat")
+def api_oee_machine_summary_flat_v129():
+    payload, status = flat_core_v1()
+    return _jsonify(payload, status)
+
+# FASTAPI_PORT_EXPORT_WRAPPER_V1
+XLSX_MIME = (
+    "application/vnd.openxmlformats-officedocument"
+    ".spreadsheetml.sheet"
+)
+
+
+@oee_machine_summary_bp.route("/api/oee-machine-summary/export-excel-summary")
+def api_oee_machine_summary_export_excel_summary():
+    payload, status = export_summary_core_v1()
+
+    if "_file_bytes" not in payload:
+        return _jsonify(payload, status)
+
+    return send_file(
+        io.BytesIO(payload["_file_bytes"]),
+        as_attachment=True,
+        download_name=payload["_filename"],
+        mimetype=XLSX_MIME,
+    )

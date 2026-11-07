@@ -949,7 +949,6 @@ def create_manual():
             }), 400
 
         # Move To is retired from the active Cutting Plan workflow.
-        move_to = None
 
         planned_qty = _as_int(
             row.get("planned_qty"),
@@ -4342,14 +4341,13 @@ def cutting_plan_today_requirements():
             FROM cutting_plans cp
 
             LEFT JOIN job_cards jc
-                ON BINARY jc.job_card_no
-                 = BINARY COALESCE(
+                ON jc.job_card_no =
+                   COALESCE(
                        NULLIF(
-                           cp.source_job_card_no,
-                           ''
+                           cp.source_job_card_no, ''
                        ),
                        cp.job_card_no
-                   )
+                   ) COLLATE utf8mb4_0900_ai_ci
 
             WHERE cp.source_type = 'AUTO'
 
@@ -4632,14 +4630,13 @@ def cutting_plan_uploaded_requirements():
             FROM cutting_plans cp
 
             JOIN job_cards jc
-              ON BINARY jc.job_card_no
-               = BINARY COALESCE(
+              ON jc.job_card_no =
+                 COALESCE(
                      NULLIF(
-                         cp.source_job_card_no,
-                         ''
+                         cp.source_job_card_no, ''
                      ),
                      cp.job_card_no
-                 )
+                 ) COLLATE utf8mb4_0900_ai_ci
 
             WHERE
                 {where_sql}
@@ -4690,14 +4687,13 @@ def cutting_plan_uploaded_requirements():
             FROM cutting_plans cp
 
             JOIN job_cards jc
-              ON BINARY jc.job_card_no
-               = BINARY COALESCE(
+              ON jc.job_card_no =
+                 COALESCE(
                      NULLIF(
-                         cp.source_job_card_no,
-                         ''
+                         cp.source_job_card_no, ''
                      ),
                      cp.job_card_no
-                 )
+                 ) COLLATE utf8mb4_0900_ai_ci
 
             WHERE
                 {where_sql}

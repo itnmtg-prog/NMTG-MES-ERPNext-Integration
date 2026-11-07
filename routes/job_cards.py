@@ -263,17 +263,6 @@ def _canonical_process_name(value, allow_contains=True):
     return ""
 
 
-def _is_valid_bm_process_value(value):
-    value = normalize_text(value)
-    if _is_ignored_raw_value(value):
-        return False
-    if len(value) > 100:
-        return False
-    if not re.search(r"[A-Za-z]", value):
-        return False
-    return True
-
-
 def _dedupe_processes(processes):
     result = []
     seen = set()
@@ -998,7 +987,6 @@ def insert_missing_process_day_rows(cursor, job_card_no, processes, process_days
         existing_keys.add(key)
 
 
-
 # CHILD_C_INITIAL_CLOCK_GUARD_V1
 def _initial_process_can_start_now(cursor, job_card_no):
     """
@@ -1055,38 +1043,6 @@ def _initial_process_can_start_now(cursor, job_card_no):
             return False
 
     return True
-
-
-
-def fetch_process_master_sequence_for_upload(cursor, item_name, size="", part=""):
-    item_name = normalize_text(item_name)
-    size = normalize_text(size)
-    part = normalize_text(part)
-    if not item_name:
-        return []
-
-    cursor.execute(
-        f"""
-        SELECT {PROCESS_COLUMNS_SQL}
-        FROM process_master
-        WHERE LOWER(TRIM(model_name)) = LOWER(TRIM(%s))
-        ORDER BY
-          CASE
-            WHEN %s <> '' AND LOWER(TRIM(size)) = LOWER(TRIM(%s)) THEN 0
-            WHEN %s <> '' AND LOWER(TRIM(part_name)) = LOWER(TRIM(%s)) THEN 1
-            ELSE 2
-          END,
-          id
-        LIMIT 1
-        """,
-        (item_name, size, size, part, part),
-    )
-    row = cursor.fetchone()
-    if not row:
-        return []
-    if isinstance(row, dict):
-        return [row.get(col) for col in PROCESS_COLUMNS if row.get(col)]
-    return [value for value in row if value]
 
 
 def _review_process_key(value):
@@ -1320,7 +1276,6 @@ def update_upload_review_processes(review_id):
             cursor.close()
         if conn:
             conn.close()
-
 
 
 @job_cards_bp.route("/api/job_card/review/create_process_master/<int:review_id>", methods=["POST"])
@@ -1578,7 +1533,6 @@ def create_review_item_in_process_master(review_id):
             cursor.close()
         if conn:
             conn.close()
-
 
 
 @job_cards_bp.route(
@@ -2574,7 +2528,6 @@ def bulk_create_job_cards():
             item_name = (row.get("item_name") or "").strip()
             qty = int(row.get("qty") or 0)
             material = (row.get("material") or "").strip() or None
-            size = (row.get("size") or "").strip() or None
 
             if not job_card_no:
                 errors.append(f"Child {child_code}: Job Card No is required")
@@ -2851,10 +2804,6 @@ def _upload_preview_job_cards_impl():
         raise ValueError(
             "Unsupported file type. Please upload .xlsx, .xls, or .csv.")
 
-    def extract_regex(pattern, text):
-        match = re.search(pattern, text, flags=re.IGNORECASE | re.MULTILINE)
-        return clean(match.group(1)) if match else ""
-
     def alias_set(key):
         return {normalize_header(alias) for alias in header_aliases[key]}
 
@@ -3000,25 +2949,6 @@ def _upload_preview_job_cards_impl():
                 return clean(value)
         return ""
 
-    def find_label_value(flat_cells, label_aliases, max_scan=12):
-        aliases = {normalize_header(alias) for alias in label_aliases}
-
-        for idx, cell in enumerate(flat_cells):
-            raw_cell = clean(cell)
-            normalized = normalize_header(raw_cell)
-            if not normalized:
-                continue
-
-            for alias in aliases:
-                if normalized == alias or normalized.startswith(alias + " "):
-                    inline = re.split(r"\s*:\s*", raw_cell, maxsplit=1)
-                    if len(inline) == 2 and clean(inline[1]) and not looks_like_label(inline[1]):
-                        return clean(inline[1])
-
-                    return next_real_value(flat_cells, idx, max_scan=max_scan)
-
-        return ""
-
     def common_preview_row(values, existing):
         job_card_no = clean(values.get("job_card_no"))
         so_qty = clean(values.get("so_qty"))
@@ -3113,40 +3043,10 @@ def _upload_preview_job_cards_impl():
                     return flat_cells
         return flat_cells
 
-    def build_flat_cells(df):
-        return build_flat_cells_from_rows(dataframe_to_rows(df))
-
     def cell_text(cell):
         if isinstance(cell, dict):
             return clean(cell.get("value"))
         return clean(cell)
-
-    def build_label_index(flat_cells):
-        label_index = {}
-
-        def add(label_key, idx):
-            if not label_key:
-                return
-            positions = label_index.setdefault(label_key, [])
-            if not positions or positions[-1] != idx:
-                positions.append(idx)
-
-        for idx, cell in enumerate(flat_cells):
-            value = cell_text(cell)
-            key = normalize_key(value)
-            add(key, idx)
-
-            if ":" in value:
-                before_colon = value.split(":", 1)[0]
-                add(normalize_key(before_colon), idx)
-
-            for label_key in DYNAMIC_LABEL_KEYS:
-                if key == label_key or (
-                    key.startswith(label_key) and len(key) > len(label_key)
-                ):
-                    add(label_key, idx)
-
-        return label_index
 
     def label_pattern(alias):
         tokens = re.findall(r"[A-Za-z0-9]+", alias)
@@ -3398,57 +3298,6 @@ def _upload_preview_job_cards_impl():
             return ""
         return clean(match.group(0))
 
-    def extract_job_card_no_dynamic(flat_cells, label_index):
-        value = find_near_label(
-            flat_cells,
-            label_index,
-            DYNAMIC_LABEL_ALIASES["job_card_no"],
-            max_scan=20,
-            validator=lambda candidate: is_job_card_no_value(
-                candidate, allow_short=True),
-        )
-        if value:
-            match = JOB_CARD_LONG_RE.search(
-                value) or JOB_CARD_SHORT_RE.search(value)
-            return clean(match.group(0)) if match else clean(value)
-
-        value = find_first_regex(flat_cells, JOB_CARD_LONG_RE)
-        if value:
-            return value
-
-        return find_first_regex(
-            flat_cells,
-            JOB_CARD_SHORT_RE,
-            exclude_rules=[is_so_no_value, is_wo_no_value,
-                           is_date_value, looks_like_label],
-        )
-
-    def extract_so_no_dynamic(flat_cells, label_index):
-        value = find_near_label(
-            flat_cells,
-            label_index,
-            DYNAMIC_LABEL_ALIASES["so_no"],
-            max_scan=20,
-            validator=lambda candidate: bool(
-                normalize_so_no_value(candidate, allow_digits=True)),
-        )
-        if value:
-            return normalize_so_no_value(value, allow_digits=True)
-        return normalize_so_no_value(find_first_regex(flat_cells, SO_NO_RE))
-
-    def extract_work_order_no_dynamic(flat_cells, label_index):
-        value = find_near_label(
-            flat_cells,
-            label_index,
-            DYNAMIC_LABEL_ALIASES["work_order_no"],
-            max_scan=20,
-            validator=lambda candidate: bool(
-                normalize_wo_no_value(candidate, allow_digits=True)),
-        )
-        if value:
-            return normalize_wo_no_value(value, allow_digits=True)
-        return normalize_wo_no_value(find_first_regex(flat_cells, WO_NO_RE))
-
     def extract_child_code_dynamic(flat_cells, label_index):
         value = find_near_label(
             flat_cells,
@@ -3469,74 +3318,6 @@ def _upload_preview_job_cards_impl():
                 looks_like_label,
             ],
         )
-
-    def extract_item_name_dynamic(flat_cells, label_index):
-        value = find_near_label(
-            flat_cells,
-            label_index,
-            DYNAMIC_LABEL_ALIASES["item_name"],
-            max_scan=35,
-            validator=is_good_dynamic_item_name,
-        )
-        if value:
-            return clean(value)
-
-        child_code = extract_child_code_dynamic(flat_cells, label_index)
-        if child_code:
-            child_positions = [
-                idx for idx, cell in enumerate(flat_cells)
-                if cell_text(cell) == child_code
-            ]
-            for idx in child_positions:
-                for candidate_cell in flat_cells[idx + 1: idx + 35]:
-                    candidate = cell_text(candidate_cell)
-                    if is_good_dynamic_item_name(candidate):
-                        return clean(candidate)
-
-        return ""
-
-    def extract_size_dynamic(flat_cells, label_index, item_name):
-        value = find_near_label(
-            flat_cells,
-            label_index,
-            DYNAMIC_LABEL_ALIASES["size"],
-            max_scan=20,
-            validator=lambda candidate: bool(clean_size_value(candidate)),
-        )
-        size = clean_size_value(value)
-        if size:
-            return size
-
-        item_name = clean(item_name)
-        if "-" in item_name:
-            size = clean_size_value(item_name.rsplit("-", 1)[-1])
-            if size:
-                return size
-
-        size = clean_size_value(extract_size_from_item_desc(item_name))
-        return size[:100]
-
-    def extract_material_dynamic(flat_cells, label_index):
-        value = find_near_label(
-            flat_cells,
-            label_index,
-            DYNAMIC_LABEL_ALIASES["material"],
-            max_scan=20,
-            validator=lambda candidate: bool(clean_material_value(candidate)),
-        )
-        if value:
-            return clean_material_value(value)
-        return ""
-
-    def extract_qty_dynamic(flat_cells, label_index):
-        value = find_near_label(
-            flat_cells,
-            label_index,
-            DYNAMIC_LABEL_ALIASES["qty"],
-            max_scan=16,
-            validator=lambda candidate: bool(clean_qty_value(candidate)),
-        )
-        return clean_qty_value(value)
 
     def extract_processes_dynamic(rows_or_flat_cells):
         if not rows_or_flat_cells:
@@ -3621,148 +3402,6 @@ def _upload_preview_job_cards_impl():
 
         return preview
 
-    def sync_process_master_for_raw_job_card(df, preview_rows):
-        flat_cells = flatten_dataframe(df)
-        raw_rows = dataframe_to_rows(df)
-
-        if not flat_cells:
-            return None
-
-        item_desc = ""
-        if preview_rows:
-            item_desc = clean(preview_rows[0].get("item_name"))
-
-        if not item_desc:
-            item_desc = extract_item_desc_from_raw_job_card(flat_cells)
-
-        item_desc = normalize_text(item_desc)
-
-        if not item_desc or is_bad_final_value(item_desc) or is_code(item_desc):
-            logger.info(
-                "Skipping process master sync: raw job card item_desc is invalid/blank")
-            return None
-
-        csv_processes = extract_processes_dynamic(raw_rows)
-        if not csv_processes:
-            logger.info(
-                "Skipping process master sync for %s: no CSV processes found", item_desc)
-            return None
-
-        size = ""
-        material = ""
-
-        if preview_rows:
-            size = clean(preview_rows[0].get("size"))
-            material = clean(preview_rows[0].get("material"))
-
-        if not size:
-            size = extract_size_from_item_desc(item_desc)
-
-        if is_bad_final_value(material):
-            material = ""
-
-        part_name = extract_part_name_from_item_desc(item_desc)
-        if is_bad_final_value(part_name):
-            part_name = ""
-
-        final_processes = build_process_flow_from_csv(csv_processes)
-
-        logger.info("Detected raw job card CSV process master sync")
-        logger.info("item_desc=%s", item_desc)
-        logger.info("extracted size=%s", size)
-        logger.info("extracted part_name=%s", part_name)
-        logger.info("csv_processes=%s", csv_processes)
-        logger.info("final_processes=%s", final_processes)
-
-        result = upsert_process_master_from_job_card_csv(
-            item_desc=item_desc,
-            size=size,
-            material=material,
-            part_name=part_name,
-            final_processes=final_processes,
-        )
-
-        if result:
-            logger.info(
-                "%s process_master id=%s",
-                result.get("action", "synced"),
-                result.get("id"),
-            )
-
-            for row in preview_rows:
-                row["item_name"] = item_desc
-                if not clean(row.get("size")):
-                    row["size"] = size
-                if not clean(row.get("part")):
-                    row["part"] = part_name
-                if is_bad_final_value(row.get("material")):
-                    row["material"] = ""
-                row["wip_status"] = "Drawing"
-
-        return result
-
-    def find_item_code_and_name(segment):
-        """
-        ERP print-layout parser.
-
-        Return:
-        child_code = item code like NAOTR0000300
-        item_name  = item desc like Outer Ring of N7139 - 50 x 78 x 30
-
-        Never return labels like WO No, Item Name, Material.
-        """
-        cells = [clean(c) for c in segment]
-
-        label_keys = {
-            "itemname",
-            "witemname",
-            "itemdesc",
-            "witemdesc",
-            "itemdescription",
-            "witemdescription",
-        }
-
-        for idx, cell in enumerate(cells):
-            if _label_key(cell) not in label_keys:
-                continue
-
-            child_code = ""
-
-            # First real code after item label is child code.
-            for candidate in cells[idx + 1: idx + 20]:
-                if is_code(candidate):
-                    child_code = clean(candidate)
-                    break
-
-            # After child code, first descriptive value is item description.
-            start_pos = idx + 1
-            if child_code:
-                for pos in range(idx + 1, min(idx + 30, len(cells))):
-                    if clean(cells[pos]) == child_code:
-                        start_pos = pos + 1
-                        break
-
-            item_name = ""
-            for candidate in cells[start_pos: start_pos + 30]:
-                if is_good_item_desc(candidate):
-                    item_name = clean(candidate)
-                    break
-
-            if child_code or item_name:
-                return child_code, item_name
-
-        # Fallback helpers
-        child_code = extract_child_code_from_raw_job_card(cells)
-        item_name = extract_item_desc_from_raw_job_card(cells)
-
-        if not is_code(child_code):
-            child_code = ""
-
-        if not is_good_item_desc(item_name):
-            item_name = ""
-
-        return child_code, item_name
-
     def parse_raw_job_card_print_format(df, existing, raw_bytes=None):
         """
         Pure regex parser for NMTG ERP print-layout job card CSVs.
@@ -3802,10 +3441,6 @@ def _upload_preview_job_cards_impl():
             return []
 
         # ── Detect JC type ────────────────────────────────────────────
-        jc_type_match = re.search(
-            r'Job Card\s*\(\s*([^)]+)\)', raw_text, re.IGNORECASE)
-        jc_type = clean(jc_type_match.group(1)) if jc_type_match else ""
-        is_for_stock = "stock" in jc_type.lower()
 
         # ── Extract all JC numbers from file ─────────────────────────
         # Each unique JC No marks one job card record in the file
@@ -3825,8 +3460,6 @@ def _upload_preview_job_cards_impl():
 
         # ── For multi-JC files, split raw_text at each JC boundary ───
         # Build segments: each segment covers one JC No occurrence
-        boundaries = [m.start() for m in all_jc_matches
-                      if clean(m.group(1)) in jc_nos]
         # Dedupe boundaries keeping first occurrence per JC
         seen_pos = {}
         unique_boundaries = []
@@ -3985,8 +3618,6 @@ def _upload_preview_job_cards_impl():
                     lookup_cursor = lookup_conn.cursor(dictionary=True)
 
 
-
-
                 finally:
                     if lookup_cursor:
                         lookup_cursor.close()
@@ -4019,108 +3650,6 @@ def _upload_preview_job_cards_impl():
 
         return preview
 
-        job_indices = label_positions(
-            label_index, ["job card no", "job card no."])  # noqa: F821
-        if not job_indices:
-            job_indices = label_positions(label_index, ["job card"])  # noqa: F821
-
-        if not job_indices:
-            if not is_raw_job_card_print_layout(df):
-                return []
-            job_indices = [0]
-
-        preview = []
-        seen_job_cards = set()
-        raw_processes = extract_processes_dynamic(raw_rows)  # noqa: F821
-        initial_wip_status = "Drawing" if raw_processes else "Pending"
-        boundaries = job_indices + [len(flat_cells)]  # noqa: F821
-
-        for pos, start in enumerate(job_indices):
-            segment = flat_cells[start:boundaries[pos + 1]]  # noqa: F821
-            segment_label_index = build_label_index(segment)
-
-            job_card_no = extract_job_card_no_dynamic(
-                segment, segment_label_index)
-
-            if not job_card_no:
-                continue
-
-            if job_card_no in seen_job_cards:
-                continue
-
-            seen_job_cards.add(job_card_no)
-
-            child_code = extract_child_code_dynamic(
-                segment, segment_label_index)
-            item_name = extract_item_name_dynamic(segment, segment_label_index)
-
-            extracted_item_desc = extract_item_desc_from_raw_job_card(
-                [cell_text(cell) for cell in segment])
-            if extracted_item_desc and is_good_item_desc(extracted_item_desc):
-                item_name = extracted_item_desc
-
-            if is_bad_final_value(item_name) or is_code(item_name):
-                item_name = ""
-
-            job_date_value = find_near_label(
-                segment,
-                segment_label_index,
-                DYNAMIC_LABEL_ALIASES["job_card_date"],
-                max_scan=12,
-                validator=lambda candidate: bool(clean_date(candidate)),
-            )
-            job_date = clean_date(job_date_value)
-            work_order_no = extract_work_order_no_dynamic(
-                segment, segment_label_index)
-
-            # First search inside the Job Card segment.
-            so_no = extract_so_no_dynamic(segment, segment_label_index)
-
-            # ERP fallback:
-            # SO No may appear before the "Job Card No" section, so it is
-            # outside the segment. Search the complete uploaded file.
-            if not so_no:
-                so_no = extract_so_no_dynamic(flat_cells, label_index)  # noqa: F821
-
-            so_qty = extract_qty_dynamic(segment, segment_label_index)
-            size = extract_size_dynamic(
-                segment, segment_label_index, item_name)
-            material = extract_material_dynamic(segment, segment_label_index)
-            part_name = extract_part_name_from_item_desc(item_name)
-
-            if is_bad_final_value(part_name):
-                part_name = ""
-
-            final_size = size[:100]
-
-            if not item_name:
-                logger.warning(
-                    "Skipping raw job card %s because item_name could not be extracted", job_card_no)
-                continue
-
-            preview.append(common_preview_row({
-                "job_card_no": job_card_no,
-                "so_no": so_no,
-                "work_order_no": work_order_no,
-                "so_date": job_date,
-                "job_card_date": job_date,
-                "child_code": child_code,
-                "item_name": item_name,
-                "size": final_size,
-                "material": material,
-                "so_qty": so_qty,
-                "stock": "",
-                "plan_qty": so_qty,
-                "part": part_name,
-                "dia": "",
-                "length": "",
-                "wip_status": initial_wip_status,
-                "total_days": "0",
-                "delivery_date": "",
-                "uploaded_processes": list(raw_processes),
-            }, existing))
-
-        return preview
 
     def resolve_first_process_for_preview_rows(preview):
         if not preview:
@@ -5421,8 +4950,6 @@ def _upload_preview_job_cards_impl():
     all_preview = apply_so_mapping(all_preview, mapping_rows)
 
 
-
-
     # PARENT_FROM_BOM_CHILD_LOOKUP:
 
     # BOM + child_code uniquely identifies the immediate parent.
@@ -6490,7 +6017,6 @@ def _advance_plan_qty(value):
         return None
 
     return qty
-
 
 
 # ADVANCE_PLAN_CUSTOMER_MASTER_ID_V1

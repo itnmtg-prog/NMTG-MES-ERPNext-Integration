@@ -23,7 +23,20 @@ from permission_utils import (
 
 users_bp = Blueprint("users", __name__)
 
-ALLOWED_ROLES = {"admin", "plant_head", "supervisor", "operator"}
+ALLOWED_ROLES = {
+    "admin",
+    "plant_head",
+    "supervisor",
+    "operator",
+    "purchase",
+    "ppc",
+    "quality",
+    "assembly",
+    "packaging",
+    "store",
+    "sales",
+    "dispatch",
+}
 PAGE_PERMISSION_MASTER = [
     {"page_name": PAGE3_TRACEABILITY, "label": "Traceability"},
     {"page_name": PAGE5_PPC, "label": "Page 5 PPC"},

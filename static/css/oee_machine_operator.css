@@ -10209,6 +10209,30 @@ input::-webkit-outer-spin-button {
 }
 /* ===== END TOOL_POSITION_AUTOCOMPLETE_V2 ===== */
 
+
+/* ===== OEE_LOSS_INPUT_NO_SPINNER_V1 ===== */
+/*
+ * The up/down spinner sat inside the loss minute box, right next
+ * to the "min" label, and operators were reading it as part of the
+ * value. It is hidden here.
+ *
+ * The field stays type=number on purpose, so the numeric keypad
+ * still opens on the shopfloor tablets and the min/step validation
+ * is unchanged. Only the arrows go.
+ */
+.oee-direct-loss-input-v3 {
+    appearance: textfield;
+    -moz-appearance: textfield;
+}
+
+.oee-direct-loss-input-v3::-webkit-inner-spin-button,
+.oee-direct-loss-input-v3::-webkit-outer-spin-button {
+    margin: 0;
+    appearance: none;
+    -webkit-appearance: none;
+}
+/* ===== END OEE_LOSS_INPUT_NO_SPINNER_V1 ===== */
+
 /* AUTO_OEE_START_BTN_HOVER_V1 */
 .machine-start-btn-v1 {
     transition: background 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease !important;

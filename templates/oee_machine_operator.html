@@ -10,7 +10,7 @@
 
 <!-- MACHINE_OEE_RUNTIME_REPAIR_V7 -->
 
-<!-- MAIN CONTENT AREA (existing cards — unchanged for now) -->
+<!-- MAIN CONTENT AREA -->
 <div class="oee-shell">
 
     <!-- MACHINE TABS + KPI CARD V60 -->
@@ -37,25 +37,42 @@
 
             <div class="oee-sph-kpi-tile-v60" id="oee-kpi-plva-v60">
                 <span>PlvA</span>
-                <strong id="oee-kpi-plva-val-v60">—</strong>
+                <strong id="oee-kpi-plva-val-v60">&mdash;</strong>
+
                 <div class="oee-sph-kpi-bar-v60">
-                    <div class="oee-sph-kpi-fill-v60" id="oee-kpi-plva-fill-v60" style="width:0%"></div>
+                    <div
+                        class="oee-sph-kpi-fill-v60"
+                        id="oee-kpi-plva-fill-v60"
+                        style="width:0%"
+                    ></div>
                 </div>
             </div>
+
 
             <div class="oee-sph-kpi-tile-v60" id="oee-kpi-pr-v60">
                 <span>PR</span>
-                <strong id="oee-kpi-pr-val-v60">—</strong>
+                <strong id="oee-kpi-pr-val-v60">&mdash;</strong>
+
                 <div class="oee-sph-kpi-bar-v60">
-                    <div class="oee-sph-kpi-fill-v60" id="oee-kpi-pr-fill-v60" style="width:0%"></div>
+                    <div
+                        class="oee-sph-kpi-fill-v60"
+                        id="oee-kpi-pr-fill-v60"
+                        style="width:0%"
+                    ></div>
                 </div>
             </div>
 
+
             <div class="oee-sph-kpi-tile-v60" id="oee-kpi-oee-v60">
                 <span>OEE</span>
-                <strong id="oee-kpi-oee-val-v60">—</strong>
+                <strong id="oee-kpi-oee-val-v60">&mdash;</strong>
+
                 <div class="oee-sph-kpi-bar-v60">
-                    <div class="oee-sph-kpi-fill-v60" id="oee-kpi-oee-fill-v60" style="width:0%"></div>
+                    <div
+                        class="oee-sph-kpi-fill-v60"
+                        id="oee-kpi-oee-fill-v60"
+                        style="width:0%"
+                    ></div>
                 </div>
             </div>
 
@@ -63,12 +80,14 @@
 
     </div>
 
-    <!-- OP + SHIFT CARD V60 -->
+
+    <!-- OPERATOR + SHIFT -->
     <div class="card oee-opshift-card-v60">
 
         <div id="machine-oee-actual-operator-host-v1"></div>
 
         <div class="oee-opshift-divider-v60"></div>
+
 
         <div class="machine-shift-box-v1 machine-shift-timing-v11">
 
@@ -77,27 +96,46 @@
                 <div class="machine-shift-control-v11">
 
                     <label for="machine-oee-shift-v1">
-                        <i class="fa fa-industry" aria-hidden="true"></i>
+                        <i
+                            class="fa fa-industry"
+                            aria-hidden="true"
+                        ></i>
+
                         Shift
                     </label>
+
 
                     <select
                         id="machine-oee-shift-v1"
                         class="machine-shift-select-v1"
                     >
-                        <option value="">-- Select Shift --</option>
-                        <option value="Shift 1">Shift 1</option>
-                        <option value="Shift 2">Shift 2</option>
+                        <option value="">
+                            -- Select Shift --
+                        </option>
+
+                        <option value="Shift 1">
+                            Shift 1
+                        </option>
+
+                        <option value="Shift 2">
+                            Shift 2
+                        </option>
                     </select>
 
                 </div>
 
+
                 <div class="machine-shift-control-v11">
 
                     <label for="machine-oee-shift-start-v11">
-                        <i class="fa fa-play-circle" aria-hidden="true"></i>
+                        <i
+                            class="fa fa-play-circle"
+                            aria-hidden="true"
+                        ></i>
+
                         Start Time
                     </label>
+
 
                     <input
                         id="machine-oee-shift-start-v11"
@@ -108,12 +146,18 @@
 
                 </div>
 
+
                 <div class="machine-shift-control-v11">
 
                     <label for="machine-oee-shift-end-v11">
-                        <i class="fa fa-stop-circle" aria-hidden="true"></i>
+                        <i
+                            class="fa fa-stop-circle"
+                            aria-hidden="true"
+                        ></i>
+
                         End Time
                     </label>
+
 
                     <input
                         id="machine-oee-shift-end-v11"
@@ -125,6 +169,7 @@
                 </div>
 
             </div>
+
         </div>
 
     </div>
@@ -132,63 +177,192 @@
 
     <div class="workspace-grid">
 
-
         <main>
 
-
             <section class="card">
-                <label
-                    class="jc-label"
-                    for="machine-oee-jc-input"
-                >
-                    Job Card No.
-                </label>
+
+                <style>
+
+                    .jcrow-v2 {
+                        display: grid;
+                        grid-template-columns: 1fr 1fr 1fr;
+                        gap: 14px;
+                        align-items: start;
+                    }
 
 
-                <div class="jc-search">
+                    .jcrow-v2 .cell-v2 {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 4px;
+                        min-width: 0;
+                    }
 
-                    <input
-                        id="machine-oee-jc-input"
-                        type="text"
-                        inputmode="numeric"
-                        autocomplete="off"
-                        placeholder="Scan or enter Job Card number"
-                        autofocus
-                    >
 
-                    <button
-                        id="machine-oee-fetch-btn"
-                        type="button"
-                    >
-                        Fetch
-                    </button>
+                    .jcrow-v2 .lbl-v2 {
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: #475569;
+                    }
+
+
+                    .jcrow-v2 .box-v2 {
+                        border: 1px solid #cbd5e1;
+                        border-radius: 6px;
+                        background: #fff;
+                        min-height: 38px;
+                        padding: 6px 10px;
+                        font-size: 13px;
+                        display: flex;
+                        align-items: center;
+                        box-sizing: border-box;
+                    }
+
+
+                    .jcrow-v2 input.box-v2 {
+                        width: 100%;
+                    }
+
+
+                    .jcrow-v2 .ro-v2 {
+                        background: #f8fafc;
+                        color: #334155;
+                        overflow: hidden;
+                        white-space: nowrap;
+                        text-overflow: ellipsis;
+                    }
+
+
+                    .jcrow-v2 .jcin-v2 {
+                        display: flex;
+                        gap: 6px;
+                    }
+
+
+                    .jcrow-v2 .jcin-v2 button {
+                        padding: 0 14px;
+                        border-radius: 6px;
+                        border: 1px solid #2490ef;
+                        background: #2490ef;
+                        color: #fff;
+                        font-size: 13px;
+                        cursor: pointer;
+                    }
+
+
+                    @media (max-width: 900px) {
+
+                        .jcrow-v2 {
+                            grid-template-columns: 1fr;
+                        }
+                    }
+
+                </style>
+
+
+                <div class="jcrow-v2">
+
+                    <div class="cell-v2">
+
+                        <label
+                            class="lbl-v2"
+                            for="machine-oee-jc-input"
+                        >
+                            Job Card No.
+                        </label>
+
+
+                        <div class="jcin-v2">
+
+                            <input
+                                id="machine-oee-jc-input"
+                                class="box-v2"
+                                type="text"
+                                inputmode="numeric"
+                                autocomplete="off"
+                                placeholder="Scan or enter JC"
+                                autofocus
+                            >
+
+                            <button
+                                id="machine-oee-fetch-btn"
+                                type="button"
+                            >
+                                Fetch
+                            </button>
+
+                        </div>
+
+                    </div>
+
+
+                    <div class="cell-v2">
+
+                        <span class="lbl-v2">
+                            Item
+                        </span>
+
+                        <div
+                            id="machine-oee-jc-item-v2"
+                            class="box-v2 ro-v2"
+                        >
+                            &mdash;
+                        </div>
+
+                    </div>
+
+
+                    <div class="cell-v2">
+
+                        <span class="lbl-v2">
+                            Process / Setup
+                        </span>
+
+
+                        <div
+                            id="machine-oee-process-select-v2"
+                            class="box-v2"
+                        >
+                            <span style="color:#94a3b8;">
+                                Fetch a JC first
+                            </span>
+                        </div>
+
+                    </div>
 
                 </div>
+
+
                 <div
                     id="machine-oee-jc-result-v1"
                     class="jc-result-v1"
                 >
 
                     <div class="upcoming">
-                        <strong>Ready for Job Card</strong>
-                        <span>Scan / enter the JC above.</span>
+
+                        <strong>
+                            Ready for Job Card
+                        </strong>
+
+                        <span>
+                            Scan / enter the JC above.
+                        </span>
+
                     </div>
 
                 </div>
 
-
             </section>
 
+        </main>
 
 
-                    </main>
-
-
-        <div id="machine-live-oee-host-v1" hidden></div>
-
+        <div
+            id="machine-live-oee-host-v1"
+            hidden
+        ></div>
 
     </div>
-
 
 </div>
 
@@ -196,6 +370,7 @@
 <script>
 
 window.NMTG_MACHINE_OEE_CONTEXT = {
+
     machine_id:
         {{ machine.id | tojson }},
 
@@ -220,7 +395,10 @@ window.NMTG_MACHINE_OEE_CONTEXT = {
 
 </script>
 
-<script src="{{ url_for('static', filename='js/oee_machine_operator.js') }}"></script>
+
+<script
+    src="{{ url_for('static', filename='js/oee_machine_operator.js') }}"
+></script>
 
 {% endblock %}
 
