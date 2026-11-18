@@ -1,0 +1,135 @@
+{% extends 'base.html' %}
+
+{% block title %}
+{{ machine.machine_no }} - Machine OEE Vue
+{% endblock %}
+
+
+{% block extra_head %}
+
+<link
+    rel="stylesheet"
+    href="{{ url_for('static', filename='css/oee_machine_operator.css') }}?v={{ version }}"
+>
+
+<link
+    rel="stylesheet"
+    href="{{ url_for('static', filename='vue/oee-machine-operator/app.css') }}?v={{ version }}"
+>
+
+{% endblock %}
+
+
+{% block content %}
+
+<div id="oee-machine-operator-vue"></div>
+
+
+<script>
+
+window.NMTG_MACHINE_OEE_BOOTSTRAP = {
+
+    vue_mode:
+        true,
+
+
+    machine: {
+
+        id:
+            {{ machine.id | tojson }},
+
+        machine_no:
+            {{ machine.machine_no | tojson }},
+
+        machine_name:
+            {{ machine.machine_name | tojson }},
+
+        machine_category:
+            {{ machine.machine_category | tojson }},
+
+        zone:
+            {{ machine.zone | tojson }},
+
+        zone_supervisor_name:
+            {{ (machine.zone_supervisor_name or '') | tojson }}
+
+    },
+
+
+    zone_machines: [
+
+        {% for m in zone_machines %}
+
+        {
+            id:
+                {{ m.id | tojson }},
+
+            machine_no:
+                {{ m.machine_no | tojson }},
+
+            machine_name:
+                {{ m.machine_name | tojson }},
+
+            machine_category:
+                {{ m.machine_category | tojson }}
+
+        }
+        {% if not loop.last %},{% endif %}
+
+        {% endfor %}
+
+    ],
+
+
+    context: {
+
+        machine_id:
+            {{ machine.id | tojson }},
+
+        machine_no:
+            {{ machine.machine_no | tojson }},
+
+        machine_name:
+            {{ machine.machine_name | tojson }},
+
+        machine_category:
+            {{ machine.machine_category | tojson }},
+
+        zone:
+            {{ machine.zone | tojson }},
+
+        zone_supervisor_name:
+            {{ (machine.zone_supervisor_name or '') | tojson }},
+
+        is_zone_login:
+            {{ (zone_login is not none) | tojson }},
+
+        vue_mode:
+            true
+
+    },
+
+
+    legacy_js_url:
+        {{ url_for(
+            'static',
+            filename='js/oee_machine_operator.js'
+        ) | tojson }}
+        + "?v="
+        + {{ version | tojson }}
+
+};
+
+
+window.NMTG_MACHINE_OEE_CONTEXT =
+    window.NMTG_MACHINE_OEE_BOOTSTRAP.context;
+
+</script>
+
+
+<script
+    type="module"
+    src="{{ url_for('static', filename='vue/oee-machine-operator/app.js') }}?v={{ version }}"
+></script>
+
+{% endblock %}

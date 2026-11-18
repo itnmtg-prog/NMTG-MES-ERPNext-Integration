@@ -1,0 +1,41 @@
+[project]
+name = "nmtg-jms"
+version = "0.1.0"
+description = "NMTG Production Process Management - job cards, BOM, cutting plan, OEE, quality, dispatch"
+requires-python = ">=3.14"
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+exclude = [
+    ".venv",
+    "frontend",
+    "static",
+    "docs",
+    "db",
+    "build",
+    "dist",
+]
+
+[tool.ruff.lint]
+# Deliberately narrow. Import sorting ("I") is OFF: app.py and asgi.py
+# place imports after code on purpose and reordering them breaks startup.
+select = ["E", "F", "W"]
+ignore = [
+    "E501",  # line length handled by line-length, not enforced on legacy files
+    "E741",  # ambiguous variable names in older SQL-building code
+]
+
+[tool.ruff.lint.per-file-ignores]
+# app.py loads .env before importing blueprints; that ordering is required.
+"app.py" = ["E402"]
+# asgi.py declares migrated routers above the Flask mount by design.
+"asgi.py" = ["E402"]
+"scripts/*" = ["E402"]
+"deploy/*" = ["E402"]
+# These modules defer imports on purpose, same pattern as app.py.
+# Verified deliberate, not accidental misplacement.
+"routes/users.py" = ["E402"]
+"routes/oee.py" = ["E402"]
+"routes/oee_machine_summary.py" = ["E402"]
+"routes/department_planning.py" = ["E402"]

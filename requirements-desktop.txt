@@ -1,0 +1,11 @@
+# ============================================================
+# NMTG JMS - desktop build only (optional)
+# Not needed to run the web app.
+# Install:  pip install -r requirements-desktop.txt
+# ============================================================
+
+pywebview                         # desktop shell window (deploy/desktop_app.py)
+pyinstaller                       # builds the .exe from deploy/NMTG-Production.spec
+
+# Neither is installed on the dev machine; both are unpinned until
+# someone actually builds the desktop shell again.

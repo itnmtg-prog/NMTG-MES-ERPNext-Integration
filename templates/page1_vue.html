@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% set active_page = "page1" %}
+
+{% block title %}
+PPC Job Card Entry | NMTG
+{% endblock %}
+
+
+{% block extra_head %}
+
+<link
+    rel="stylesheet"
+    href="{{ url_for('static', filename='vue/page1/app.css') }}?v={{ version }}"
+>
+
+{% endblock %}
+
+
+{% block content %}
+
+<div id="page1-vue-app"></div>
+
+
+<script>
+
+window.NMTG_PAGE1_VUE_BOOTSTRAP = {
+
+    role:
+        {{ (session.get("role") or "") | tojson }},
+
+    username:
+        {{ (session.get("username") or "") | tojson }},
+
+    can_create:
+        {{ (session.get("role") != "plant_head") | tojson }}
+
+};
+
+</script>
+
+{% endblock %}
+
+
+{% block extra_scripts %}
+
+<script
+    src="{{ url_for('static', filename='js/upload.js') }}?v={{ version }}"
+></script>
+
+<script
+    type="module"
+    src="{{ url_for('static', filename='vue/page1/app.js') }}?v={{ version }}"
+></script>
+
+{% endblock %}

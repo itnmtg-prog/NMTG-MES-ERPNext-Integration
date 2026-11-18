@@ -1,0 +1,52 @@
+{# NMTG_DISPATCH_BASE_LAYOUT_V1 #}
+{% extends "base.html" %}
+
+{% block title %}Dispatch Planning | NMTG JMS{% endblock %}
+
+{% block extra_head %}
+{{ super() }}
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ vue_css }}">
+
+<style>
+/* Keep the real JMS sidebar; hide only the Vue duplicate sidebar. */
+#app .dispatch-sidebar {
+    display: none !important;
+}
+
+/* Let the existing JMS layout control horizontal page space. */
+#app .dispatch-shell {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+#app .dispatch-main {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+}
+
+#app {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="app"></div>
+{% endblock %}
+
+{% block extra_scripts %}
+{{ super() }}
+<script type="module" src="{{ vue_js }}"></script>
+{% endblock %}

@@ -1,0 +1,5217 @@
+{% extends "base.html" %} {% block title %}OEE Summary{% endblock %} {% block
+extra_head %}
+<style>
+  :root {
+    --tp: #1f272e;
+    --ts: #6c7680;
+    --tm: #8d97a1;
+    --bd: #e2e6ea;
+    --rl: #f5f7fa;
+    --rh: #fbfcfd;
+    --ac: #2490ef;
+  }
+  .oees-wrap {
+    max-width: 1500px;
+    margin: 0 auto;
+    padding: 18px 22px;
+    font-family:
+      "IBM Plex Sans",
+      -apple-system,
+      "Segoe UI",
+      Roboto,
+      Arial,
+      sans-serif;
+    color: var(--tp);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .oees-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .oees-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--tp);
+    letter-spacing: -0.01em;
+  }
+  .oees-sub {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--ts);
+  }
+  .oees-preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 12px 0 10px;
+  }
+  .oees-preset {
+    height: 26px;
+    padding: 0 12px;
+    border: 1px solid var(--bd);
+    background: var(--card);
+    color: var(--tp);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: 14px;
+    cursor: pointer;
+  }
+  .oees-preset:hover {
+    background: var(--rh);
+  }
+  .oees-preset.active {
+    background: var(--ac);
+    color: var(--card);
+    border-color: var(--ac);
+  }
+  .oees-filters {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-md);
+    padding: 10px 22px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    align-items: flex-end;
+    margin-bottom: 10px;
+  }
+  .oees-fld {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .oees-fld label {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ts);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .oees-fld input,
+  .oees-fld select {
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    font-family: inherit;
+    font-size: 12.5px;
+    color: var(--tp);
+    background: var(--card);
+    min-width: 130px;
+  }
+  .oees-fld input:focus,
+  .oees-fld select:focus {
+    outline: none;
+    border-color: var(--ac);
+    box-shadow: 0 0 0 2px rgba(11, 95, 165, 0.1);
+  }
+  .oees-btn {
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--ac);
+    background: var(--ac);
+    color: var(--card);
+    border-radius: var(--radius-xs);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .oees-btn i {
+    margin-right: 6px;
+  }
+  .oees-btn:hover {
+    filter: brightness(0.95);
+  }
+  .oees-btn.ghost {
+    background: var(--card);
+    color: var(--ac);
+  }
+  .oees-stats {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-md);
+    font-size: 12px;
+    color: var(--ts);
+    font-variant-numeric: tabular-nums;
+  }
+  .oees-stats .k {
+    font-weight: 700;
+    color: var(--tp);
+  }
+  .oees-stats .sep {
+    color: var(--bd);
+    padding: 0 6px;
+  }
+  .oees-stats i {
+    color: var(--tm);
+    margin: 0 4px 0 2px;
+  }
+  .oees-grid-top {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+  .oees-grid-single {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+  @media (max-width: 1000px) {
+    .oees-grid-top {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .oees-card {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    overflow: hidden;
+  }
+  .oees-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--bd);
+  }
+  .oees-card-head .left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .oees-card-head .icon {
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--rl);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-md);
+    color: var(--ac);
+    font-size: 13px;
+  }
+  .oees-card-head strong {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--tp);
+  }
+  .oees-count {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--tm);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .oees-card-body {
+    max-height: 340px;
+    overflow: auto;
+  }
+  .oees-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 12.5px;
+  }
+  .oees-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--rl);
+    padding: 9px 12px;
+    text-align: left;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tm);
+    border-bottom: 1px solid var(--bd);
+    white-space: nowrap;
+    box-shadow: inset 0 -1px 0 var(--bd);
+  }
+  .oees-table thead th.num {
+    text-align: right;
+  }
+  .oees-table tbody td {
+    padding: 9px 12px;
+    border-bottom: 1px solid #eef2f7;
+    color: var(--tp);
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  .oees-table tbody td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12px;
+  }
+  .oees-table tbody tr:hover td {
+    background: var(--rh);
+  }
+  .oees-table tbody tr.click {
+    cursor: pointer;
+  }
+  .oees-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .oees-empty,
+  .oees-loading {
+    padding: 30px;
+    text-align: center;
+    color: var(--tm);
+    font-size: 12px;
+  }
+  .oee-val {
+    font-weight: 700;
+    color: var(--tp);
+  }
+
+  tr.dategrp td {
+    background: #eef3fa !important;
+    padding: 6px 12px !important;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tp);
+    border-bottom: 1px solid var(--bd);
+  }
+  tr.dategrp td .meta {
+    color: var(--tm);
+    font-weight: 600;
+    margin-left: 8px;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  .oee-cell {
+    font-weight: 700;
+    color: var(--tp);
+  }
+  .oee-cell::before {
+    content: none;
+  }
+  .pct-cell {
+    color: var(--tp);
+  }
+  .pct-cell::before {
+    content: none;
+  }
+
+  /* --- Top Losses layout fix (Step 1) --- */
+  table.oees-table#tbl-losses {
+    table-layout: fixed;
+    width: 100%;
+  }
+  #tbl-losses th,
+  #tbl-losses td {
+    vertical-align: middle;
+  }
+  #tbl-losses th:nth-child(1),
+  #tbl-losses td:nth-child(1) {
+    width: 56px;
+  }
+  #tbl-losses th:nth-child(3),
+  #tbl-losses td:nth-child(3) {
+    width: 60px;
+  }
+  #tbl-losses th:nth-child(4),
+  #tbl-losses td:nth-child(4) {
+    width: 110px;
+  }
+  #tbl-losses td:nth-child(2) {
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.25;
+    padding-right: 6px;
+  }
+  #tbl-losses td.num .loss-bar-wrap {
+    display: block;
+    width: 100%;
+    text-align: right;
+    padding: 2px 6px;
+    font-weight: 600;
+    color: var(--tp);
+    font-variant-numeric: tabular-nums;
+  }
+  #tbl-losses td.num .loss-bar-wrap::before {
+    content: none;
+  }
+
+  .loss-bar-wrap {
+    display: inline-block;
+    min-width: 40px;
+    text-align: right;
+    font-weight: 600;
+    color: var(--tp);
+    font-variant-numeric: tabular-nums;
+  }
+  .loss-bar-wrap::before {
+    content: none;
+  }
+
+  .uid-mono {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 11.5px;
+    color: var(--tp);
+  }
+  .shift-tag {
+    display: inline-block;
+    padding: 1px 7px;
+    background: var(--rl);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    color: var(--ts);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .type-tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-left: 2px solid var(--tm);
+    color: var(--ts);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .type-tag.t-ml {
+    border-left-color: #a35c68;
+  }
+  .type-tag.t-tr {
+    border-left-color: #4a7ba8;
+  }
+  .type-tag.t-dv {
+    border-left-color: #6b7a90;
+  }
+  .cat-pill {
+    display: inline-block;
+    padding: 1px 6px;
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--ts);
+    background: var(--card);
+    letter-spacing: 0.04em;
+  }
+  .loss-code {
+    display: inline-block;
+    padding: 1px 8px;
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    background: var(--card);
+    color: var(--tp);
+    font-size: 11px;
+    font-weight: 700;
+    min-width: 34px;
+    text-align: center;
+  }
+
+  .oee-drill-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 30, 60, 0.35);
+    z-index: 900;
+    opacity: 0;
+    transition: opacity 0.18s ease;
+    pointer-events: none;
+  }
+  .oee-drill-overlay.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .oee-drill-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    height: 100vh;
+    width: 640px;
+    max-width: 100vw;
+    background: var(--card);
+    border-left: 1px solid var(--bd);
+    box-shadow: -12px 0 32px rgba(0, 0, 0, 0.1);
+    z-index: 1000;
+    transform: translateX(100%);
+    transition: transform 0.22s ease;
+    display: flex;
+    flex-direction: column;
+  }
+  .oee-drill-panel.open {
+    transform: translateX(0);
+  }
+  /* OEE_EDIT_FIXED_KPI_HEADER_V1 */
+  .oee-drill-head {
+    position: relative;
+    flex-shrink: 0;
+    z-index: 5;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--bd);
+    background: var(--rl);
+  }
+  /* OEE_EDIT_LIVE_KPI_STYLES_V1 */
+  .oee-edit-kpi-cell {
+    background: #ffffff;
+    border: 1px solid #dbe3ed;
+    border-radius: 8px;
+    padding: 10px 6px;
+    text-align: center;
+    min-width: 0;
+  }
+  .oee-edit-kpi-label {
+    font-size: 10px;
+    font-weight: 800;
+    color: #64748b;
+    margin-bottom: 4px;
+  }
+  .oee-edit-kpi-value {
+    font-size: 19px;
+    font-weight: 800;
+    color: #173d68;
+    font-variant-numeric: tabular-nums;
+  }
+  .oee-edit-loss-input::-webkit-inner-spin-button,
+  .oee-edit-loss-input::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .oee-edit-loss-input {
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+
+  .oee-drill-eyebrow {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--tm);
+    margin-bottom: 4px;
+  }
+  .oee-drill-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--tp);
+    margin-bottom: 2px;
+  }
+  .oee-drill-sub {
+    font-size: 12px;
+    color: var(--ts);
+  }
+  .oee-drill-close {
+    background: transparent;
+    border: 0;
+    font-size: 22px;
+    line-height: 1;
+    color: var(--tm);
+    cursor: pointer;
+    padding: 0 4px;
+  }
+  .oee-drill-close:hover {
+    color: #b42318;
+  }
+  .oee-drill-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px 0;
+  }
+  .oee-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px 12px;
+  }
+  .oee-kpi-cell {
+    padding: 8px 10px;
+    background: var(--rl);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-md);
+  }
+  .oee-kpi-cell .k {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--tm);
+    margin-bottom: 4px;
+  }
+  .oee-kpi-cell .v {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--tp);
+    font-variant-numeric: tabular-nums;
+  }
+  .oee-drill-kv {
+    display: grid;
+    grid-template-columns: 130px 1fr;
+    gap: 6px 12px;
+    font-size: 12px;
+    margin: 0;
+  }
+  .oee-drill-kv dt {
+    color: var(--tm);
+    font-weight: 600;
+  }
+  .oee-drill-kv dd {
+    margin: 0;
+    color: var(--tp);
+    font-weight: 500;
+  }
+  .oee-drill-kv dd.mono {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  .oee-drill-loss {
+    display: grid;
+    grid-template-columns: 46px 1fr 72px 46px;
+    gap: 6px 10px;
+    padding: 7px 0;
+    border-bottom: 1px dashed var(--oee-border-soft);
+    font-size: 12px;
+    align-items: center;
+  }
+  .oee-drill-loss:last-child {
+    border-bottom: 0;
+  }
+  .oee-drill-loss .mins {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    color: var(--tp);
+  }
+  .oee-drill-loss .cat {
+    text-align: right;
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--tm);
+  }
+  .oee-drill-list-row {
+    display: grid;
+    grid-template-columns: 140px 1fr 130px;
+    gap: 8px 12px;
+    padding: 7px 0;
+    border-bottom: 1px dashed var(--oee-border-soft);
+    font-size: 12px;
+    align-items: center;
+  }
+  .oee-drill-list-row:last-child {
+    border-bottom: 0;
+  }
+  .oee-drill-list-row .lhs {
+    color: var(--ts);
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 11px;
+  }
+  .oee-drill-list-row .mid {
+    color: var(--tp);
+  }
+  .oee-drill-list-row .rhs {
+    color: var(--ts);
+    text-align: right;
+    font-size: 11px;
+  }
+
+  .uid-hero {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    background: linear-gradient(135deg, #f7fbff, var(--rl));
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-lg);
+    margin: 14px 18px 4px;
+  }
+  .uid-hero .iconbox {
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-lg);
+    background: var(--card);
+    border: 1px solid var(--bd);
+    color: var(--ac);
+    font-size: 18px;
+    flex-shrink: 0;
+  }
+  .uid-hero .big {
+    font-size: 18px;
+    font-weight: 700;
+    font-family: "IBM Plex Mono", monospace;
+    color: var(--tp);
+    letter-spacing: 0.02em;
+    word-break: break-all;
+  }
+  .uid-hero .small {
+    font-size: 11px;
+    color: var(--ts);
+    margin-top: 2px;
+  }
+
+  .badge-status {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    background: #eaf5ec;
+    color: #2d6a3d;
+    border: 1px solid #c8e0cc;
+  }
+  .badge-status.b-inuse {
+    background: #eaf0fb;
+    color: #1a4380;
+    border-color: #cadaf5;
+  }
+  .badge-status.b-scrap {
+    background: #fce8ea;
+    color: #8f2033;
+    border-color: #f2c5cd;
+  }
+  .badge-status.b-regr {
+    background: #fbf3e0;
+    color: #7a5a10;
+    border-color: #f0dfb6;
+  }
+
+  .mini-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mini-item {
+    display: grid;
+    grid-template-columns: 110px 1fr 140px;
+    gap: 8px 10px;
+    padding: 8px 10px;
+    background: var(--rl);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-md);
+    font-size: 12px;
+    align-items: center;
+  }
+  .mini-item .d {
+    color: var(--tm);
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 11px;
+  }
+  .mini-item .n {
+    color: var(--tp);
+    font-weight: 500;
+  }
+  .mini-item .a {
+    text-align: right;
+    color: var(--ts);
+    font-size: 11px;
+  }
+
+  /* ERPNext .report-summary - compact inline strip (Patch 2b) */
+  .report-summary {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    margin: 8px 22px 12px;
+    padding: 6px 0;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: baseline;
+    gap: 22px;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--bd);
+  }
+  .report-summary .summary-item {
+    margin: 0;
+    min-width: 0;
+    max-width: none;
+    height: auto;
+    display: inline-flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .report-summary .summary-label {
+    font-size: 10px;
+    color: var(--ts);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-weight: 600;
+    text-align: left;
+  }
+  .report-summary .summary-value {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--tp);
+    font-feature-settings: "tnum";
+    padding-top: 0;
+    text-align: left;
+    line-height: 1.2;
+  }
+  .report-summary .summary-value .u {
+    font-size: 11px;
+    color: var(--ts);
+    font-weight: 500;
+    margin-left: 1px;
+  }
+  .report-summary .summary-value.green { color: #29cd42; }
+  .report-summary .summary-value.red   { color: #e74c3c; }
+  .report-summary .summary-sep {
+    width: 1px;
+    height: 12px;
+    background: var(--bd);
+    align-self: center;
+  }
+
+  /* ERPNext DataTable style (Patch 4) */
+  .oees-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 12.5px;
+  }
+  .oees-table thead th {
+    background: #fbfcfd;
+    color: var(--ts);
+    text-align: left;
+    font-weight: 600;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--bd);
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    white-space: nowrap;
+  }
+  .oees-table thead th.num { text-align: right; }
+  .oees-table tbody td {
+    padding: 6px 10px;
+    height: 30px;
+    border-bottom: 1px solid #f0f2f5;
+    vertical-align: middle;
+    color: var(--tp);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .oees-table tbody td.num {
+    text-align: right;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .oees-table tbody tr { transition: background .08s; }
+  .oees-table tbody tr:hover td { background: #f8fbfe; }
+  .oees-table tbody tr.dategrp td,
+  .oees-table tbody tr.date-group td,
+  .oees-table tbody tr.oees-date-group td {
+    background: #f4f7fb;
+    color: var(--ts);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    padding: 5px 10px;
+    text-transform: uppercase;
+  }
+
+  .shift-dist { margin-top: 14px; border-top: 1px solid var(--bd); padding-top: 10px; }
+  .shift-dist-h { font-size: 11px; font-weight: 600; color: var(--tp); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+  .shift-dist-sub { font-size: 11px; color: var(--ts); margin-bottom: 8px; }
+  .shift-dist-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .shift-dist-tbl td { padding: 5px 8px; border-bottom: 1px solid #f0f2f5; vertical-align: middle; }
+  .shift-dist-tbl td.lbl { color: var(--tp); font-weight: 500; }
+  .shift-dist-tbl td.num { text-align: right; font-family: "IBM Plex Mono", monospace; font-weight: 600; color: var(--tp); font-variant-numeric: tabular-nums; width: 90px; }
+  .shift-dist-tbl td.sub { color: var(--ts); font-size: 11px; }
+  .shift-dist-tbl tr.hi td { background: #eaf4fd; }
+  .shift-dist-tbl tr.hi td.lbl { color: var(--ac); }
+
+    /* shift-dist */
+    .shift-dist-sub {
+      font-size: 11px;
+      color: var(--tm);
+      margin: 0 0 8px 0;
+    }
+    .shift-dist-tbl {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .shift-dist-tbl td {
+      padding: 6px 8px;
+      border-bottom: 1px dashed var(--bd);
+      vertical-align: middle;
+    }
+    .shift-dist-tbl tr:last-child td { border-bottom: none; }
+    .shift-dist-tbl td.lbl { color: var(--ts); font-weight: 500; width: 40%; }
+    .shift-dist-tbl td.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--tp);
+      width: 20%;
+      white-space: nowrap;
+    }
+    .shift-dist-tbl td.sub {
+      color: var(--tm);
+      font-size: 11px;
+      padding-left: 12px;
+    }
+    .shift-dist-tbl tr.hi td.lbl,
+    .shift-dist-tbl tr.hi td.num { color: var(--ac); }
+    .shift-dist-tbl tr.hi { background: var(--ac-soft); }
+    /* /shift-dist */
+
+
+
+</style>
+{% endblock %} {% block content %}
+<div class="oees-wrap">
+  <div class="oees-header">
+    <div>
+      <h1 class="oees-title">OEE Summary</h1>
+      <div class="oees-sub" id="oees-period-sub">Loading...</div>
+    </div>
+    {% if can_export %}
+    <div>
+      <button class="oees-btn ghost" id="oees-export">
+        <i class="fa fa-download"></i>Export Excel
+      </button>
+      <!-- OEE_SUMMARY_MULTI_EXPORT_BTN_V1 -->
+      <button class="oees-btn ghost" id="oees-export-summary" style="margin-left:8px;">
+        <i class="fa fa-table"></i>Export Summary
+      </button>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="oees-preset-row" id="oees-presets">
+    <!-- OEE_SUMMARY_TODAY_DEFAULT_V1 : the page lands on Today -->
+    <button class="oees-preset active" data-preset="today">Today</button>
+    <button class="oees-preset" data-preset="yesterday">Yesterday</button>
+    <button class="oees-preset" data-preset="this_week">This Week</button>
+    <button class="oees-preset" data-preset="last_week">Last Week</button>
+    <button class="oees-preset" data-preset="this_month">
+      This Month
+    </button>
+    <button class="oees-preset" data-preset="last_month">Last Month</button>
+    <button class="oees-preset" data-preset="custom">Custom</button>
+  </div>
+
+  <div class="oees-filters">
+    <div class="oees-fld">
+      <label>From Date</label><input type="date" id="oees-from" />
+    </div>
+    <div class="oees-fld">
+      <label>To Date</label><input type="date" id="oees-to" />
+    </div>
+    <div class="oees-fld">
+      <!-- OEE_SUMMARY_ZONE_SCOPE_V1 -->
+      <label
+        >Zone
+        <span
+          id="oees-zone-lock-note"
+          style="display: none; color: #b45309; font-weight: 700"
+        ></span></label
+      ><select id="oees-zone">
+        <option value="">All</option>
+      </select>
+    </div>
+    <div class="oees-fld">
+      <label>Machine</label
+      ><select id="oees-machine">
+        <option value="">All</option>
+      </select>
+    </div>
+    <div class="oees-fld">
+      <label>Operator</label
+      ><select id="oees-operator">
+        <option value="">All</option>
+      </select>
+    </div>
+
+    <!-- OEE_JC_SEARCH_ONLY_V2_FIELD -->
+    <div class="oees-fld">
+      <label>Job Card No.</label>
+      <input
+        type="text"
+        id="oees-jc-search"
+        placeholder="Enter JC No. and press Enter"
+        autocomplete="off"
+      />
+    </div>
+    <button class="oees-btn" id="oees-apply">Apply</button>
+    <button class="oees-btn ghost" id="oees-reset">Reset</button>
+  </div>
+
+  <div class="report-summary" id="oees-stats-strip">Loading...</div>
+
+  <div class="oees-grid-top">
+    <div class="oees-card">
+      <div class="oees-card-head">
+        <div class="left">
+          <div class="icon"><i class="fa fa-list-alt"></i></div>
+          <strong>Sessions</strong>
+        </div>
+        <span class="oees-count" id="c-sessions">0 rows</span>
+      </div>
+      <div class="oees-card-body">
+        <table class="oees-table" id="tbl-sessions">
+          <thead>
+            <tr>
+              <th>Shift</th>
+              <th>Machine</th>
+              <th>Operator</th>
+              <th>JC</th>
+              <th class="num">OK</th>
+              <th class="num">Planned</th>
+              <th class="num">Util</th>
+              <th class="num">Run</th>
+              <th class="num">AR %</th>
+              <th class="num">PR %</th>
+              <th class="num">QR %</th>
+              <th class="num">OEE %</th>
+              <th style="width:80px;text-align:center;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="body-sessions">
+            <tr>
+              <td colspan="13" class="oees-loading">Loading...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="oees-card">
+      <div class="oees-card-head">
+        <div class="left">
+          <div class="icon"><i class="fa fa-exclamation-triangle"></i></div>
+          <strong>Top Losses</strong>
+        </div>
+        <span class="oees-count" id="c-losses">0 rows</span>
+      </div>
+      <div class="oees-card-body">
+        <table class="oees-table" id="tbl-losses">
+          <thead>
+            <tr>
+              <th style="width: 60px">Code</th>
+              <th>Reason</th>
+              <th style="width: 50px">Cat</th>
+              <th class="num" style="width: 90px">Minutes</th>
+            </tr>
+          </thead>
+          <tbody id="body-losses">
+            <tr>
+              <td colspan="4" class="oees-loading">Loading...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="oees-grid-single">
+    <div class="oees-card">
+      <div class="oees-card-head">
+        <div class="left">
+          <div class="icon"><i class="fa fa-cogs"></i></div>
+          <strong>Activities</strong>
+        </div>
+        <span class="oees-count" id="c-activities">0 rows</span>
+      </div>
+      <div class="oees-card-body">
+        <table class="oees-table" id="tbl-activities">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Shift</th>
+              <th>Type</th>
+              <th>Activity</th>
+              <th>Machine</th>
+              <th>Operator</th>
+              <th>Start</th>
+              <th>End</th>
+              <th class="num">Planned</th>
+              <th class="num">Util</th>
+              <th class="num">AR Loss</th>
+              <th class="num">PR Loss</th>
+              <th style="width:80px;text-align:center;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="body-activities">
+            <tr>
+              <td colspan="13" class="oees-loading">Loading...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="oees-grid-single">
+    <div class="oees-card">
+      <div class="oees-card-head">
+        <div class="left">
+          <div class="icon"><i class="fa fa-wrench"></i></div>
+          <strong>Tool Entries</strong>
+        </div>
+        <span class="oees-count" id="c-tools">0 rows</span>
+      </div>
+      <div class="oees-card-body">
+        <table class="oees-table" id="tbl-tools">
+          <thead>
+            <tr>
+              <!-- OEE_SUMMARY_TOOL_CURRENT_MODEL_V132_UI -->
+              <th>Date</th>
+              <th>Shift</th>
+              <th>JC</th>
+              <th>Machine</th>
+              <th>Operator</th>
+              <th class="num">No.</th>
+              <th>Tool UID</th>
+              <th>Position</th>
+              <th>Tool Name</th>
+              <th class="num">Tool Life</th>
+              <th>Remark</th>
+            </tr>
+          </thead>
+          <tbody id="body-tools">
+            <tr>
+              <td colspan="11" class="oees-loading">Loading...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- OEE_ENTRY_CHANGELOG_CARD_V1 -->
+  <div class="oees-grid-top" style="margin-top:14px;">
+    <div class="oees-card" id="oee-changelog-card" style="display:none;">
+      <div class="oees-card-head">
+        <div class="left">
+          <div class="icon"><i class="fa fa-history"></i></div>
+          <strong>Change Log</strong>
+        </div>
+        <span class="oees-count" id="c-changelog">0 rows</span>
+      </div>
+      <div class="oees-card-body">
+        <!-- OEE_CHANGELOG_ALIGN_V1 -->
+        <div style="display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #e5e9f0;background:#fbfdff;">
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <label style="font-size:11px;font-weight:700;color:#64748b;letter-spacing:.03em;text-transform:uppercase;">From</label>
+            <input type="date" id="oee-changelog-from" style="height:32px;box-sizing:border-box;padding:0 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-family:inherit;color:#0f172a;background:#fff;">
+          </div>
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <label style="font-size:11px;font-weight:700;color:#64748b;letter-spacing:.03em;text-transform:uppercase;">To</label>
+            <input type="date" id="oee-changelog-to" style="height:32px;box-sizing:border-box;padding:0 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-family:inherit;color:#0f172a;background:#fff;">
+          </div>
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <label style="font-size:11px;font-weight:700;color:#64748b;letter-spacing:.03em;text-transform:uppercase;">Action</label>
+            <select id="oee-changelog-action" style="height:32px;box-sizing:border-box;padding:0 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-family:inherit;color:#0f172a;background:#fff;min-width:120px;">
+              <option value="">All</option>
+              <option value="update">Update</option>
+              <option value="delete">Delete</option>
+            </select>
+          </div>
+          <button type="button" id="oee-changelog-refresh" style="height:32px;box-sizing:border-box;padding:0 18px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:6px;font-size:12px;font-weight:700;letter-spacing:.02em;cursor:pointer;font-family:inherit;">Refresh</button>
+        </div>
+        <table class="oees-table" id="tbl-changelog" style="table-layout:fixed;width:100%;">
+          <colgroup>
+            <col style="width:150px;">
+            <col style="width:88px;">
+            <col style="width:72px;">
+            <col style="width:124px;">
+            <col style="width:104px;">
+            <col style="width:150px;">
+            <col>
+            <col style="width:130px;">
+          </colgroup>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Action</th>
+              <th>Entry</th>
+              <th>JC</th>
+              <th>Machine</th>
+              <th>Field</th>
+              <th>Change</th>
+              <th>By</th>
+            </tr>
+          </thead>
+          <tbody id="body-changelog">
+            <tr><td colspan="8" class="oees-loading">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- OEE_ENTRY_HISTORY_MODAL_V1 -->
+<div id="oee-entry-history-modal" style="display:none;position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,0.55);align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:10px;max-width:900px;width:92%;max-height:80vh;overflow:auto;box-shadow:0 18px 48px rgba(15,23,42,0.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #e2e8f0;">
+      <strong id="oee-history-title" style="font-size:14px;color:#0f172a;">Change history</strong>
+      <button type="button" id="oee-history-close" style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:13px;">Close</button>
+    </div>
+    <div id="oee-history-body"></div>
+  </div>
+</div>
+
+<!-- OEE_ENTRY_DELETE_MODAL_V1 -->
+<div id="oee-entry-delete-modal" style="display:none;position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,0.55);align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:10px;max-width:460px;width:92%;padding:22px 24px;box-shadow:0 20px 60px rgba(0,0,0,0.3);">
+    <h3 style="margin:0 0 12px 0;color:#b91c1c;font-size:16px;font-weight:800;">
+      <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>&nbsp; Delete OEE Entry
+    </h3>
+    <div id="oee-entry-delete-context" style="font-size:12px;color:#475569;margin-bottom:14px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;"></div>
+    <label style="display:block;font-size:11px;font-weight:700;color:#374151;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:5px;">
+      Reason for deletion <span style="color:#ef4444">*</span>
+    </label>
+    <textarea id="oee-entry-delete-reason" rows="3" placeholder="Why is this entry being deleted?" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-family:inherit;resize:vertical;"></textarea>
+    <div id="oee-entry-delete-error" style="color:#ef4444;font-size:11px;margin-top:6px;display:none;">Reason is required.</div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px;">
+      <button type="button" id="oee-entry-delete-cancel" style="padding:8px 16px;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:6px;font-weight:700;cursor:pointer;">Cancel</button>
+      <button type="button" id="oee-entry-delete-confirm" style="padding:8px 16px;border:0;background:#dc2626;color:#fff;border-radius:6px;font-weight:700;cursor:pointer;">Delete</button>
+    </div>
+  </div>
+</div>
+
+<div class="oee-drill-overlay" id="drillOverlay"></div>
+<aside class="oee-drill-panel" id="drillPanel" aria-hidden="true">
+  <div class="oee-drill-head">
+    <div id="oee-edit-live-header" style="display:none;flex:1;min-width:0;">
+      <div style="font-size:11px;font-weight:800;color:#334155;margin-bottom:8px;">
+        LIVE OEE PERFORMANCE
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;">
+        <div class="oee-edit-kpi-cell">
+          <div class="oee-edit-kpi-label">OEE %</div>
+          <div class="oee-edit-kpi-value" id="oee-edit-live-oee">--</div>
+        </div>
+        <div class="oee-edit-kpi-cell">
+          <div class="oee-edit-kpi-label">PR %</div>
+          <div class="oee-edit-kpi-value" id="oee-edit-live-pr">--</div>
+        </div>
+        <div class="oee-edit-kpi-cell">
+          <div class="oee-edit-kpi-label">PLVA %</div>
+          <div class="oee-edit-kpi-value" id="oee-edit-live-plva">--</div>
+        </div>
+      </div>
+    </div>
+    <div id="oee-drill-normal-heading">
+      <div class="oee-drill-eyebrow" id="drillEyebrow">Details</div>
+      <div class="oee-drill-title" id="drillTitle">Select a row</div>
+      <div class="oee-drill-sub" id="drillSub"></div>
+    </div>
+    <button id="drillClose" class="oee-drill-close" aria-label="Close">
+      &times;
+    </button>
+  </div>
+  <div class="oee-drill-body" id="drillBody"></div>
+</aside>
+{% endblock %} {% block extra_scripts %}
+<script>
+  (function () {
+    "use strict";
+    const CAN_EXPORT = "{{ 'true' if can_export else 'false' }}" === "true";
+    const API = "/api/oee-machine-summary";
+    const DAY_NAMES = [
+      "Sunday",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+    ];
+    let cache = {};
+    let byId = {};
+
+
+    function fmt(v, d) {
+      if (v === null || v === undefined || v === "") return "\u2013";
+      const n = Number(v);
+      if (isNaN(n)) return "\u2013";
+      if (d === undefined) return n.toLocaleString();
+      return n.toLocaleString(undefined, {
+        minimumFractionDigits: d,
+        maximumFractionDigits: d,
+      });
+    }
+    function fmtPct(v) {
+      if (v === null || v === undefined) return "\u2013";
+      return Number(v).toFixed(1) + "%";
+    }
+    function pad(n) {
+      return n < 10 ? "0" + n : "" + n;
+    }
+    function isoDate(d) {
+      return (
+        d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+      );
+    }
+    function firstOfMonth(d) {
+      return new Date(d.getFullYear(), d.getMonth(), 1);
+    }
+    function clamp01(x) {
+      return Math.max(0, Math.min(100, Number(x || 0)));
+    }
+    function dayName(dstr) {
+      if (!dstr) return "";
+      const d = new Date(dstr + "T00:00:00");
+      if (isNaN(d.getTime())) return "";
+      return DAY_NAMES[d.getDay()];
+    }
+
+    function qString() {
+      const p = new URLSearchParams();
+      const fd = ERP.$("#oees-from").value,
+        td = ERP.$("#oees-to").value;
+      if (fd) p.set("from_date", fd);
+      if (td) p.set("to_date", td);
+      const z = ERP.$("#oees-zone").value,
+        m = ERP.$("#oees-machine").value,
+        op = ERP.$("#oees-operator").value;
+      if (z) p.set("zone", z);
+      if (m) p.set("machine_id", m);
+      if (op) p.set("operator_master_id", op);
+      return p.toString();
+    }
+
+    function applyPreset(name) {
+      const t = new Date();
+      let fd, td;
+      if (name === "today") {
+        fd = new Date(t);
+        td = new Date(t);
+      } else if (name === "yesterday") {
+        const y = new Date(t);
+        y.setDate(y.getDate() - 1);
+        fd = y;
+        td = y;
+      } else if (name === "this_week") {
+        const day = (t.getDay() + 6) % 7;
+        fd = new Date(t);
+        fd.setDate(fd.getDate() - day);
+        td = new Date(t);
+      } else if (name === "last_week") {
+        const day = (t.getDay() + 6) % 7;
+        const thisStart = new Date(t);
+        thisStart.setDate(thisStart.getDate() - day);
+        td = new Date(thisStart);
+        td.setDate(td.getDate() - 1);
+        fd = new Date(td);
+        fd.setDate(fd.getDate() - 6);
+      } else if (name === "this_month") {
+        fd = firstOfMonth(t);
+        td = new Date(t);
+      } else if (name === "last_month") {
+        const firstThis = firstOfMonth(t);
+        td = new Date(firstThis);
+        td.setDate(td.getDate() - 1);
+        fd = firstOfMonth(td);
+      } else return;
+      ERP.$("#oees-from").value = isoDate(fd);
+      ERP.$("#oees-to").value = isoDate(td);
+    }
+
+    async function loadFilters() {
+      try {
+        const r = await fetch(API + "/filters");
+        const d = await r.json();
+        if (d.error) return;
+        (d.zones || []).forEach((z) => {
+          const o = document.createElement("option");
+          o.value = z;
+          o.textContent = z;
+          ERP.$("#oees-zone").appendChild(o);
+        });
+        (d.machines || []).forEach((m) => {
+          const o = document.createElement("option");
+          o.value = m.id;
+          o.textContent = m.machine_no + " \u2014 " + m.machine_name;
+          ERP.$("#oees-machine").appendChild(o);
+        });
+        (d.operators || []).forEach((op) => {
+          const o = document.createElement("option");
+          o.value = op.id;
+          o.textContent = op.employee_no + " \u2014 " + op.operator_name;
+          ERP.$("#oees-operator").appendChild(o);
+        });
+
+        /* OEE_SUMMARY_ZONE_SCOPE_V2
+         * A shared zone login OPENS on its own zone. This is only a
+         * pre-selection. The dropdown stays enabled, All is still
+         * there, and every zone remains viewable by every login.
+         */
+        const _zDefault = String(d.zone_default || "").trim().toUpperCase();
+
+        if (_zDefault) {
+          const _zSel = ERP.$("#oees-zone");
+          let _zOpt = null;
+
+          Array.prototype.forEach.call(_zSel.options, function (o) {
+            if (
+              !_zOpt &&
+              String(o.value || "").trim().toUpperCase() === _zDefault
+            ) {
+              _zOpt = o;
+            }
+          });
+
+          if (_zOpt) {
+            _zSel.value = _zOpt.value;
+            _zSel.dataset.zoneDefault = _zOpt.value;
+
+            const _zNote = document.getElementById("oees-zone-lock-note");
+            if (_zNote) {
+              _zNote.textContent = "(your zone by default)";
+              _zNote.style.color = "#64748b";
+              _zNote.style.fontWeight = "600";
+              _zNote.style.display = "inline";
+            }
+          }
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+
+    /* OEE_JC_SEARCH_ONLY_V2_START */
+
+    function oeeFilterSessionsByJcV2(rows) {
+
+      const input =
+        document.getElementById(
+          "oees-jc-search"
+        );
+
+      const query =
+        String(
+          input
+            ? input.value
+            : ""
+        )
+        .trim()
+        .toLowerCase();
+
+
+      if (!query) {
+        return rows || [];
+      }
+
+
+      return (rows || []).filter(
+        function (row) {
+
+          const jc =
+            String(
+              row.job_card_no || ""
+            )
+            .trim()
+            .toLowerCase();
+
+
+          return (
+            jc.indexOf(query) !== -1
+          );
+        }
+      );
+    }
+
+    /* OEE_JC_SEARCH_ONLY_V2_END */
+
+
+    async function loadFlat() {
+      ERP.$("#body-sessions").innerHTML =
+        "<tr><td colspan='13' class='oees-loading'>Loading...</td></tr>";
+      ERP.$("#body-losses").innerHTML =
+        "<tr><td colspan='4'  class='oees-loading'>Loading...</td></tr>";
+      ERP.$("#body-activities").innerHTML =
+        "<tr><td colspan='13' class='oees-loading'>Loading...</td></tr>";
+      ERP.$("#body-tools").innerHTML =
+        "<tr><td colspan='11' class='oees-loading'>Loading...</td></tr>";
+      try {
+        const r = await fetch(API + "/flat?" + qString());
+        const d = await r.json();
+        if (d.error) throw new Error(d.error);
+        cache = d;
+        byId = {};
+        (d.sessions || []).forEach((s) => {
+          byId["session-" + s.entry_id] = s;
+        });
+        (d.activities || []).forEach((a) => {
+          byId["activity-" + a.entry_id] = a;
+        });
+        (d.tool_entries || []).forEach((t) => {
+          byId["tool-" + t.tool_id] = t;
+        });
+        ERP.$("#oees-period-sub").textContent =
+          "Showing " + d.period.from_date + " to " + d.period.to_date;
+        renderStats(d.totals);
+        renderSessions(oeeFilterSessionsByJcV2(d.sessions || []));
+        renderTopLosses(d.top_losses || []);
+        renderActivities(d.activities || []);
+        renderToolEntries(d.tool_entries || []);
+      } catch (e) {
+        const msg = "Error: " + ERP.esc(e.message);
+        ERP.$("#body-sessions").innerHTML =
+          "<tr><td colspan='13' class='oees-empty'>" + msg + "</td></tr>";
+        ERP.$("#body-losses").innerHTML =
+          "<tr><td colspan='4'  class='oees-empty'>" + msg + "</td></tr>";
+        ERP.$("#body-activities").innerHTML =
+          "<tr><td colspan='13' class='oees-empty'>" + msg + "</td></tr>";
+        ERP.$("#body-tools").innerHTML =
+          "<tr><td colspan='10' class='oees-empty'>" + msg + "</td></tr>";
+      }
+    }
+
+    function renderStats(t) {      if (!t) {
+        ERP.$("#oees-stats-strip").innerHTML = '<div class="summary-item"><div class="summary-label">No data</div></div>';
+        return;
+      }
+      var items = [
+        { label: "Sessions",     value: fmt(t.session_count) },
+        { label: "Avg OEE",      value: fmtPct(t.avg_oee_pct) },
+        { label: "Planned",      value: fmt(t.total_planned, 0) + '<span class="u"> min</span>' },
+        { label: "Utilised",     value: fmt(t.total_util, 0)    + '<span class="u"> min</span>' },
+        { label: "OK Produced",  value: fmt(t.total_ok != null ? t.total_ok : (t.ok_qty || 0), 0), cls: "green" },
+        { label: "Losses",       value: fmt(t.total_losses_min || 0, 0) + '<span class="u"> min</span>' },
+        { label: "Activities",   value: fmt(t.activity_count || 0) },
+        { label: "Tool Entries", value: fmt(t.tool_entry_count || 0) }
+      ];
+      ERP.$("#oees-stats-strip").innerHTML = items.map(function (it, i) {
+        var sep = i > 0 ? '<div class="summary-sep"></div>' : '';
+        return sep +
+          '<div class="summary-item">' +
+            '<div class="summary-label">' + it.label + '</div>' +
+            '<div class="summary-value' + (it.cls ? ' ' + it.cls : '') + '">' + it.value + '</div>' +
+          '</div>';
+      }).join('');
+    }
+
+    function renderSessions(rows) {
+      const body = ERP.$("#body-sessions");
+      ERP.$("#c-sessions").textContent = rows.length + " rows";
+      if (!rows.length) {
+        body.innerHTML =
+          "<tr><td colspan='13' class='oees-empty'>No sessions.</td></tr>";
+        return;
+      }
+      // group by entry_date
+      const groups = {};
+      const order = [];
+      rows.forEach((s) => {
+        if (!groups[s.entry_date]) {
+          groups[s.entry_date] = [];
+          order.push(s.entry_date);
+        }
+        groups[s.entry_date].push(s);
+      });
+      let h = "";
+      order.forEach((d) => {
+        const arr = groups[d];
+        const avgOee =
+          arr.reduce((sum, x) => sum + Number(x.oee_pct || 0), 0) / arr.length;
+        const dn = dayName(d);
+        h +=
+          "<tr class='dategrp'><td colspan='13'>" +
+          ERP.esc(d) +
+          (dn ? " \u00b7 " + ERP.esc(dn) : "") +
+          " <span class='meta'>" +
+          arr.length +
+          " sessions \u00b7 avg OEE " +
+          avgOee.toFixed(1) +
+          " %</span></td></tr>";
+        arr.forEach((s) => {
+          h +=
+            "<tr class='click' data-key='session-" +
+            s.entry_id +
+            "'>" +
+            "<td><span class='erp-badge' data-status='muted'>" +
+            ERP.esc(s.shift_name) +
+            "</span></td>" +
+            "<td>" +
+            ERP.esc(((s.machine_no || "") + " " + (s.machine_name || "")).trim()) +
+            "</td>" +
+            "<td>" +
+            ERP.esc(s.operator_name || "") +
+            "</td>" +
+            "<td>" +
+            ERP.esc(s.job_card_no || "") +
+            "</td>" +
+            "<td class='num'>" +
+            fmt(s.ok_qty) +
+            "</td>" +
+            "<td class='num'>" +
+            fmt(s.planned_minutes, 1) +
+            "</td>" +
+            "<td class='num'>" +
+            fmt(s.utilization_minutes, 1) +
+            "</td>" +
+            "<td class='num'>" +
+            fmt(s.run_minutes, 1) +
+            "</td>" +
+            "<td class='num'><span class='pct-cell' style='--w:" +
+            clamp01(s.ar_pct) +
+            "%'>" +
+            fmtPct(s.ar_pct) +
+            "</span></td>" +
+            "<td class='num'><span class='pct-cell' style='--w:" +
+            clamp01(s.pr_pct) +
+            "%'>" +
+            fmtPct(s.pr_pct) +
+            "</span></td>" +
+            "<td class='num'><span class='pct-cell' style='--w:" +
+            clamp01(s.qr_pct) +
+            "%'>" +
+            fmtPct(s.qr_pct) +
+            "</span></td>" +
+            "<td class='num'><span class='oee-cell' style='--w:" +
+            clamp01(s.oee_pct) +
+            "%'>" +
+            fmtPct(s.oee_pct) +
+            "</span></td>" +
+            "<td class='oee-actions-cell' style='white-space:nowrap;text-align:center;'>" +
+              (s.can_edit ? "<button type='button' class='oee-act-btn oee-act-edit' title='Edit entry' data-eid='" + s.entry_id + "' style='background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;border-radius:4px;padding:3px 7px;margin:0 2px;cursor:pointer;font-size:12px;'><i class=\"fa fa-pencil\" aria-hidden=\"true\"></i></button>" : "") +
+              (s.can_delete ? "<button type='button' class='oee-act-btn oee-act-del' title='Delete entry' data-eid='" + s.entry_id + "' style='background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:4px;padding:3px 7px;margin:0 2px;cursor:pointer;font-size:12px;'><i class=\"fa fa-trash\" aria-hidden=\"true\"></i></button>" : "") +
+
+              ((!s.can_edit && !s.can_delete) ? "<span style='color:#94a3b8;'>&mdash;</span>" : "") +
+            "</td>" +
+            "</tr>";
+        });
+      });
+      body.innerHTML = h;
+      body.querySelectorAll("tr.click").forEach((tr) => {
+        tr.addEventListener("click", (ev) => {
+          const editBtn = ev.target.closest(".oee-act-edit");
+          const delBtn = ev.target.closest(".oee-act-del");
+          if (editBtn) { ev.stopPropagation(); if (typeof window.openOeeEntryEdit === "function") { window.openOeeEntryEdit(parseInt(editBtn.dataset.eid, 10)); } return; }
+          if (delBtn)  { ev.stopPropagation(); if (typeof window.openOeeEntryDelete === "function") { window.openOeeEntryDelete(parseInt(delBtn.dataset.eid, 10)); } return; }
+
+          openDrill(tr.dataset.key);
+        });
+      });
+    }
+
+    function renderTopLosses(rows) {
+      const body = ERP.$("#body-losses");
+      ERP.$("#c-losses").textContent = rows.length + " rows";
+      if (!rows.length) {
+        body.innerHTML =
+          "<tr><td colspan='4' class='oees-empty'>No losses.</td></tr>";
+        return;
+      }
+      const maxMin = Math.max.apply(
+        null,
+        rows.map((r) => Number(r.total_min || 0)).concat([1]),
+      );
+      let h = "";
+      rows.forEach((l) => {
+        const w = Math.max(2, (Number(l.total_min || 0) / maxMin) * 100);
+        h +=
+          "<tr>" +
+          "<td><span class='loss-code'>" +
+          ERP.esc(l.code) +
+          "</span></td>" +
+          "<td>" +
+          ERP.esc(l.name || "") +
+          "</td>" +
+          "<td><span class='erp-badge' data-status='muted'>" +
+          ERP.esc(l.category) +
+          "</span></td>" +
+          "<td class='num'><span class='loss-bar-wrap' style='--w:" +
+          w.toFixed(0) +
+          "%'>" +
+          fmt(l.total_min, 1) +
+          "</span></td>" +
+          "</tr>";
+      });
+      body.innerHTML = h;
+    }
+
+    function typeTag(t) {
+      const u = String(t || "").toUpperCase();
+      if (u === "MACHINE_LOSS")
+        return "<span class='erp-badge' data-status='err'>Machine Loss</span>";
+      if (u === "TOOL_ROOM")
+        return "<span class='erp-badge' data-status='info'>Tool Room</span>";
+      if (u === "DEVELOPMENT")
+        return "<span class='erp-badge' data-status='muted'>Development</span>";
+      return "<span class='erp-badge' data-status='muted'>" + ERP.esc(u) + "</span>";
+    }
+    function typeLabel(t) {
+      const u = String(t || "").toUpperCase();
+      if (u === "MACHINE_LOSS") return "Machine Loss";
+      if (u === "TOOL_ROOM") return "Tool Room";
+      if (u === "DEVELOPMENT") return "Development";
+      return u;
+    }
+
+    function renderActivities(rows) {
+      /* OEE_ACTIVITY_ROW_ACTIONS_V3 */
+      /* OEE_ACTIVITY_DIRECT_CLICK_V4 */
+      const body = ERP.$("#body-activities");
+      ERP.$("#c-activities").textContent = rows.length + " rows";
+
+      if (!rows.length) {
+        body.innerHTML =
+          "<tr><td colspan='13' class='oees-empty'>No activities.</td></tr>";
+        return;
+      }
+
+      let h = "";
+
+      rows.forEach((a) => {
+        h +=
+          "<tr class='click' data-key='activity-" +
+          a.entry_id +
+          "'>" +
+          "<td>" +
+          ERP.esc(a.entry_date) +
+          "</td>" +
+          "<td><span class='erp-badge' data-status='muted'>" +
+          ERP.esc(a.shift_name) +
+          "</span></td>" +
+          "<td>" +
+          typeTag(a.activity_type) +
+          "</td>" +
+          "<td>" +
+          ERP.esc(a.activity_name || "") +
+          "</td>" +
+          "<td>" +
+          ERP.esc(
+            (
+              (a.machine_no || "")
+              + " "
+              + (a.machine_name || "")
+            ).trim()
+          ) +
+          "</td>" +
+          "<td>" +
+          ERP.esc(a.operator_name || "") +
+          "</td>" +
+          "<td>" +
+          ERP.esc(a.start_time || "") +
+          "</td>" +
+          "<td>" +
+          ERP.esc(a.end_time || "") +
+          "</td>" +
+          "<td class='num'>" +
+          fmt(a.planned_minutes, 1) +
+          "</td>" +
+          "<td class='num'>" +
+          fmt(a.utilization_minutes, 1) +
+          "</td>" +
+          "<td class='num'>" +
+          fmt(a.ar_loss_minutes, 1) +
+          "</td>" +
+          "<td class='num'>" +
+          fmt(a.pr_loss_minutes, 1) +
+          "</td>" +
+
+          "<td class='oee-actions-cell' " +
+          "style='white-space:nowrap;text-align:center;'>" +
+
+          "<button type='button' " +
+          "class='oee-act-btn oee-activity-edit' " +
+          "title='Edit activity' " +
+          "data-eid='" +
+          a.entry_id +
+          "' " +
+          "onclick='event.stopPropagation();window.openOeeActivityEditV1(" +
+          a.entry_id +
+          ");' " +
+          "style='" +
+          "background:#eef2ff;" +
+          "border:1px solid #c7d2fe;" +
+          "color:#3730a3;" +
+          "border-radius:4px;" +
+          "padding:3px 7px;" +
+          "margin:0 2px;" +
+          "cursor:pointer;" +
+          "font-size:12px;" +
+          "'>" +
+          "<i class=\"fa fa-pencil\" " +
+          "aria-hidden=\"true\"></i>" +
+          "</button>" +
+
+          "<button type='button' " +
+          "class='oee-act-btn oee-activity-del' " +
+          "title='Delete activity' " +
+          "data-eid='" +
+          a.entry_id +
+          "' " +
+          "onclick='event.stopPropagation();window.openOeeActivityDeleteV1(" +
+          a.entry_id +
+          ");' " +
+          "style='" +
+          "background:#fef2f2;" +
+          "border:1px solid #fecaca;" +
+          "color:#b91c1c;" +
+          "border-radius:4px;" +
+          "padding:3px 7px;" +
+          "margin:0 2px;" +
+          "cursor:pointer;" +
+          "font-size:12px;" +
+          "'>" +
+          "<i class=\"fa fa-trash\" " +
+          "aria-hidden=\"true\"></i>" +
+          "</button>" +
+
+          "</td>" +
+          "</tr>";
+      });
+
+      body.innerHTML = h;
+
+      body
+        .querySelectorAll("tr.click")
+        .forEach((tr) => {
+
+          tr.addEventListener(
+            "click",
+            (ev) => {
+
+              const editBtn =
+                ev.target.closest(
+                  ".oee-activity-edit"
+                );
+
+              const delBtn =
+                ev.target.closest(
+                  ".oee-activity-del"
+                );
+
+              if (editBtn) {
+
+                ev.stopPropagation();
+
+                if (
+                  typeof window
+                    .openOeeActivityEditV1
+                  === "function"
+                ) {
+                  window.openOeeActivityEditV1(
+                    parseInt(
+                      editBtn.dataset.eid,
+                      10
+                    )
+                  );
+                }
+
+                return;
+              }
+
+              if (delBtn) {
+
+                ev.stopPropagation();
+
+                if (
+                  typeof window
+                    .openOeeActivityDeleteV1
+                  === "function"
+                ) {
+                  window.openOeeActivityDeleteV1(
+                    parseInt(
+                      delBtn.dataset.eid,
+                      10
+                    )
+                  );
+                }
+
+                return;
+              }
+
+              openDrill(
+                tr.dataset.key
+              );
+            }
+          );
+        });
+    }
+
+
+    function renderToolEntries(rows) {
+      const body = ERP.$("#body-tools");
+
+      ERP.$("#c-tools").textContent =
+        rows.length + " rows";
+
+      if (!rows.length) {
+        body.innerHTML =
+          "<tr><td colspan='11' class='oees-empty'>No tool entries.</td></tr>";
+
+        return;
+      }
+
+      let h = "";
+
+      rows.forEach((t) => {
+
+        const toolLife =
+          t.tool_life === null
+          || t.tool_life === undefined
+          || t.tool_life === ""
+            ? ""
+            : fmt(t.tool_life, 3);
+
+        h +=
+          "<tr class='click' data-key='tool-" +
+          t.tool_id +
+          "'>" +
+
+          "<td>" +
+          ERP.esc(t.entry_date || "") +
+          "</td>" +
+
+          "<td><span class='erp-badge' data-status='muted'>" +
+          ERP.esc(t.shift_name || "") +
+          "</span></td>" +
+
+          "<td>" +
+          ERP.esc(t.job_card_no || "") +
+          "</td>" +
+
+          "<td>" +
+          ERP.esc(
+            (
+              (t.machine_no || "")
+              + " "
+              + (t.machine_name || "")
+            ).trim()
+          ) +
+          "</td>" +
+
+          "<td>" +
+          ERP.esc(t.operator_name || "") +
+          "</td>" +
+
+          "<td class='num'>" +
+          ERP.esc(t.position || "") +
+          "</td>" +
+
+          "<td><span class='uid-mono'>" +
+          ERP.esc(t.uid || "") +
+          "</span></td>" +
+
+          "<td>" +
+          ERP.esc(t.tool_name || "") +
+          "</td>" +
+
+          "<td class='num'>" +
+          ERP.esc(toolLife) +
+          "</td>" +
+
+          "<td>" +
+          ERP.esc(t.remark || "") +
+          "</td>" +
+
+          "</tr>";
+      });
+
+      body.innerHTML = h;
+
+      body
+        .querySelectorAll("tr.click")
+        .forEach((tr) =>
+          tr.addEventListener(
+            "click",
+            () => openDrill(
+              tr.dataset.key
+            )
+          )
+        );
+    }
+
+    function findLinkedEntry(entryId) {
+      if (!entryId) return null;
+      const s = (cache.sessions || []).find((x) => x.entry_id === entryId);
+      if (s) return { kind: "session", data: s };
+      const a = (cache.activities || []).find((x) => x.entry_id === entryId);
+      if (a) return { kind: "activity", data: a };
+      return null;
+    }
+
+    function statusBadge(status) {
+      const s = String(status || "").toUpperCase();
+      if (!s) return "";
+      let ds = "ok";
+      if (s === "AVAILABLE") ds = "ok";
+      else if (s === "IN USE" || s === "IN_USE" || s === "ASSIGNED")
+        ds = "info";
+      else if (s === "SCRAP" || s === "SCRAPPED") ds = "err";
+      else if (s === "REGRIND" || s === "SEND_FOR_REGRIND") ds = "warn";
+      else ds = "info";
+      return "<span class='erp-badge' data-status='" + ds + "'>" + ERP.esc(s) + "</span>";
+    }
+
+    
+    // ============================================================
+    // SHIFT_TIMES_V1 — keep in sync with
+    //   static/js/oee_machine_operator.js  (MACHINE_OEE_SHIFT_TIMES_V11)
+    // ============================================================
+    var SHIFT_TIMES = {
+      "Shift 1": { start: "08:00:00", end: "19:00:00" },
+      "Shift 2": { start: "19:00:00", end: "06:00:00" }
+    };
+    function _timeToMin(t) {
+      if (!t) return null;
+      var p = String(t).split(":");
+      var h = parseInt(p[0], 10), m = parseInt(p[1] || "0", 10);
+      if (isNaN(h) || isNaN(m)) return null;
+      return h * 60 + m;
+    }
+    function _fmtMin(v) {
+      var h = Math.floor(v / 60), m = v % 60;
+      return h > 0 ? (h + "h " + (m ? m + "m" : "")).trim() : (m + " min");
+    }
+    
+    function _normalizeShiftName(name) {
+      if (!name) return null;
+      var s = String(name).trim().toLowerCase();
+      if (s === "shift 1" || s === "shift1" || s === "1st" || s === "1"
+          || s === "day" || s === "day shift" || s === "shift-1") return "Shift 1";
+      if (s === "shift 2" || s === "shift2" || s === "2nd" || s === "2"
+          || s === "night" || s === "night shift" || s === "shift-2") return "Shift 2";
+      // Fall back: try exact match to SHIFT_TIMES keys
+      if (typeof SHIFT_TIMES !== "undefined" && SHIFT_TIMES[name]) return name;
+      return null;
+    }
+    
+    function computeShiftDistribution(rec) {
+      if (!rec) return null;
+      var rawShiftName = rec.shift_name || rec.shift;
+      var shiftName = _normalizeShiftName(rawShiftName);
+      var shift = shiftName ? SHIFT_TIMES[shiftName] : null;
+      if (!shift) return null;
+      var startTime = rec.start_time || rec.session_start_time || rec.entry_start_time;
+      var endTime   = rec.end_time   || rec.session_end_time   || rec.entry_end_time;
+      if (!startTime || !endTime) return null;
+      var entryStart = _timeToMin(startTime);
+      var entryEnd   = _timeToMin(endTime);
+      var shiftStart = _timeToMin(shift.start);
+      var shiftEnd   = _timeToMin(shift.end);
+      if (entryStart == null || entryEnd == null) return null;
+      // Handle Shift 2 crossing midnight
+      if (shiftEnd < shiftStart) {
+        shiftEnd += 1440;
+        if (entryStart < shiftStart - 720) entryStart += 1440; // morning-of-next-day
+        if (entryEnd   < shiftStart - 720) entryEnd   += 1440;
+      }
+      if (entryEnd < entryStart) entryEnd += 1440; // entry crosses midnight
+      var before  = Math.max(0, Math.min(entryEnd, shiftStart) - entryStart);
+      var inShift = Math.max(0, Math.min(entryEnd, shiftEnd) - Math.max(entryStart, shiftStart));
+      var after   = Math.max(0, entryEnd - shiftEnd);
+      return {
+        shiftName: shiftName,
+        shiftWindow: shift.start.slice(0,5) + " - " + shift.end.slice(0,5),
+        entryStart: String(startTime).slice(0,5),
+        entryEnd:   String(endTime).slice(0,5),
+        total: entryEnd - entryStart,
+        before: before, inShift: inShift, after: after
+      };
+    }
+    function renderShiftDistribution(rec) {
+      var d = computeShiftDistribution(rec);
+      if (!d) return "";
+      if (d.before === 0 && d.after === 0) return ""; // fully inside shift
+      var rows = "";
+      if (d.before > 0) {
+        rows += '<tr><td class="lbl">Before ' + d.shiftName + '</td>' +
+                '<td class="num">' + d.before + ' min</td>' +
+                '<td class="sub">outside shift window</td></tr>';
+      }
+      rows += '<tr class="hi"><td class="lbl">In ' + d.shiftName + '</td>' +
+              '<td class="num">' + d.inShift + ' min</td>' +
+              '<td class="sub">counted in shift capacity</td></tr>';
+      if (d.after > 0) {
+        rows += '<tr><td class="lbl">After ' + d.shiftName + '</td>' +
+                '<td class="num">' + d.after + ' min</td>' +
+                '<td class="sub">outside shift window</td></tr>';
+      }
+      return "<div class='erp-section'>" +
+        "<div class='erp-sec-title'><i class='fa fa-clock-o'></i>Shift Distribution</div>" +
+        "<div class='shift-dist-sub'>Entry " + d.entryStart + " – " + d.entryEnd +
+        " (" + d.total + " min) · " + d.shiftName + " window " + d.shiftWindow + "</div>" +
+        "<table class='shift-dist-tbl'><tbody>" + rows + "</tbody></table>" +
+        "</div>";
+    }
+
+    function openDrill(key) {
+      const rec = byId[key];
+      if (!rec) return;
+      const kind = key.split("-")[0];
+      if (kind === "session") renderSessionPanel(rec);
+      if (kind === "activity") renderActivityPanel(rec);
+      if (kind === "tool") renderToolPanel(rec);
+      // Append Shift Distribution for time-bound records
+      if (kind === "session" || kind === "activity") {
+        try {
+          var _sd = renderShiftDistribution(rec);
+          console.log("[shift-dist]", "kind:", kind,
+                      "shift_name:", rec.shift_name,
+                      "start:", rec.start_time,
+                      "end:", rec.end_time,
+                      "html_len:", (_sd || "").length);
+          if (_sd) {
+            var _body = document.getElementById("drillBody");
+            if (_body) _body.insertAdjacentHTML("beforeend", _sd);
+          }
+        } catch (e) { console.error("[shift-dist] error:", e); }
+      }
+      ERP.$("#drillOverlay").classList.add("open");
+      ERP.$("#drillPanel").classList.add("open");
+      ERP.$("#drillPanel").setAttribute("aria-hidden", "false");
+    }
+    function closeDrill() {
+      _oeeToggleEditKpis(false);
+      ERP.$("#drillOverlay").classList.remove("open");
+      ERP.$("#drillPanel").classList.remove("open");
+      ERP.$("#drillPanel").setAttribute("aria-hidden", "true");
+    }
+
+    // ============================================================
+    // AUTO_OEE_ENTRY_EDIT_DELETE_UI_V1
+    // ============================================================
+    let _oeeEditState = { entry: null, losses: [], entryId: null, filterData: null };
+
+    // OEE_EDIT_TIME_NORMALIZE_V1
+    // Verbatim port of normalizeOeeTimeV79 from the operator
+    // page so the edit form accepts exactly the same typing:
+    //   8      -> 08:00:00
+    //   930    -> 09:30:00
+    //   0930   -> 09:30:00
+    //   08000  -> 08:00:00
+    //   93000  -> 09:30:00
+    //   190000 -> 19:00:00
+    // Returns "" for empty and null for invalid.
+    function _oeePad2(v) { return String(v).padStart(2, "0"); }
+
+    function _oeeNormalizeTime(value) {
+      const raw = String(value || "").trim();
+      if (!raw) return "";
+
+      if (raw.includes(":")) {
+        const parts = raw.split(":");
+        if (parts.length !== 2 && parts.length !== 3) return null;
+        const hh = Number(parts[0]);
+        const mm = Number(parts[1]);
+        const ss = parts.length === 3 ? Number(parts[2]) : 0;
+        if (!Number.isInteger(hh) || !Number.isInteger(mm) || !Number.isInteger(ss)
+            || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
+        return _oeePad2(hh) + ":" + _oeePad2(mm) + ":" + _oeePad2(ss);
+      }
+
+      const digits = raw.replace(/\D/g, "");
+      if (!digits || digits.length > 6) return null;
+
+      let hh = 0, mm = 0, ss = 0;
+
+      if (digits.length <= 2) {
+        hh = Number(digits);
+      } else if (digits.length <= 4) {
+        const v4 = digits.padStart(4, "0");
+        hh = Number(v4.slice(0, 2));
+        mm = Number(v4.slice(2, 4));
+      } else if (digits.length === 5) {
+        const dH = Number(digits.slice(0, 2));
+        const dM = Number(digits.slice(2, 4));
+        const dS = Number(digits.slice(4, 5));
+        if (dH <= 23 && dM <= 59 && dS <= 59) {
+          hh = dH; mm = dM; ss = dS;
+        } else {
+          const v6 = digits.padStart(6, "0");
+          hh = Number(v6.slice(0, 2));
+          mm = Number(v6.slice(2, 4));
+          ss = Number(v6.slice(4, 6));
+        }
+      } else {
+        hh = Number(digits.slice(0, 2));
+        mm = Number(digits.slice(2, 4));
+        ss = Number(digits.slice(4, 6));
+      }
+
+      if (!Number.isInteger(hh) || !Number.isInteger(mm) || !Number.isInteger(ss)
+          || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
+
+      return _oeePad2(hh) + ":" + _oeePad2(mm) + ":" + _oeePad2(ss);
+    }
+
+    // Normalize on commit only, never while typing. Same as operator.
+    function _oeeWireTimeFields() {
+      const ids = ["start_time", "end_time", "cycle-hms", "load_unload-hms"];
+      const durations = { "cycle-hms": 1, "load_unload-hms": 1 };
+
+      ids.forEach(function (id) {
+        const inp = document.getElementById("oee-edit-" + id);
+        if (!inp || inp.dataset.timeWired === "1") return;
+        inp.dataset.timeWired = "1";
+
+        const commit = function () {
+          const raw = String(inp.value || "").trim();
+          if (!raw) {
+            if (durations[id]) inp.value = "00:00:00";
+            inp.style.borderColor = "#cbd5e1";
+            return;
+          }
+          const norm = _oeeNormalizeTime(raw);
+          if (norm === null) {
+            inp.style.borderColor = "#dc2626";
+            return;
+          }
+          inp.value = norm;
+          inp.style.borderColor = "#cbd5e1";
+        };
+
+        inp.addEventListener("change", commit);
+        inp.addEventListener("blur", commit);
+      });
+    }
+    let _oeeDeleteState = { entryId: null };
+    let _oeeFilterCache = null;
+
+    // OEE_EDIT_FULL_LOSS_GRID_V1
+    // Cache of the full A1-A27 master so every code can be given
+    // minutes, not only the ones already saved on the entry.
+    let _oeeLossTypesCache = null;
+
+    async function _oeeLoadLossTypes() {
+      if (_oeeLossTypesCache) return _oeeLossTypesCache;
+      try {
+        const res = await fetch("/api/oee/master-data", { cache: "no-store" });
+        const d = await res.json();
+        _oeeLossTypesCache = Array.isArray(d.loss_types) ? d.loss_types : [];
+      } catch (e) {
+        _oeeLossTypesCache = [];
+      }
+      return _oeeLossTypesCache;
+    }
+
+    function _oeeMergeLosses(entryLosses, lossTypes) {
+      const saved = {};
+      (entryLosses || []).forEach(function (lo) {
+        saved[String(lo.loss_code || "").toUpperCase().trim()] = lo;
+      });
+
+      if (!lossTypes || !lossTypes.length) return (entryLosses || []);
+
+      const ordered = lossTypes.slice().sort(function (a, b) {
+        return (a.display_order || 0) - (b.display_order || 0);
+      });
+
+      return ordered.map(function (lt) {
+        const code = String(lt.loss_code || "").toUpperCase().trim();
+        const hit = saved[code];
+        return {
+          loss_type_id: lt.id,
+          loss_code: lt.loss_code,
+          loss_name: lt.loss_name,
+          loss_category: lt.loss_category,
+          loss_minutes: hit ? (hit.loss_minutes || 0) : 0
+        };
+      });
+    }
+
+    async function _oeeLoadFilterData() {
+      if (_oeeFilterCache) return _oeeFilterCache;
+      try {
+        const r = await fetch("/api/oee-machine-summary/filters", { cache: "no-store" });
+        const d = await r.json();
+        _oeeFilterCache = d || {};
+      } catch (e) {
+        _oeeFilterCache = { zones: [], machines: [], operators: [] };
+      }
+      return _oeeFilterCache;
+    }
+
+    function _oeeEsc(v) {
+      return String(v === null || v === undefined ? "" : v)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    function _oeeInputStyle() {
+      return "width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:5px;font-size:12px;font-family:inherit;background:#fff;";
+    }
+
+    function _oeeLabelStyle() {
+      return "font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:3px;";
+    }
+
+    async function openOeeEntryEdit(entryId) {
+      if (!entryId) return;
+      _oeeEditState.entryId = entryId;
+      _oeeToggleEditKpis(true);
+      ["oee-edit-live-oee", "oee-edit-live-pr", "oee-edit-live-plva"]
+        .forEach(function (id) {
+          const el = document.getElementById(id);
+          if (el) el.textContent = "--";
+        });
+      ERP.$("#drillEyebrow").textContent = "Edit OEE Entry";
+      ERP.$("#drillTitle").textContent = "Entry #" + entryId;
+      ERP.$("#drillSub").textContent = "Loading...";
+      ERP.$("#drillBody").innerHTML = '<div style="padding:24px;text-align:center;color:#64748b;">Loading entry...</div>';
+      ERP.$("#drillOverlay").classList.add("open");
+      ERP.$("#drillPanel").classList.add("open");
+      ERP.$("#drillPanel").setAttribute("aria-hidden", "false");
+      try {
+        const res = await fetch("/api/oee/entry/" + entryId, { cache: "no-store" });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || "Unable to load entry");
+        _oeeEditState.entry = data.entry;
+        const _entryLosses = Array.isArray(data.losses) ? data.losses : [];
+        const _lossTypes = await _oeeLoadLossTypes();
+        _oeeEditState.losses = _oeeMergeLosses(_entryLosses, _lossTypes);
+        _oeeEditState.filterData = await _oeeLoadFilterData();
+        _oeeRenderEditForm();
+      } catch (e) {
+        ERP.$("#drillBody").innerHTML = '<div style="padding:16px;color:#b91c1c;">Error: ' + _oeeEsc(e.message) + '</div>';
+      }
+    }
+
+    // OEE_EDIT_LIVE_KPI_HEADER_V1
+    // Preview only. Save continues to use the existing backend.
+    function _oeeToggleEditKpis(show) {
+      const live = document.getElementById("oee-edit-live-header");
+      const normal = document.getElementById("oee-drill-normal-heading");
+      if (live) live.style.display = show ? "block" : "none";
+      if (normal) normal.style.display = show ? "none" : "block";
+    }
+
+    function _oeeUpdateLiveEditKpis() {
+      const state = _oeeEditState;
+      const entry = state.entry || {};
+      const root = document.getElementById("drillBody");
+      if (!root) return;
+
+      const input = function (id) {
+        const el = document.getElementById("oee-edit-" + id);
+        return el ? String(el.value || "").trim() : "";
+      };
+
+      const number = function (v) {
+        const n = Number(v);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+      };
+
+      const duration = function (raw) {
+        const normalized = _oeeNormalizeTime(raw);
+        if (normalized === null) return null;
+        if (!normalized) return 0;
+        const m = /^(\d{2}):(\d{2}):(\d{2})$/.exec(normalized);
+        if (!m) return null;
+        return Number(m[1]) * 60 +
+               Number(m[2]) +
+               Number(m[3]) / 60;
+      };
+
+      const clock = function (raw) {
+        const normalized = _oeeNormalizeTime(raw);
+        if (normalized === null || !normalized) return null;
+        const m = /^(\d{2}):(\d{2}):(\d{2})$/.exec(normalized);
+        if (!m) return null;
+        return Number(m[1]) * 60 +
+               Number(m[2]) +
+               Number(m[3]) / 60;
+      };
+
+      const set = function (id, value) {
+        const el = document.getElementById(id);
+        if (el) {
+          el.textContent = value === null ||
+                           !Number.isFinite(value)
+            ? "--"
+            : value.toFixed(2) + "%";
+        }
+      };
+
+      const machineSelect =
+        document.getElementById("oee-edit-machine_id");
+
+      const selected =
+        machineSelect &&
+        machineSelect.selectedOptions &&
+        machineSelect.selectedOptions[0];
+
+      const machineNo = String(
+        selected && selected.dataset.machineNo
+          ? selected.dataset.machineNo
+          : entry.machine_no || ""
+      ).trim().toUpperCase().replace(/\s+/g, " ");
+
+      // Matches NMTG's confirmed Excel machine profiles.
+      const p01 = ["CNC 01", "CNC 02"];
+      const p02 = ["CNC 03", "CNC 05", "CNC 06", "CNC 31", "CNC 32"];
+
+      const p06 = [
+        "CNC 15", "CNC 17", "VMC 01", "VMC 02", "VMC 03",
+        "CNC 11", "CNC 19", "CNC 20", "CNC 27",
+        "CNC 16", "CNC 24", "CNC 34", "VMC 04", "VMC 6",
+        "CNC 10", "CNC 13", "CNC 22", "CNC 23",
+        "CNC 25", "CNC 26", "CNC 28", "CNC 29", "CNC 33"
+      ];
+
+      let profile = null;
+      if (p01.includes(machineNo)) profile = "P01";
+      else if (p02.includes(machineNo)) profile = "P02";
+      else if (p06.includes(machineNo)) profile = "P06";
+
+      if (!profile) {
+        set("oee-edit-live-oee", null);
+        set("oee-edit-live-pr", null);
+        set("oee-edit-live-plva", null);
+        return;
+      }
+
+      const start = clock(input("start_time"));
+      const end = clock(input("end_time"));
+
+      if (
+        (input("start_time") && start === null) ||
+        (input("end_time") && end === null)
+      ) {
+        set("oee-edit-live-oee", null);
+        set("oee-edit-live-pr", null);
+        set("oee-edit-live-plva", null);
+        return;
+      }
+
+      const planned =
+        start !== null && end !== null
+          ? Math.round((((end - start) % 1440 + 1440) % 1440) * 100) / 100
+          : 660;
+
+      const cycle = duration(input("cycle-hms"));
+      const load = duration(input("load_unload-hms"));
+
+      if (cycle === null || load === null) {
+        set("oee-edit-live-oee", null);
+        set("oee-edit-live-pr", null);
+        set("oee-edit-live-plva", null);
+        return;
+      }
+
+      const ideal = cycle + load;
+
+      const ok = number(input("ok_qty"));
+      const rejected = number(input("rejected_qty"));
+      const hold = number(input("hold_qty"));
+      const total = ok + rejected + hold;
+
+      const losses = {};
+
+      (state.losses || []).forEach(function (lo, i) {
+        const el = root.querySelector(
+          'input[data-loss-idx="' + i + '"]'
+        );
+        const code = String(lo.loss_code || "").toUpperCase();
+        const value = el ? el.value : lo.loss_minutes;
+        losses[code] = number(value);
+      });
+
+      const prCodes = profile === "P06"
+        ? ["A4", "A6", "A9", "A16"]
+        : ["A17", "A21", "A22"];
+
+      let arLoss = 0;
+      let prLoss = 0;
+
+      Object.keys(losses).forEach(function (code) {
+        if (prCodes.includes(code)) {
+          prLoss += losses[code];
+        }
+        if (profile !== "P06" || !prCodes.includes(code)) {
+          arLoss += losses[code];
+        }
+      });
+
+      const targetCode = profile === "P02" ? "A8" : "A7";
+      const targetDeduction = losses[targetCode] || 0;
+
+      const utilization = Math.max(planned - arLoss, 0);
+      const afterPr = Math.max(utilization - prLoss, 0);
+      const run = ok > 0 ? ok * ideal : 0;
+
+      const ar = planned > 0 ? utilization / planned : 0;
+      const pr = afterPr > 0 ? run / afterPr : 0;
+      const qr = total > 0 ? ok / total : 1;
+      const oee = ar * pr * qr;
+
+      const target = ideal > 0
+        ? (planned - targetDeduction) / ideal
+        : null;
+
+      const plva = target !== null && target !== 0
+        ? total / target
+        : null;
+
+      set("oee-edit-live-oee", oee * 100);
+      set("oee-edit-live-pr", pr * 100);
+      set("oee-edit-live-plva", plva === null ? null : plva * 100);
+    }
+
+    function _oeeRenderEditForm() {
+      const e = _oeeEditState.entry || {};
+      const losses = _oeeEditState.losses || [];
+      const filters = _oeeEditState.filterData || { zones: [], machines: [], operators: [] };
+      const IS = _oeeInputStyle() + "font-family:inherit;";
+      const LS = _oeeLabelStyle();
+
+      // Normalize existing shift value to canonical "Shift 1" / "Shift 2"
+      const shiftRaw = String(e.shift_name || "").trim().toLowerCase();
+      let shiftCanonical = "Shift 1";
+      if (shiftRaw === "shift 2" || shiftRaw === "2nd" || shiftRaw === "2") shiftCanonical = "Shift 2";
+
+      const fld = (id, label, val, type) => {
+        type = type || "text";
+        return '<div style="min-width:0;">'
+          + '<label style="' + LS + '">' + label + '</label>'
+          + '<input type="' + type + '" id="oee-edit-' + id + '" value="' + _oeeEsc(val === null || val === undefined ? "" : val) + '" style="' + IS + '" />'
+          + '</div>';
+      };
+      const numFld = (id, label, val) => fld(id, label, val, "number");
+      // OEE_EDIT_OPERATOR_TIME_FIELDS_V1
+      // Same shape the operator types on the OEE Entry page:
+      // plain HH:MM:SS text, no browser time widget. Keeping the
+      // stored value verbatim also stops "8:00:00" -> "08:00:00"
+      // being logged as a real change.
+      const timeFld = (id, label, val) => {
+        const v = String(val === null || val === undefined ? "" : val).trim().substring(0, 8);
+        return '<div style="min-width:0;">'
+          + '<label style="' + LS + '">' + label + '</label>'
+          + '<input type="text" id="oee-edit-' + id + '" value="' + _oeeEsc(v) + '"'
+          + ' placeholder="HH:MM:SS" maxlength="8" inputmode="numeric" autocomplete="off"'
+          + ' style="' + IS + '" />'
+          + '</div>';
+      };
+
+      // Duration shown as HH:MM:SS, stored as minutes + seconds.
+      const _hms = (mins, secs) => {
+        let m = Number(mins || 0);
+        let sc = Number(secs || 0);
+        if (!isFinite(m) || m < 0) m = 0;
+        if (!isFinite(sc) || sc < 0) sc = 0;
+        const hh = Math.floor(m / 60);
+        const mm = m % 60;
+        const pad = (n) => (String(n).length < 2 ? "0" + n : String(n));
+        return pad(hh) + ":" + pad(mm) + ":" + pad(sc);
+      };
+
+      const durFld = (id, label, mins, secs) =>
+        '<div style="margin-bottom:10px;"><label style="' + LS + '">' + label + '</label>'
+        + '<input type="text" id="oee-edit-' + id + '-hms" value="' + _oeeEsc(_hms(mins, secs)) + '"'
+        + ' placeholder="HH:MM:SS" maxlength="8" inputmode="numeric" autocomplete="off"'
+        + ' style="' + IS + '" />'
+        + '</div>';
+      const dateFld = (id, label, val) => fld(id, label, (val || "").substring(0, 10), "date");
+
+      // Shift dropdown -- only 2 canonical options
+      const shiftDropdown = '<div>'
+        + '<label style="' + LS + '">Shift</label>'
+        + '<select id="oee-edit-shift_name" style="' + IS + '">'
+        + '<option value="Shift 1"' + (shiftCanonical === "Shift 1" ? " selected" : "") + '>Shift 1</option>'
+        + '<option value="Shift 2"' + (shiftCanonical === "Shift 2" ? " selected" : "") + '>Shift 2</option>'
+        + '</select></div>';
+
+      // Zone dropdown
+      const zoneOpts = (filters.zones || []).map(function (z) {
+        return '<option value="' + _oeeEsc(z) + '"' + (String(e.zone || "") === String(z) ? " selected" : "") + '>' + _oeeEsc(z) + '</option>';
+      }).join("");
+      const zoneDropdown = '<div>'
+        + '<label style="' + LS + '">Zone</label>'
+        + '<select id="oee-edit-zone" style="' + IS + '">'
+        + '<option value="">-- pick zone --</option>' + zoneOpts
+        + '</select></div>';
+
+      // Machine dropdown (value=machine_id; data attrs for no/name)
+      const machineOpts = (filters.machines || []).map(function (m) {
+        const sel = (Number(e.machine_id) === Number(m.id)) ? " selected" : "";
+        return '<option value="' + _oeeEsc(m.id) + '" data-machine-no="' + _oeeEsc(m.machine_no || "") + '" data-machine-name="' + _oeeEsc(m.machine_name || "") + '"' + sel + '>'
+          + _oeeEsc((m.machine_no || "") + " \u2014 " + (m.machine_name || ""))
+          + '</option>';
+      }).join("");
+      const machineDropdown = '<div style="grid-column:1/-1;">'
+        + '<label style="' + LS + '">Machine</label>'
+        + '<select id="oee-edit-machine_id" style="' + IS + '">'
+        + '<option value="">-- pick machine --</option>' + machineOpts
+        + '</select></div>';
+
+      // Operator dropdown (value=operator_user_id; data attrs for emp#/name)
+      // OEE_EDIT_OPERATOR_MATCH_V2
+      // The old test marked EVERY option that matched any one of
+      // the three keys. When two matched, the browser kept the
+      // last, so the wrong operator showed and the next save wrote
+      // that wrong operator onto the entry.
+      //
+      // Resolve to exactly ONE option first, in a fixed order of
+      // trust, then mark only that one.
+      const _opList = filters.operators || [];
+      const _entryMaster = e.operator_master_id;
+      const _entryEmp = String(e.operator_employee_no || "").trim().toLowerCase();
+      const _entryName = String(e.operator_name || "").trim().toLowerCase();
+
+      let _matchId = null;
+
+      _opList.forEach(function (op) {
+        if (_matchId === null
+            && _entryEmp
+            && _entryEmp === String(op.employee_no || "").trim().toLowerCase()) {
+          _matchId = op.id;
+        }
+      });
+
+      if (_matchId === null) {
+        _opList.forEach(function (op) {
+          if (_matchId === null
+              && _entryMaster != null
+              && Number(_entryMaster) === Number(op.id)) {
+            _matchId = op.id;
+          }
+        });
+      }
+
+      if (_matchId === null) {
+        _opList.forEach(function (op) {
+          if (_matchId === null
+              && _entryName
+              && _entryName === String(op.operator_name || "").trim().toLowerCase()) {
+            _matchId = op.id;
+          }
+        });
+      }
+
+      const opOpts = _opList.map(function (op) {
+        const sel = (_matchId !== null && Number(op.id) === Number(_matchId))
+          ? " selected"
+          : "";
+        return '<option value="' + _oeeEsc(op.id) + '" data-employee-no="' + _oeeEsc(op.employee_no || "") + '" data-operator-name="' + _oeeEsc(op.operator_name || "") + '"' + sel + '>'
+          + _oeeEsc((op.employee_no || "") + " \u2014 " + (op.operator_name || ""))
+          + '</option>';
+      }).join("");
+      const operatorDropdown = '<div style="grid-column:1/-1;">'
+        + '<label style="' + LS + '">Operator (Employee # &mdash; Name)</label>'
+        + '<select id="oee-edit-operator_user_id" style="' + IS + '">'
+        + '<option value="">-- pick operator --</option>' + opOpts
+        + '</select></div>';
+
+      // OEE_EDIT_OPERATOR_IDENTITY_FIELD_V1
+      // Zone logins are shared, so an operator editing his own
+      // entry must say who he is. Ignored for admin / plant head.
+      const identityOpts = (filters.operators || []).map(function (op) {
+        return '<option value="' + _oeeEsc(op.employee_no || "") + '">'
+          + _oeeEsc((op.employee_no || "") + " \u2014 " + (op.operator_name || ""))
+          + '</option>';
+      }).join("");
+      const identityDropdown = '<div style="grid-column:1/-1;">'
+        + '<label style="' + LS + '">I am (operators must confirm)</label>'
+        + '<select id="oee-edit-editor_operator" style="' + IS + '">'
+        + '<option value="">-- select your name / code --</option>' + identityOpts
+        + '</select>'
+        + '<div style="font-size:10px;color:#94a3b8;margin-top:3px;">'
+        + 'Required when an operator edits. Must match the operator on this entry.'
+        + '</div></div>';
+
+      // IDENTITY grid: 2 cols; row1 Date+Shift; row2 Zone (spans 1) actually let's do 2x2 then full-width machine + operator
+      const identity = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">'
+        + dateFld("entry_date", "Entry Date", e.entry_date)
+        + shiftDropdown
+        + zoneDropdown
+        + '<div></div>'
+        + machineDropdown
+        + operatorDropdown
+        + identityDropdown
+        + '</div>';
+
+      const jc = '<div style="display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:14px;">'
+        + fld("job_card_no", "JC No", e.job_card_no)
+        + fld("item_name", "Item Name", e.item_name)
+        + fld("process_name", "Process Name", e.process_name)
+        + '</div>';
+
+      // TIMING - grouped by pair
+      const timing = ''
+        + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">'
+        + timeFld("start_time", "Start Time", e.start_time)
+        + timeFld("end_time", "End Time", e.end_time)
+        + '</div>'
+        + durFld("cycle", "Cycle Time", e.cycle_minutes, e.cycle_seconds)
+        + durFld("load_unload", "Load / Unload Time", e.load_unload_minutes, e.load_unload_seconds);
+
+      const qty = '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:14px;">'
+        + numFld("ok_qty", "OK Qty", e.ok_qty)
+        + numFld("rejected_qty", "Rejected Qty", e.rejected_qty)
+        + numFld("hold_qty", "Hold Qty", e.hold_qty)
+        + '</div>';
+
+      const remarks = '<div style="margin-bottom:14px;">'
+        + '<label style="' + LS + '">Remarks</label>'
+        + '<textarea id="oee-edit-remarks" rows="2" style="' + IS + ';resize:vertical;">' + _oeeEsc(e.remarks || "") + '</textarea>'
+        + '</div>';
+
+      let lossRows = '';
+      losses.forEach(function (lo, i) {
+        lossRows += '<div style="display:flex;align-items:center;gap:6px;padding:4px 6px;background:' + (i % 2 ? "#f8fafc" : "#fff") + ';border-radius:4px;">'
+          + '<span style="min-width:36px;font-weight:800;color:#374151;font-size:11px;">' + _oeeEsc(lo.loss_code) + '</span>'
+          + '<span style="padding:1px 6px;border-radius:3px;background:' + (String(lo.loss_category || "").toUpperCase() === "PR" ? "#dbeafe;color:#1d4ed8" : "#fef3c7;color:#92400e") + ';font-size:9px;font-weight:800;">' + _oeeEsc((lo.loss_category || "AR").toUpperCase()) + '</span>'
+          + '<span style="flex:1;font-size:11px;color:#475569;">' + _oeeEsc(lo.loss_name || "") + '</span>'
+          + '<input type="text" inputmode="decimal" autocomplete="off" class="oee-edit-loss-input" data-loss-idx="' + i + '" value="' + _oeeEsc(Number(lo.loss_minutes || 0) > 0 ? lo.loss_minutes : "") + '" placeholder="" style="width:80px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:4px;font-size:11px;text-align:right;font-family:inherit;" />'
+          + '<span style="font-size:10px;color:#94a3b8;">min</span>'
+          + '</div>';
+      });
+      const lossesBlock = '<div style="margin-bottom:14px;">'
+        + '<label style="' + LS + '">Losses A1 &ndash; A27 <span style="font-weight:500;color:#94a3b8;">(minutes; 0 or blank = none)</span></label>'
+        + '<div style="border:1px solid #e2e8f0;border-radius:6px;padding:6px;max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;">'
+        + (lossRows || '<div style="padding:8px;color:#94a3b8;font-size:11px;">No losses recorded.</div>')
+        + '</div></div>';
+
+      const BTN = ';font-family:inherit;font-size:13px;';
+      const actions = '<div style="display:flex;gap:10px;justify-content:flex-end;padding-top:12px;border-top:1px solid #e2e8f0;margin-top:8px;">'
+        + '<button type="button" id="oee-edit-cancel" style="padding:8px 16px;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:6px;font-weight:700;cursor:pointer' + BTN + '">Cancel</button>'
+        + '<button type="button" id="oee-edit-save" style="padding:8px 18px;border:0;background:#173d68;color:#fff;border-radius:6px;font-weight:800;cursor:pointer' + BTN + '">Save Changes</button>'
+        + '</div>';
+
+      ERP.$("#drillSub").textContent = "";
+      ERP.$("#drillBody").innerHTML =
+        '<div style="padding:6px 14px 14px 14px;">'
+        + '<div style="font-size:11px;color:#78350f;margin-bottom:14px;padding:8px 10px;background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;">'
+        + '<strong>Note:</strong> OEE ratios recompute automatically on Save. All changes are logged.'
+        + '</div>'
+        + '<h4 style="margin:0 0 8px 0;font-size:12px;color:#1f272e;text-transform:uppercase;letter-spacing:0.5px;font-weight:800;">Identity</h4>' + identity
+        + '<h4 style="margin:14px 0 8px 0;font-size:12px;color:#1f272e;text-transform:uppercase;letter-spacing:0.5px;font-weight:800;">Job Card</h4>' + jc
+        + '<h4 style="margin:14px 0 8px 0;font-size:12px;color:#1f272e;text-transform:uppercase;letter-spacing:0.5px;font-weight:800;">Timing</h4>' + timing
+        + '<h4 style="margin:14px 0 8px 0;font-size:12px;color:#1f272e;text-transform:uppercase;letter-spacing:0.5px;font-weight:800;">Quantities</h4>' + qty
+        + remarks
+        + lossesBlock
+        + actions
+        + '</div>';
+
+      document.getElementById("oee-edit-cancel").addEventListener("click", closeDrill);
+      document.getElementById("oee-edit-save").addEventListener("click", submitOeeEntryEdit);
+      _oeeWireTimeFields();
+
+      const liveBody = document.getElementById("drillBody");
+      const liveRecalc = function (event) {
+        if (
+          event.target &&
+          event.target.matches &&
+          event.target.matches("input,select,textarea")
+        ) {
+          _oeeUpdateLiveEditKpis();
+        }
+      };
+
+      liveBody.addEventListener("input", liveRecalc);
+      liveBody.addEventListener("change", liveRecalc);
+      _oeeUpdateLiveEditKpis();
+    }
+
+    async function submitOeeEntryEdit() {
+      const state = _oeeEditState;
+      if (!state.entryId) return;
+      const gv = (id) => (document.getElementById("oee-edit-" + id) || {}).value;
+      const numOr = (v) => { const n = parseInt(v || "0", 10); return isNaN(n) ? 0 : n; };
+
+      // Machine dropdown: derive machine_no + machine_name from selected option data
+      const mSel = document.getElementById("oee-edit-machine_id");
+      const mOpt = mSel && mSel.selectedOptions && mSel.selectedOptions[0];
+      const machine_id = mOpt && mOpt.value ? (numOr(mOpt.value) || null) : null;
+      const machine_no = mOpt ? (mOpt.dataset.machineNo || "") : "";
+      const machine_name = mOpt ? (mOpt.dataset.machineName || "") : "";
+
+      // Operator dropdown: derive employee_no + operator_name
+      const oSel = document.getElementById("oee-edit-operator_user_id");
+      const oOpt = oSel && oSel.selectedOptions && oSel.selectedOptions[0];
+      // OEE_EDIT_OPERATOR_MATCH_V1
+      // The dropdown value is operator_master_id. Writing it into
+      // operator_user_id was corrupting that column, so send it to
+      // the right field and leave operator_user_id untouched.
+      const operator_master_id = oOpt && oOpt.value ? (numOr(oOpt.value) || null) : null;
+      const operator_employee_no = oOpt ? (oOpt.dataset.employeeNo || "") : "";
+      const operator_name = oOpt ? (oOpt.dataset.operatorName || "") : "";
+
+      // OEE_EDIT_OPERATOR_TIME_PARSE_V1
+      // HH:MM:SS -> minutes + seconds, identical rule to the
+      // operator page: minutes = HH*60 + MM, seconds = SS.
+      const _parseHms = (raw) => {
+        const norm = _oeeNormalizeTime(raw);
+        if (norm === null) return null;
+        if (norm === "") return { minutes: 0, seconds: 0 };
+        const m = /^(\d{2}):(\d{2}):(\d{2})$/.exec(norm);
+        if (!m) return null;
+        return { minutes: (Number(m[1]) * 60) + Number(m[2]), seconds: Number(m[3]) };
+      };
+
+      const _normStart = _oeeNormalizeTime(gv("start_time"));
+      const _normEnd = _oeeNormalizeTime(gv("end_time"));
+
+      if (_normStart === null || _normEnd === null) {
+        alert("Start / End Time is not a valid time. Examples: 8, 930, 09:30, 09:30:00");
+        const ft = document.getElementById("oee-edit-" + (_normStart === null ? "start_time" : "end_time"));
+        if (ft) ft.focus();
+        return;
+      }
+
+      const _cyc = _parseHms(gv("cycle-hms"));
+      const _lu = _parseHms(gv("load_unload-hms"));
+
+      if (!_cyc) {
+        alert("Cycle Time must be HH:MM:SS, with minutes and seconds 00-59.");
+        const f1 = document.getElementById("oee-edit-cycle-hms");
+        if (f1) f1.focus();
+        return;
+      }
+      if (!_lu) {
+        alert("Load / Unload Time must be HH:MM:SS, with minutes and seconds 00-59.");
+        const f2 = document.getElementById("oee-edit-load_unload-hms");
+        if (f2) f2.focus();
+        return;
+      }
+
+      const payload = {
+        entry_id: state.entryId,
+        entry_date: gv("entry_date"),
+        shift_name: gv("shift_name"),
+        zone: gv("zone"),
+        machine_id: machine_id,
+        machine_no: machine_no,
+        machine_name: machine_name,
+        operator_master_id: operator_master_id,
+        operator_employee_no: operator_employee_no,
+        operator_name: operator_name,
+        editor_operator:
+          String((document.getElementById("oee-edit-editor_operator") || {}).value || "").trim(),
+        job_card_no: gv("job_card_no"),
+        item_name: gv("item_name"),
+        process_name: gv("process_name"),
+        start_time: _normStart,
+        end_time: _normEnd,
+        cycle_minutes: _cyc.minutes,
+        cycle_seconds: _cyc.seconds,
+        load_unload_minutes: _lu.minutes,
+        load_unload_seconds: _lu.seconds,
+        ok_qty: numOr(gv("ok_qty")),
+        rejected_qty: numOr(gv("rejected_qty")),
+        hold_qty: numOr(gv("hold_qty")),
+        remarks: gv("remarks"),
+        losses: state.losses.map(function (lo, i) {
+          const inp = document.querySelector('input[data-loss-idx="' + i + '"]');
+          let mins = inp ? parseFloat(inp.value || "0") : (lo.loss_minutes || 0);
+          if (isNaN(mins) || mins < 0) mins = 0;
+          return {
+            loss_type_id: lo.loss_type_id,
+            loss_code: lo.loss_code,
+            loss_name: lo.loss_name,
+            loss_minutes: mins
+          };
+        }).filter(function (lo) { return Number(lo.loss_minutes) > 0; })
+      };
+
+      const saveBtn = document.getElementById("oee-edit-save");
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = "Saving..."; }
+      try {
+        const res = await fetch("/api/oee/entry/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || "Update failed");
+        if (typeof ERP !== "undefined" && ERP.toast) ERP.toast("Entry updated. Metrics recomputed.", "success");
+        closeDrill();
+        if (typeof loadFlat === "function") loadFlat();
+      } catch (e) {
+        if (typeof ERP !== "undefined" && ERP.toast) ERP.toast(e.message || "Update failed", "error");
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = "Save Changes"; }
+      }
+    }
+
+    function openOeeEntryDelete(entryId) {
+      if (!entryId) return;
+      _oeeDeleteState.entryId = entryId;
+      const row = (typeof byId !== "undefined" && byId["session-" + entryId]) || {};
+      const ctx = "JC " + _oeeEsc(row.job_card_no || "-")
+                + " &middot; " + _oeeEsc(row.item_name || "-")
+                + " &middot; " + _oeeEsc(row.process_name || "-")
+                + " &middot; " + _oeeEsc(row.machine_no || "-")
+                + " &middot; " + _oeeEsc(row.operator_name || "-");
+      document.getElementById("oee-entry-delete-context").innerHTML = ctx;
+      document.getElementById("oee-entry-delete-reason").value = "";
+      document.getElementById("oee-entry-delete-error").style.display = "none";
+      const modal = document.getElementById("oee-entry-delete-modal");
+      modal.style.display = "flex";
+      setTimeout(function () { document.getElementById("oee-entry-delete-reason").focus(); }, 30);
+    }
+
+    async function confirmOeeEntryDelete() {
+      const entryId = _oeeDeleteState.entryId;
+      const reasonEl = document.getElementById("oee-entry-delete-reason");
+      const errEl = document.getElementById("oee-entry-delete-error");
+      const reason = String((reasonEl && reasonEl.value) || "").trim();
+      if (!reason) { errEl.style.display = "block"; reasonEl.focus(); return; }
+      const btn = document.getElementById("oee-entry-delete-confirm");
+      if (btn) { btn.disabled = true; btn.textContent = "Deleting..."; }
+      try {
+        const res = await fetch("/api/oee/entry/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ entry_id: entryId, reason: reason })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || "Delete failed");
+        if (typeof ERP !== "undefined" && ERP.toast) ERP.toast("Entry deleted.", "success");
+        closeOeeEntryDeleteModal();
+        if (typeof loadFlat === "function") loadFlat();
+      } catch (e) {
+        if (typeof ERP !== "undefined" && ERP.toast) ERP.toast(e.message || "Delete failed", "error");
+        if (btn) { btn.disabled = false; btn.textContent = "Delete"; }
+      }
+    }
+
+    function closeOeeEntryDeleteModal() {
+      const modal = document.getElementById("oee-entry-delete-modal");
+      if (modal) modal.style.display = "none";
+      _oeeDeleteState.entryId = null;
+    }
+
+    // Expose to global scope so click handlers can find them regardless of IIFE scoping
+    window.openOeeEntryEdit = openOeeEntryEdit;
+    window.openOeeEntryDelete = openOeeEntryDelete;
+    window.submitOeeEntryEdit = submitOeeEntryEdit;
+    window.confirmOeeEntryDelete = confirmOeeEntryDelete;
+    window.closeOeeEntryDeleteModal = closeOeeEntryDeleteModal;
+
+    document.addEventListener("DOMContentLoaded", function () {
+      const cancelBtn = document.getElementById("oee-entry-delete-cancel");
+      const confirmBtn = document.getElementById("oee-entry-delete-confirm");
+      if (cancelBtn) cancelBtn.addEventListener("click", closeOeeEntryDeleteModal);
+      if (confirmBtn) confirmBtn.addEventListener("click", confirmOeeEntryDelete);
+    });
+
+    function cycleDisplay(m, s) {
+      const mm = String(m || 0).padStart(2, "0");
+      const ss = String(s || 0).padStart(2, "0");
+      return mm + ":" + ss;
+    }
+
+    function renderSessionPanel(s) {
+      ERP.$("#drillEyebrow").textContent = "Session";
+      ERP.$("#drillTitle").textContent =
+        "Session \u00b7 " + s.entry_date + " \u00b7 " + s.shift_name;
+      ERP.$("#drillSub").textContent =
+        ((s.machine_no || "") + " " + (s.machine_name || "")).trim() +
+        " \u00b7 " +
+        (s.operator_name || "");
+      let h = "";
+      h +=
+        "<div class='erp-section'><div class='erp-sec-title'><i class='fa fa-tachometer'></i>Performance</div><div class='oee-kpi-grid'>";
+      h +=
+        "<div class='oee-kpi-cell'><div class='k'>PLANNED</div><div class='v'>" +
+        fmt(s.planned_minutes, 1) +
+        " min</div></div>";
+      h +=
+        "<div class='oee-kpi-cell'><div class='k'>UTIL</div><div class='v'>" +
+        fmt(s.utilization_minutes, 1) +
+        " min</div></div>";
+      h +=
+        "<div class='oee-kpi-cell'><div class='k'>RUN</div><div class='v'>" +
+        fmt(s.run_minutes, 1) +
+        " min</div></div>";
+      h +=
+        "<div class='oee-kpi-cell'><div class='k'>OK QTY</div><div class='v'>" +
+        fmt(s.ok_qty) +
+        "</div></div>";
+      h +=
+        "<div class='oee-kpi-cell'><div class='k'>AR %</div><div class='v'>" +
+        fmt(s.ar_pct, 1) +
+        "</div></div>";
+      h +=
+        "<div class='oee-kpi-cell'><div class='k'>PR %</div><div class='v'>" +
+        fmt(s.pr_pct, 1) +
+        "</div></div>";
+      h +=
+        "<div class='oee-kpi-cell'><div class='k'>QR %</div><div class='v'>" +
+        fmt(s.qr_pct, 1) +
+        "</div></div>";
+      h +=
+        "<div class='oee-kpi-cell'><div class='k'>OEE %</div><div class='v'>" +
+        fmt(s.oee_pct, 1) +
+        "</div></div>";
+      h += "</div></div>";
+      h +=
+        "<div class='erp-section'><div class='erp-sec-title'><i class='fa fa-file-text-o'></i>Job Card</div><dl class='oee-drill-kv'>";
+      h +=
+        "<dt>JC No</dt><dd class='mono'>" +
+        ERP.esc(s.job_card_no || "\u2013") +
+        "</dd>";
+      h += "<dt>Item</dt><dd>" + ERP.esc(s.item_name || "\u2013") + "</dd>";
+      h += "<dt>Process</dt><dd>" + ERP.esc(s.process_name || "\u2013") + "</dd>";
+      h +=
+        "<dt>Start / End</dt><dd>" +
+        ERP.esc(s.start_time || "\u2013") +
+        " \u2013 " +
+        ERP.esc(s.end_time || "\u2013") +
+        "</dd>";
+      h +=
+        "<dt>Cycle / L\u00b7U</dt><dd>" +
+        cycleDisplay(s.cycle_minutes, s.cycle_seconds) +
+        " min / " +
+        cycleDisplay(s.load_unload_minutes, s.load_unload_seconds) +
+        " sec</dd>";
+      h +=
+        "<dt>OK / Rej / Hold</dt><dd>" +
+        fmt(s.ok_qty) +
+        " / " +
+        fmt(s.rejected_qty) +
+        " / " +
+        fmt(s.hold_qty) +
+        "</dd>";
+      h +=
+        "<dt>Formula profile</dt><dd>" +
+        ERP.esc(s.formula_profile || "\u2013") +
+        "</dd>";
+      h += "</dl></div>";
+      h +=
+        "<div class='erp-section'><div class='erp-sec-title'><i class='fa fa-exclamation-triangle'></i>Losses (A1 \u2013 A27)</div>";
+      if (!s.losses || !s.losses.length) {
+        h +=
+          "<div style='color:var(--tm);font-size:12px;'>No losses recorded.</div>";
+      } else {
+        let total = 0;
+        s.losses.forEach((l) => {
+          total += Number(l.minutes || 0);
+          h +=
+            "<div class='oee-drill-loss'><div><span class='loss-code'>" +
+            ERP.esc(l.code) +
+            "</span></div>" +
+            "<div style='color:var(--ts);'>" +
+            ERP.esc(l.name || "") +
+            "</div>" +
+            "<div class='mins'>" +
+            fmt(l.minutes, 0) +
+            " min</div>" +
+            "<div class='cat'>" +
+            ERP.esc(l.category) +
+            "</div></div>";
+        });
+        h +=
+          "<div class='oee-drill-loss' style='margin-top:6px;border-top:1px solid var(--bd);padding-top:8px;'>" +
+          "<div><span class='loss-code' style='opacity:0.5;'>\u2014</span></div>" +
+          "<div style='font-weight:600;'>Total loss</div>" +
+          "<div class='mins'>" +
+          fmt(total, 0) +
+          " min</div><div class='cat'></div></div>";
+      }
+      h += "</div>";
+      h +=
+        "<div class='erp-section'><div class='erp-sec-title'><i class='fa fa-wrench'></i>Tools on this JC</div>";
+
+      if (!s.tools || !s.tools.length) {
+
+        h +=
+          "<div style='color:var(--tm);font-size:12px;'>No tools recorded.</div>";
+
+      } else {
+
+        s.tools.forEach((t) => {
+
+          const life =
+            t.tool_life === null
+            || t.tool_life === undefined
+            ? "-"
+            : fmt(t.tool_life, 3);
+
+          h +=
+            "<div class='oee-drill-list-row'>" +
+
+            "<div class='lhs'>" +
+            ERP.esc(t.uid || "") +
+            "</div>" +
+
+            "<div class='mid'>" +
+            ERP.esc(t.tool_name || "") +
+            "</div>" +
+
+            "<div class='rhs'>" +
+            "Life " +
+            ERP.esc(life) +
+            (
+              t.remark
+                ? " | " + ERP.esc(t.remark)
+                : ""
+            ) +
+            "</div>" +
+
+            "</div>";
+        });
+      }
+
+      h += "</div>";
+
+      ERP.$("#drillBody").innerHTML = h;
+    }
+
+    /* OEE_ACTIVITY_EDIT_UI_V1_START */
+
+    let _oeeActivityEditV1 = {
+      entryId: null,
+      activityType: "",
+      losses: [],
+      filterData: null
+    };
+
+    function _oeeActivityToastV1(message, type) {
+      if (
+        typeof ERP !== "undefined"
+        && ERP.toast
+      ) {
+        ERP.toast(
+          message,
+          type || "info"
+        );
+        return;
+      }
+
+      alert(message);
+    }
+
+    // OEE_ACTIVITY_EDIT_FIX_V3
+    function _oeeActivityTimeV1(value) {
+      return _oeeNormalizeTime(value);
+    }
+
+    async function openOeeActivityEditV1(entryId) {
+      entryId = Number(entryId || 0);
+
+      if (entryId <= 0) {
+        return;
+      }
+
+      /* OEE_ACTIVITY_EDIT_OPEN_DRAWER_V5 */
+      ERP.$("#drillEyebrow").textContent =
+        "Edit Activity";
+
+      ERP.$("#drillTitle").textContent =
+        "Entry #" + entryId;
+
+      ERP.$("#drillSub").textContent =
+        "Loading...";
+
+      ERP.$("#drillBody").innerHTML =
+        "<div style='padding:24px;text-align:center;color:#64748b;'>Loading activity...</div>";
+
+      ERP.$("#drillOverlay").classList.add(
+        "open"
+      );
+
+      ERP.$("#drillPanel").classList.add(
+        "open"
+      );
+
+      ERP.$("#drillPanel").setAttribute(
+        "aria-hidden",
+        "false"
+      );
+
+      try {
+        const res = await fetch(
+          "/api/oee/entry/" + entryId,
+          {
+            cache: "no-store"
+          }
+        );
+
+        const data = await res.json();
+
+        if (
+          !res.ok
+          || !data.success
+        ) {
+          throw new Error(
+            data.error
+            || "Unable to load activity."
+          );
+        }
+
+        if (!data.can_edit) {
+          throw new Error(
+            "You do not have permission to edit this activity."
+          );
+        }
+
+        const entry = data.entry || {};
+
+        const activityType = String(
+          entry.activity_type || ""
+        ).trim().toUpperCase();
+
+        if (
+          activityType !== "MACHINE_LOSS"
+          && activityType !== "TOOL_ROOM"
+          && activityType !== "DEVELOPMENT"
+        ) {
+          throw new Error(
+            "This is not an editable activity entry."
+          );
+        }
+
+        const savedLosses = Array.isArray(
+          data.losses
+        )
+          ? data.losses
+          : [];
+
+        const savedMap = {};
+
+        savedLosses.forEach(function (row) {
+          const code = String(
+            row.loss_code || ""
+          ).trim().toUpperCase();
+
+          if (code) {
+            savedMap[code] = row;
+          }
+        });
+
+        const allLosses = [];
+
+        for (let i = 1; i <= 27; i += 1) {
+          const code = "A" + i;
+          const oldRow = savedMap[code] || {};
+
+          allLosses.push({
+            loss_type_id:
+              oldRow.loss_type_id || null,
+
+            loss_code:
+              code,
+
+            loss_name:
+              oldRow.loss_name || code,
+
+            loss_category:
+              oldRow.loss_category || "",
+
+            loss_minutes:
+              Number(
+                oldRow.loss_minutes || 0
+              )
+          });
+        }
+
+        const filterData =
+          await _oeeLoadFilterData();
+
+        _oeeActivityEditV1 = {
+          entryId: entryId,
+          activityType: activityType,
+          losses: allLosses,
+          filterData: filterData
+        };
+
+        ERP.$("#drillEyebrow").textContent =
+          "Edit Activity";
+
+        ERP.$("#drillTitle").textContent =
+          typeLabel(activityType)
+          + " - Entry #"
+          + entryId;
+
+        ERP.$("#drillSub").textContent =
+          (
+            entry.machine_no || ""
+          )
+          + " | "
+          + (
+            entry.operator_name || ""
+          );
+
+        const inputStyle =
+          "width:100%;box-sizing:border-box;"
+          + "padding:7px 9px;"
+          + "border:1px solid #cbd5e1;"
+          + "border-radius:6px;"
+          + "font-family:inherit;"
+          + "font-size:12px;";
+
+        const labelStyle =
+          "display:block;"
+          + "font-size:10px;"
+          + "font-weight:800;"
+          + "text-transform:uppercase;"
+          + "letter-spacing:.4px;"
+          + "color:#64748b;"
+          + "margin-bottom:4px;";
+
+        const dateValue = String(
+          entry.entry_date || ""
+        ).slice(0, 10);
+
+        const currentShift = String(
+          entry.shift_name || ""
+        ).trim();
+
+        let shiftOptions = "";
+
+        ["Shift 1", "Shift 2"].forEach(
+          function (shiftName) {
+            shiftOptions +=
+              "<option value='"
+              + _oeeEsc(shiftName)
+              + "' "
+              + (
+                currentShift.toLowerCase()
+                === shiftName.toLowerCase()
+                  ? "selected"
+                  : ""
+              )
+              + ">"
+              + _oeeEsc(shiftName)
+              + "</option>";
+          }
+        );
+
+        if (
+          currentShift
+          && currentShift !== "Shift 1"
+          && currentShift !== "Shift 2"
+        ) {
+          shiftOptions =
+            "<option value='"
+            + _oeeEsc(currentShift)
+            + "' selected>"
+            + _oeeEsc(currentShift)
+            + "</option>"
+            + shiftOptions;
+        }
+
+        /* OEE_ACTIVITY_IDENTITY_UI_V6 */
+
+        const activityFilters =
+          filterData || {
+            zones: [],
+            machines: [],
+            operators: []
+          };
+
+        const currentZone = String(
+          entry.zone || ""
+        ).trim();
+
+        const currentMachineId = Number(
+          entry.machine_id || 0
+        );
+
+        const currentOperatorId = Number(
+          entry.operator_master_id || 0
+        );
+
+        let zoneOptions =
+          "<option value=''>Select Zone</option>";
+
+        const zoneValues = [];
+
+        (activityFilters.zones || []).forEach(
+          function (zone) {
+            const value = String(
+              zone || ""
+            ).trim();
+
+            if (!value) {
+              return;
+            }
+
+            zoneValues.push(
+              value.toUpperCase()
+            );
+
+            zoneOptions +=
+              "<option value='"
+              + _oeeEsc(value)
+              + "' "
+              + (
+                value.toUpperCase()
+                === currentZone.toUpperCase()
+                  ? "selected"
+                  : ""
+              )
+              + ">"
+              + _oeeEsc(value)
+              + "</option>";
+          }
+        );
+
+        if (
+          currentZone
+          && zoneValues.indexOf(
+            currentZone.toUpperCase()
+          ) === -1
+        ) {
+          zoneOptions +=
+            "<option value='"
+            + _oeeEsc(currentZone)
+            + "' selected>"
+            + _oeeEsc(currentZone)
+            + "</option>";
+        }
+
+        function activityMachineOptionsV6(
+          selectedZone,
+          selectedMachineId
+        ) {
+          let result =
+            "<option value=''>Select Machine</option>";
+
+          (activityFilters.machines || []).forEach(
+            function (machine) {
+              const machineZone = String(
+                machine.zone || ""
+              ).trim();
+
+              if (
+                selectedZone
+                && machineZone.toUpperCase()
+                  !== String(
+                    selectedZone
+                  ).trim().toUpperCase()
+              ) {
+                return;
+              }
+
+              const id = Number(
+                machine.id || 0
+              );
+
+              result +=
+                "<option value='"
+                + id
+                + "' "
+                + (
+                  id === Number(
+                    selectedMachineId || 0
+                  )
+                    ? "selected"
+                    : ""
+                )
+                + ">"
+                + _oeeEsc(
+                    (
+                      (machine.machine_no || "")
+                      + " - "
+                      + (machine.machine_name || "")
+                    ).trim()
+                  )
+                + "</option>";
+            }
+          );
+
+          return result;
+        }
+
+        let machineOptions =
+          activityMachineOptionsV6(
+            currentZone,
+            currentMachineId
+          );
+
+        let operatorOptions =
+          "<option value=''>Select Operator</option>";
+
+        (activityFilters.operators || []).forEach(
+          function (operator) {
+            const id = Number(
+              operator.id || 0
+            );
+
+            operatorOptions +=
+              "<option value='"
+              + id
+              + "' "
+              + (
+                id === currentOperatorId
+                  ? "selected"
+                  : ""
+              )
+              + ">"
+              + _oeeEsc(
+                  (
+                    (operator.employee_no || "")
+                    + " - "
+                    + (operator.operator_name || "")
+                  ).trim()
+                )
+              + "</option>";
+          }
+        );
+
+        let lossRows = "";
+
+        allLosses.forEach(
+          function (loss, index) {
+            lossRows +=
+              "<div style='"
+              + "display:grid;"
+              + "grid-template-columns:48px 1fr 90px;"
+              + "gap:8px;"
+              + "align-items:center;"
+              + "padding:5px 6px;"
+              + "border-bottom:1px solid #f1f5f9;"
+              + "'>"
+              + "<div style='font-weight:800;font-size:11px;'>"
+              + _oeeEsc(loss.loss_code)
+              + "</div>"
+              + "<div style='font-size:11px;color:#475569;'>"
+              + _oeeEsc(
+                  loss.loss_name || loss.loss_code
+                )
+              + "</div>"
+              + "<input "
+              + "type='text' "
+              + "inputmode='decimal' "
+              + "autocomplete='off' "
+              + "data-activity-loss-index='"
+              + index
+              + "' "
+              + "value='"
+              + _oeeEsc(
+                  (
+                    Number(loss.loss_minutes || 0) > 0
+                      ? String(loss.loss_minutes)
+                      : String()
+                  )
+                )
+              + "' "
+              + "style='"
+              + "width:90px;"
+              + "padding:5px 7px;"
+              + "border:1px solid #cbd5e1;"
+              + "border-radius:5px;"
+              + "text-align:right;"
+              + "font-family:inherit;"
+              + "font-size:11px;"
+              + "'>"
+              + "</div>";
+          }
+        );
+
+        const activityName =
+          activityType === "MACHINE_LOSS"
+            ? "Machine Loss"
+            : (
+                entry.item_name
+                || entry.process_name
+                || typeLabel(activityType)
+              );
+
+        let h = "";
+
+        h +=
+          "<div style='padding:8px 14px 16px 14px;'>";
+
+        h +=
+          "<div style='"
+          + "padding:9px 10px;"
+          + "margin-bottom:14px;"
+          + "background:#eff6ff;"
+          + "border-left:3px solid #2563eb;"
+          + "border-radius:5px;"
+          + "font-size:11px;"
+          + "color:#1e3a8a;"
+          + "'>"
+          + "<i class='fa fa-info-circle'></i> "
+          + "Activity calculations will be recomputed after Save. "
+          + "Every changed field is written to the OEE Change Log."
+          + "</div>";
+
+        h +=
+          "<div style='"
+          + "display:grid;"
+          + "grid-template-columns:1fr 1fr;"
+          + "gap:10px;"
+          + "margin-bottom:12px;"
+          + "'>";
+
+        h +=
+          "<div>"
+          + "<label style='"
+          + labelStyle
+          + "'>Activity Type</label>"
+          + "<input type='text' readonly "
+          + "value='"
+          + _oeeEsc(
+              typeLabel(activityType)
+            )
+          + "' style='"
+          + inputStyle
+          + "background:#f8fafc;'>"
+          + "</div>";
+
+        h +=
+          "<div>"
+          + "<label style='"
+          + labelStyle
+          + "'>Activity</label>"
+          + "<input type='text' readonly "
+          + "value='"
+          + _oeeEsc(activityName)
+          + "' style='"
+          + inputStyle
+          + "background:#f8fafc;'>"
+          + "</div>";
+
+        h +=
+          "<div>"
+          + "<label style='"
+          + labelStyle
+          + "'>Zone</label>"
+          + "<select "
+          + "id='oee-activity-edit-zone-v6' "
+          + "style='"
+          + inputStyle
+          + "'>"
+          + zoneOptions
+          + "</select>"
+          + "</div>";
+
+        h +=
+          "<div>"
+          + "<label style='"
+          + labelStyle
+          + "'>Machine</label>"
+          + "<select "
+          + "id='oee-activity-edit-machine-v6' "
+          + "style='"
+          + inputStyle
+          + "'>"
+          + machineOptions
+          + "</select>"
+          + "</div>";
+
+        h +=
+          "<div>"
+          + "<label style='"
+          + labelStyle
+          + "'>Operator</label>"
+          + "<select "
+          + "id='oee-activity-edit-operator-v6' "
+          + "style='"
+          + inputStyle
+          + "'>"
+          + operatorOptions
+          + "</select>"
+          + "</div>";
+
+        h +=
+          "<div>"
+          + "<label style='"
+          + labelStyle
+          + "'>Entry Date</label>"
+          + "<input "
+          + "type='date' "
+          + "id='oee-activity-edit-date-v1' "
+          + "value='"
+          + _oeeEsc(dateValue)
+          + "' style='"
+          + inputStyle
+          + "'>"
+          + "</div>";
+
+        h +=
+          "<div>"
+          + "<label style='"
+          + labelStyle
+          + "'>Shift</label>"
+          + "<select "
+          + "id='oee-activity-edit-shift-v1' "
+          + "style='"
+          + inputStyle
+          + "'>"
+          + shiftOptions
+          + "</select>"
+          + "</div>";
+
+        h +=
+          "<div>"
+          + "<label style='"
+          + labelStyle
+          + "'>Start Time</label>"
+          + "<input "
+          + "type='text' "
+          + "id='oee-activity-edit-start-v1' "
+          + "placeholder='HH:MM:SS' "
+          + "value='"
+          + _oeeEsc(
+              entry.start_time || ""
+            )
+          + "' style='"
+          + inputStyle
+          + "'>"
+          + "</div>";
+
+        h +=
+          "<div>"
+          + "<label style='"
+          + labelStyle
+          + "'>End Time</label>"
+          + "<input "
+          + "type='text' "
+          + "id='oee-activity-edit-end-v1' "
+          + "placeholder='HH:MM:SS' "
+          + "value='"
+          + _oeeEsc(
+              entry.end_time || ""
+            )
+          + "' style='"
+          + inputStyle
+          + "'>"
+          + "</div>";
+
+        h += "</div>";
+
+        h +=
+          "<div style='margin-bottom:14px;'>"
+          + "<label style='"
+          + labelStyle
+          + "'>Remarks</label>"
+          + "<textarea "
+          + "id='oee-activity-edit-remarks-v1' "
+          + "rows='3' "
+          + "style='"
+          + inputStyle
+          + "resize:vertical;'>"
+          + _oeeEsc(
+              entry.remarks || ""
+            )
+          + "</textarea>"
+          + "</div>";
+
+        h +=
+          "<div style='margin-bottom:14px;'>"
+          + "<div style='"
+          + "display:flex;"
+          + "align-items:center;"
+          + "justify-content:space-between;"
+          + "margin-bottom:6px;"
+          + "'>"
+          + "<label style='"
+          + labelStyle
+          + "margin-bottom:0;'>A1-A27 Losses</label>"
+          + "<span style='font-size:10px;color:#94a3b8;'>Minutes</span>"
+          + "</div>"
+          + "<div style='"
+          + "border:1px solid #e2e8f0;"
+          + "border-radius:6px;"
+          + "max-height:330px;"
+          + "overflow-y:auto;"
+          + "'>"
+          + lossRows
+          + "</div>"
+          + "</div>";
+
+        h +=
+          "<div style='"
+          + "display:flex;"
+          + "justify-content:flex-end;"
+          + "gap:8px;"
+          + "padding-top:12px;"
+          + "border-top:1px solid #e2e8f0;"
+          + "'>"
+          + "<button "
+          + "type='button' "
+          + "id='oee-activity-edit-cancel-v1' "
+          + "style='"
+          + "padding:8px 14px;"
+          + "border:1px solid #cbd5e1;"
+          + "background:#fff;"
+          + "border-radius:6px;"
+          + "font-family:inherit;"
+          + "font-weight:700;"
+          + "cursor:pointer;"
+          + "'>"
+          + "Cancel"
+          + "</button>"
+          + "<button "
+          + "type='button' "
+          + "id='oee-activity-edit-save-v1' "
+          + "style='"
+          + "padding:8px 16px;"
+          + "border:0;"
+          + "background:#173d68;"
+          + "color:#fff;"
+          + "border-radius:6px;"
+          + "font-family:inherit;"
+          + "font-weight:800;"
+          + "cursor:pointer;"
+          + "'>"
+          + "<i class='fa fa-save'></i> Save Changes"
+          + "</button>"
+          + "</div>";
+
+        h += "</div>";
+
+        ERP.$("#drillBody").innerHTML = h;
+
+        // Separate editor identity from the recorded operator.
+        const editorOptionsV3 = (
+          (_oeeActivityEditV1.filterData || {}).operators || []
+        ).map(function (op) {
+          const code = String(op.employee_no || "").trim();
+          const name = String(op.operator_name || "").trim();
+          if (!code && !name) return "";
+          const value = code || name;
+          return '<option value="' + _oeeEsc(value) + '">'
+            + _oeeEsc((code ? code + " - " : "") + name)
+            + '</option>';
+        }).join("");
+
+        const editorHtmlV3 =
+          '<div style="margin:12px 0;padding:12px;'
+          + 'background:#f8fafc;border:1px solid #cbd5e1;'
+          + 'border-radius:7px;">'
+          + '<label style="display:block;font-size:12px;'
+          + 'font-weight:800;margin-bottom:7px;">'
+          + 'I am - confirm your operator name / code'
+          + '</label>'
+          + '<select id="oee-activity-editor-v3" '
+          + 'style="width:100%;padding:8px;'
+          + 'border:1px solid #cbd5e1;border-radius:5px;">'
+          + '<option value="">-- Select operator --</option>'
+          + editorOptionsV3
+          + '</select></div>';
+
+        const buttonsV3 =
+          document.getElementById("oee-activity-edit-save-v1");
+
+        if (!buttonsV3) {
+          throw new Error("Activity Save button is missing");
+        }
+
+        const buttonsRowV3 = buttonsV3.parentElement;
+
+        buttonsRowV3.insertAdjacentHTML(
+          "beforebegin",
+          editorHtmlV3
+        );
+
+        // Apply the same time conversion used by OEE Entry.
+        ["start", "end"].forEach(function (name) {
+          const field = document.getElementById(
+            "oee-activity-edit-" + name + "-v1"
+          );
+          if (!field) return;
+
+          const normalize = function () {
+            const result = _oeeActivityTimeV1(field.value);
+            if (result === null) {
+              field.style.borderColor = "#dc2626";
+              return;
+            }
+            field.value = result;
+            field.style.borderColor = "#cbd5e1";
+          };
+
+          field.addEventListener("blur", normalize);
+          field.addEventListener("change", normalize);
+          field.addEventListener("keydown", function (ev) {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              normalize();
+              field.blur();
+            }
+          });
+        });
+
+        const activityZoneV6 =
+          document.getElementById(
+            "oee-activity-edit-zone-v6"
+          );
+
+        const activityMachineV6 =
+          document.getElementById(
+            "oee-activity-edit-machine-v6"
+          );
+
+        if (
+          activityZoneV6
+          && activityMachineV6
+        ) {
+          activityZoneV6.addEventListener(
+            "change",
+            function () {
+              activityMachineV6.innerHTML =
+                activityMachineOptionsV6(
+                  activityZoneV6.value,
+                  0
+                );
+            }
+          );
+        }
+
+        const cancelBtn = document.getElementById(
+          "oee-activity-edit-cancel-v1"
+        );
+
+        const saveBtn = document.getElementById(
+          "oee-activity-edit-save-v1"
+        );
+
+        if (cancelBtn) {
+          cancelBtn.addEventListener(
+            "click",
+            function () {
+              openDrill(
+                "activity-" + entryId
+              );
+            }
+          );
+        }
+
+        if (saveBtn) {
+          saveBtn.addEventListener(
+            "click",
+            submitOeeActivityEditV1
+          );
+        }
+
+      } catch (error) {
+        _oeeActivityToastV1(
+          error.message
+          || "Unable to edit activity.",
+          "error"
+        );
+      }
+    }
+
+    async function submitOeeActivityEditV1() {
+      const state = _oeeActivityEditV1;
+
+      if (!state.entryId) {
+        return;
+      }
+
+      const zoneEl = document.getElementById(
+        "oee-activity-edit-zone-v6"
+      );
+
+      const machineEl = document.getElementById(
+        "oee-activity-edit-machine-v6"
+      );
+
+      const operatorEl = document.getElementById(
+        "oee-activity-edit-operator-v6"
+      );
+
+      const dateEl = document.getElementById(
+        "oee-activity-edit-date-v1"
+      );
+
+      const shiftEl = document.getElementById(
+        "oee-activity-edit-shift-v1"
+      );
+
+      const startEl = document.getElementById(
+        "oee-activity-edit-start-v1"
+      );
+
+      const endEl = document.getElementById(
+        "oee-activity-edit-end-v1"
+      );
+
+      const remarksEl = document.getElementById(
+        "oee-activity-edit-remarks-v1"
+      );
+
+      const saveBtn = document.getElementById(
+        "oee-activity-edit-save-v1"
+      );
+
+      const startTime =
+        _oeeActivityTimeV1(
+          startEl ? startEl.value : ""
+        );
+
+      const endTime =
+        _oeeActivityTimeV1(
+          endEl ? endEl.value : ""
+        );
+
+      if (startTime === null) {
+        _oeeActivityToastV1(
+          "Invalid Start Time. Use HH:MM:SS.",
+          "error"
+        );
+
+        if (startEl) {
+          startEl.focus();
+        }
+
+        return;
+      }
+
+      if (endTime === null) {
+        _oeeActivityToastV1(
+          "Invalid End Time. Use HH:MM:SS.",
+          "error"
+        );
+
+        if (endEl) {
+          endEl.focus();
+        }
+
+        return;
+      }
+
+      const editorIdentityV3 =
+        document.getElementById("oee-activity-editor-v3");
+
+      if (!editorIdentityV3 || !editorIdentityV3.value) {
+        _oeeActivityToastV1(
+          "Please select your operator name / code.",
+          "error"
+        );
+        if (editorIdentityV3) editorIdentityV3.focus();
+        return;
+      }
+
+      const losses = state.losses.map(
+        function (loss, index) {
+          const input =
+            document.querySelector(
+              "[data-activity-loss-index='"
+              + index
+              + "']"
+            );
+
+          let minutes = Number(
+            input ? input.value : 0
+          );
+
+          if (
+            !Number.isFinite(minutes)
+            || minutes < 0
+          ) {
+            minutes = 0;
+          }
+
+          return {
+            loss_type_id:
+              loss.loss_type_id || null,
+
+            loss_code:
+              loss.loss_code,
+
+            loss_name:
+              loss.loss_name
+              || loss.loss_code,
+
+            loss_category:
+              loss.loss_category || "",
+
+            loss_minutes:
+              minutes
+          };
+        }
+      );
+
+      const selectedMachineId = Number(
+        machineEl
+          ? machineEl.value
+          : 0
+      );
+
+      const selectedOperatorId = Number(
+        operatorEl
+          ? operatorEl.value
+          : 0
+      );
+
+      if (!zoneEl || !zoneEl.value) {
+        _oeeActivityToastV1(
+          "Please select Zone.",
+          "error"
+        );
+        return;
+      }
+
+      if (selectedMachineId <= 0) {
+        _oeeActivityToastV1(
+          "Please select Machine.",
+          "error"
+        );
+        return;
+      }
+
+      if (selectedOperatorId <= 0) {
+        _oeeActivityToastV1(
+          "Please select Operator.",
+          "error"
+        );
+        return;
+      }
+
+      if (
+        state.activityType === "MACHINE_LOSS"
+      ) {
+        if (!startTime || !endTime) {
+          _oeeActivityToastV1(
+            "Machine Loss requires Start Time and End Time.",
+            "error"
+          );
+          return;
+        }
+
+        function activitySecondsV6(value) {
+          const parts = String(
+            value || ""
+          ).split(":");
+
+          if (parts.length !== 3) {
+            return null;
+          }
+
+          return (
+            Number(parts[0]) * 3600
+            + Number(parts[1]) * 60
+            + Number(parts[2])
+          );
+        }
+
+        const startSeconds =
+          activitySecondsV6(startTime);
+
+        const endSeconds =
+          activitySecondsV6(endTime);
+
+        const durationMinutes =
+          endSeconds >= startSeconds
+            ? (
+                endSeconds
+                - startSeconds
+              ) / 60
+            : (
+                86400
+                - startSeconds
+                + endSeconds
+              ) / 60;
+
+        const totalLossMinutes =
+          losses.reduce(
+            function (total, row) {
+              return (
+                total
+                + Number(
+                    row.loss_minutes || 0
+                  )
+              );
+            },
+            0
+          );
+
+        if (
+          Math.abs(
+            durationMinutes
+            - totalLossMinutes
+          ) >= 0.01
+        ) {
+          _oeeActivityToastV1(
+            "Machine Loss time mismatch. "
+            + "Start-End duration is "
+            + durationMinutes.toFixed(2)
+            + " min, but A1-A27 total is "
+            + totalLossMinutes.toFixed(2)
+            + " min.",
+            "error"
+          );
+          return;
+        }
+      }
+
+      const payload = {
+        editor_operator: String(
+          (document.getElementById("oee-activity-editor-v3") || {}).value
+          || ""
+        ).trim(),
+
+        entry_id:
+          state.entryId,
+
+        machine_id:
+          selectedMachineId,
+
+        operator_master_id:
+          selectedOperatorId,
+
+        entry_date:
+          dateEl
+            ? dateEl.value
+            : "",
+
+        shift_name:
+          shiftEl
+            ? shiftEl.value
+            : "",
+
+        start_time:
+          startTime,
+
+        end_time:
+          endTime,
+
+        remarks:
+          remarksEl
+            ? remarksEl.value
+            : "",
+
+        losses:
+          losses
+      };
+
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML =
+          "<i class='fa fa-spinner fa-spin'></i> Saving...";
+      }
+
+      try {
+        const res = await fetch(
+          "/api/oee/entry/update",
+          {
+            method: "POST",
+
+            headers: {
+              "Content-Type":
+                "application/json"
+            },
+
+            cache: "no-store",
+
+            body:
+              JSON.stringify(payload)
+          }
+        );
+
+        const data = await res.json();
+
+        if (
+          !res.ok
+          || !data.success
+        ) {
+          throw new Error(
+            data.error
+            || "Activity update failed."
+          );
+        }
+
+        _oeeActivityToastV1(
+          "Activity updated successfully.",
+          "success"
+        );
+
+        closeDrill();
+
+        if (
+          typeof loadFlat
+          === "function"
+        ) {
+          await loadFlat();
+        }
+
+      } catch (error) {
+        _oeeActivityToastV1(
+          error.message
+          || "Activity update failed.",
+          "error"
+        );
+
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.innerHTML =
+            "<i class='fa fa-save'></i> Save Changes";
+        }
+      }
+    }
+
+    async function openOeeActivityDeleteV1(
+      entryId
+    ) {
+      entryId = Number(
+        entryId || 0
+      );
+
+      if (entryId <= 0) {
+        return;
+      }
+
+      try {
+        const res = await fetch(
+          "/api/oee/entry/" + entryId,
+          {
+            cache: "no-store"
+          }
+        );
+
+        const data = await res.json();
+
+        if (
+          !res.ok
+          || !data.success
+        ) {
+          throw new Error(
+            data.error
+            || "Unable to load activity."
+          );
+        }
+
+        if (!data.can_delete) {
+          throw new Error(
+            "You do not have permission to delete this activity."
+          );
+        }
+
+        const entry = data.entry || {};
+
+        const activityType = String(
+          entry.activity_type || ""
+        ).trim().toUpperCase();
+
+        if (
+          activityType !== "MACHINE_LOSS"
+          && activityType !== "TOOL_ROOM"
+          && activityType !== "DEVELOPMENT"
+        ) {
+          throw new Error(
+            "This is not an activity entry."
+          );
+        }
+
+        _oeeDeleteState.entryId =
+          entryId;
+
+        const activityRow =
+          (
+            typeof byId !== "undefined"
+            && byId[
+              "activity-" + entryId
+            ]
+          )
+          || {};
+
+        const context =
+          "Activity "
+          + _oeeEsc(
+              typeLabel(activityType)
+            )
+          + " | "
+          + _oeeEsc(
+              activityRow.activity_name
+              || entry.item_name
+              || "-"
+            )
+          + " | "
+          + _oeeEsc(
+              entry.machine_no || "-"
+            )
+          + " | "
+          + _oeeEsc(
+              entry.operator_name || "-"
+            );
+
+        const contextEl =
+          document.getElementById(
+            "oee-entry-delete-context"
+          );
+
+        const reasonEl =
+          document.getElementById(
+            "oee-entry-delete-reason"
+          );
+
+        const errorEl =
+          document.getElementById(
+            "oee-entry-delete-error"
+          );
+
+        const modal =
+          document.getElementById(
+            "oee-entry-delete-modal"
+          );
+
+        if (contextEl) {
+          contextEl.innerHTML =
+            context;
+        }
+
+        if (reasonEl) {
+          reasonEl.value = "";
+        }
+
+        if (errorEl) {
+          errorEl.style.display =
+            "none";
+        }
+
+        if (modal) {
+          modal.style.display =
+            "flex";
+        }
+
+        if (reasonEl) {
+          setTimeout(
+            function () {
+              reasonEl.focus();
+            },
+            30
+          );
+        }
+
+      } catch (error) {
+        _oeeActivityToastV1(
+          error.message
+          || "Unable to delete activity.",
+          "error"
+        );
+      }
+    }
+
+    window.openOeeActivityEditV1 =
+      openOeeActivityEditV1;
+
+    window.submitOeeActivityEditV1 =
+      submitOeeActivityEditV1;
+
+    window.openOeeActivityDeleteV1 =
+      openOeeActivityDeleteV1;
+
+    /* OEE_ACTIVITY_EDIT_UI_V1_END */
+
+    function renderActivityPanel(a) {
+      ERP.$("#drillEyebrow").textContent = "Activity";
+      ERP.$("#drillTitle").textContent =
+        typeLabel(a.activity_type) + " \u00b7 " + (a.activity_name || "");
+      ERP.$("#drillSub").textContent =
+        a.entry_date +
+        " \u00b7 " +
+        a.shift_name +
+        " \u00b7 " +
+        (a.operator_name || "");
+      let h = "";
+      h +=
+        "<div class='erp-section'><div class='erp-sec-title'><i class='fa fa-info-circle'></i>Details</div><dl class='oee-drill-kv'>";
+      h += "<dt>Type</dt><dd>" + typeTag(a.activity_type) + "</dd>";
+      h += "<dt>Activity</dt><dd>" + ERP.esc(a.activity_name || "") + "</dd>";
+      h +=
+        "<dt>Machine</dt><dd>" +
+        ERP.esc(((a.machine_no || "") + " " + (a.machine_name || "")).trim()) +
+        "</dd>";
+      h += "<dt>Operator</dt><dd>" + ERP.esc(a.operator_name || "") + "</dd>";
+      h += "<dt>Shift</dt><dd>" + ERP.esc(a.shift_name || "") + "</dd>";
+      h +=
+        "<dt>Start / End</dt><dd>" +
+        ERP.esc(a.start_time || "") +
+        " \u2013 " +
+        ERP.esc(a.end_time || "") +
+        "</dd>";
+      h += "<dt>Planned</dt><dd>" + fmt(a.planned_minutes, 1) + " min</dd>";
+      h +=
+        "<dt>Utilization</dt><dd>" +
+        fmt(a.utilization_minutes, 1) +
+        " min</dd>";
+      h += "<dt>AR Loss</dt><dd>" + fmt(a.ar_loss_minutes, 1) + " min</dd>";
+      h += "<dt>PR Loss</dt><dd>" + fmt(a.pr_loss_minutes, 1) + " min</dd>";
+      if (a.remarks) h += "<dt>Remarks</dt><dd>" + ERP.esc(a.remarks) + "</dd>";
+      h += "</dl></div>";
+      h +=
+        "<div class='erp-section'><div class='erp-sec-title'><i class='fa fa-exclamation-triangle'></i>Losses on this activity</div>";
+      if (!a.losses || !a.losses.length) {
+        h += "<div style='color:var(--tm);font-size:12px;'>No losses.</div>";
+      } else {
+        let total = 0;
+        a.losses.forEach((l) => {
+          total += Number(l.minutes || 0);
+          h +=
+            "<div class='oee-drill-loss'><div><span class='loss-code'>" +
+            ERP.esc(l.code) +
+            "</span></div>" +
+            "<div style='color:var(--ts);'>" +
+            ERP.esc(l.name || "") +
+            "</div>" +
+            "<div class='mins'>" +
+            fmt(l.minutes, 0) +
+            " min</div>" +
+            "<div class='cat'>" +
+            ERP.esc(l.category) +
+            "</div></div>";
+        });
+        h +=
+          "<div class='oee-drill-loss' style='margin-top:6px;border-top:1px solid var(--bd);padding-top:8px;'>" +
+          "<div><span class='loss-code' style='opacity:0.5;'>\u2014</span></div>" +
+          "<div style='font-weight:600;'>Total loss</div>" +
+          "<div class='mins'>" +
+          fmt(total, 0) +
+          " min</div><div class='cat'></div></div>";
+      }
+      h += "</div>";
+      h +=
+        "<div class='erp-section'><div class='erp-sec-title'><i class='fa fa-wrench'></i>Tools used</div>";
+
+      if (!a.tools || !a.tools.length) {
+
+        h +=
+          "<div style='color:var(--tm);font-size:12px;'>No tools recorded.</div>";
+
+      } else {
+
+        a.tools.forEach((t) => {
+
+          const life =
+            t.tool_life === null
+            || t.tool_life === undefined
+            ? "-"
+            : fmt(t.tool_life, 3);
+
+          h +=
+            "<div class='oee-drill-list-row'>" +
+
+            "<div class='lhs'>" +
+            ERP.esc(t.uid || "") +
+            "</div>" +
+
+            "<div class='mid'>" +
+            ERP.esc(t.tool_name || "") +
+            "</div>" +
+
+            "<div class='rhs'>" +
+            "Life " +
+            ERP.esc(life) +
+            (
+              t.remark
+                ? " | " + ERP.esc(t.remark)
+                : ""
+            ) +
+            "</div>" +
+
+            "</div>";
+        });
+      }
+
+      h += "</div>";
+
+      ERP.$("#drillBody").innerHTML = h;
+    }
+
+    function renderToolPanel(t) {
+
+      ERP.$("#drillEyebrow").textContent =
+        "Tool Entry";
+
+      ERP.$("#drillTitle").textContent =
+        t.uid || "Tool";
+
+      ERP.$("#drillSub").textContent =
+        (t.entry_date || "")
+        + " | "
+        + (
+            (t.machine_no || "")
+            + " "
+            + (t.machine_name || "")
+          ).trim()
+        + (
+            t.operator_name
+              ? " | " + t.operator_name
+              : ""
+          );
+
+      const toolLife =
+        t.tool_life === null
+        || t.tool_life === undefined
+        || t.tool_life === ""
+          ? "-"
+          : fmt(t.tool_life, 3);
+
+      const context =
+        t.is_standalone
+          ? "Standalone"
+          : (
+              t.job_card_no
+              || "-"
+            );
+
+      let h = "";
+
+      h +=
+        "<div class='uid-hero'>" +
+        "<div class='iconbox'><i class='fa fa-wrench'></i></div>" +
+        "<div style='flex:1;min-width:0;'>" +
+
+        "<div class='big'>" +
+        ERP.esc(t.uid || "-") +
+        "</div>" +
+
+        "<div class='small'>" +
+        ERP.esc(t.tool_name || "") +
+        "</div>" +
+
+        "</div>" +
+        "</div>";
+
+      h +=
+        "<div class='erp-section'>" +
+
+        "<div class='erp-sec-title'>" +
+        "<i class='fa fa-file-text-o'></i>" +
+        "Tool Entry" +
+        "</div>" +
+
+        "<dl class='oee-drill-kv'>";
+
+      h +=
+        "<dt>Date</dt><dd>" +
+        ERP.esc(t.entry_date || "-") +
+        "</dd>";
+
+      h +=
+        "<dt>Shift</dt><dd>" +
+        ERP.esc(t.shift_name || "-") +
+        "</dd>";
+
+      h +=
+        "<dt>Context</dt><dd>" +
+        ERP.esc(context) +
+        "</dd>";
+
+      h +=
+        "<dt>Machine</dt><dd>" +
+        ERP.esc(
+          (
+            (t.machine_no || "")
+            + " "
+            + (t.machine_name || "")
+          ).trim()
+          || "-"
+        ) +
+        "</dd>";
+
+      h +=
+        "<dt>Operator</dt><dd>" +
+        ERP.esc(t.operator_name || "-") +
+        "</dd>";
+
+      h +=
+        "<dt>No.</dt><dd>" +
+        ERP.esc(t.position || "-") +
+        "</dd>";
+
+      h +=
+        "<dt>Position</dt><dd>" +
+        ERP.esc(t.position_name || t.position_code || "-") +
+        "</dd>";
+
+      h +=
+        "<dt>Tool UID</dt><dd class='mono'>" +
+        ERP.esc(t.uid || "-") +
+        "</dd>";
+
+      h +=
+        "<dt>Tool Name</dt><dd>" +
+        ERP.esc(t.tool_name || "-") +
+        "</dd>";
+
+      h +=
+        "<dt>Tool Life</dt><dd>" +
+        ERP.esc(toolLife) +
+        "</dd>";
+
+      h +=
+        "<dt>Remark</dt><dd>" +
+        ERP.esc(t.remark || "-") +
+        "</dd>";
+
+      h +=
+        "</dl>" +
+        "</div>";
+
+      ERP.$("#drillBody").innerHTML =
+        h;
+    }
+
+    function refresh() {
+      loadFlat();
+    }
+
+    document.addEventListener("DOMContentLoaded", async () => {
+      // OEE_SUMMARY_TODAY_DEFAULT_V1
+      applyPreset("today");
+      await loadFilters();
+      ERP.$$(".oees-preset").forEach((b) => {
+        b.addEventListener("click", () => {
+          ERP.$$(".oees-preset").forEach((x) => x.classList.remove("active"));
+          b.classList.add("active");
+          applyPreset(b.dataset.preset);
+          refresh();
+        });
+      });
+      ERP.$("#oees-apply").addEventListener("click", () => {
+        ERP.$$(".oees-preset").forEach((x) => x.classList.remove("active"));
+        ERP.$$(".oees-preset[data-preset='custom']").forEach((x) =>
+          x.classList.add("active"),
+        );
+        refresh();
+      });
+      ERP.$("#oees-reset").addEventListener("click", () => {
+        /* OEE_SUMMARY_ZONE_SCOPE_V2
+         * Reset returns to the login's own zone. Admin and any other
+         * login not bound to a zone still reset to All.
+         */
+        const _zsReset = ERP.$("#oees-zone");
+        _zsReset.value = _zsReset.dataset.zoneDefault || "";
+        ERP.$("#oees-machine").value = "";
+        ERP.$("#oees-operator").value = "";
+        const jcResetV1 = document.getElementById("oees-jc-search");
+        if (jcResetV1) { jcResetV1.value = ""; }
+        ERP.$$(".oees-preset").forEach((x) => x.classList.remove("active"));
+        // OEE_SUMMARY_TODAY_DEFAULT_V1
+        ERP.$$(".oees-preset[data-preset='today']").forEach((x) =>
+          x.classList.add("active"),
+        );
+        applyPreset("today");
+        refresh();
+      });
+
+
+      /* OEE_JC_SEARCH_ENTER_V2 */
+
+      const jcSearchOnlyV2 =
+        document.getElementById(
+          "oees-jc-search"
+        );
+
+
+      if (jcSearchOnlyV2) {
+
+        jcSearchOnlyV2.addEventListener(
+          "keydown",
+          function (event) {
+
+            if (event.key !== "Enter") {
+              return;
+            }
+
+            event.preventDefault();
+
+
+            const sessionRows =
+              (
+                cache
+                && Array.isArray(
+                  cache.sessions
+                )
+              )
+                ? cache.sessions
+                : [];
+
+
+            renderSessions(
+              oeeFilterSessionsByJcV2(
+                sessionRows
+              )
+            );
+          }
+        );
+      }
+
+
+      ERP.$("#drillClose").addEventListener("click", closeDrill);
+      ERP.$("#drillOverlay").addEventListener("click", closeDrill);
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && ERP.$("#drillPanel").classList.contains("open"))
+          closeDrill();
+      });
+      if (CAN_EXPORT) {
+        const btn = document.getElementById("oees-export");
+        if (btn)
+          btn.addEventListener("click", () => {
+            const mid = ERP.$("#oees-machine").value;
+            if (!mid) {
+              ERP.toast(
+                "Select a specific Machine in the filter first, then click Export.",
+                "warn"
+              );
+              return;
+            }
+            const p = new URLSearchParams(qString());
+            window.location.href = API + "/export-excel?" + p.toString();
+          });
+
+        // OEE_SUMMARY_MULTI_EXPORT_JS_V1
+        const btnSumV1 = document.getElementById("oees-export-summary");
+        if (btnSumV1)
+          btnSumV1.addEventListener("click", () => {
+            const ps = new URLSearchParams(qString());
+            window.location.href = API + "/export-excel-summary?" + ps.toString();
+          });
+      }
+      refresh();
+    });
+  })();
+</script>
+
+<style>
+  /* Step-2: merged Activities + Tool Entries tab card */
+  .oees-tabbar {
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    display: flex;
+    gap: 4px;
+    padding: 0 12px;
+    background: linear-gradient(180deg, #f8fbfe, #f2f7fc);
+    border-bottom: 1px solid var(--bd);
+  }
+  .oees-tab-btn {
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 10px 14px 9px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ts);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition:
+      color 0.15s,
+      border-color 0.15s;
+  }
+  .oees-tab-btn:hover {
+    color: var(--tp);
+  }
+  .oees-tab-btn.active {
+    color: var(--ac);
+    border-bottom-color: var(--ac);
+    background: var(--card);
+  }
+  .oees-tab-btn .oees-count {
+    background: var(--rl);
+    border: 1px solid var(--bd);
+    color: var(--ts);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 10px;
+  }
+  .oees-tab-btn.active .oees-count {
+    background: #eaf1f9;
+    color: var(--ac);
+    border-color: #cfe0f2;
+  }
+  .oees-merged-hide {
+    display: none !important;
+  }
+</style>
+<script>
+  /* OEES_TABS_INJECT_V1 — merges Top Losses + Activities + Tool Entries into one tabbed card */
+(function () {
+  function init() {
+    var lossTbl = document.getElementById("tbl-losses");
+    var actTbl  = document.getElementById("tbl-activities");
+    var tolTbl  = document.getElementById("tbl-tools");
+    if (!actTbl || !tolTbl) return;
+
+    var lossCard = lossTbl ? lossTbl.closest(".oees-card") : null;
+    var actCard  = actTbl.closest(".oees-card");
+    var tolCard  = tolTbl.closest(".oees-card");
+    if (!actCard || !tolCard) return;
+    if (actCard.dataset.tabsInit === "1") return;
+    actCard.dataset.tabsInit = "1";
+
+    // Build 3-tab bar; Top Losses is default active
+    var head = actCard.querySelector(".oees-card-head");
+    var bar = document.createElement("div");
+    bar.className = "oees-tabbar";
+    bar.innerHTML =
+      '<button type="button" class="oees-tab-btn active" data-pane="loss">' +
+        '<i class="fa fa-exclamation-triangle"></i> Top Losses ' +
+        '<span class="oees-count" id="c-losses-tab">0</span>' +
+      '</button>' +
+      '<button type="button" class="oees-tab-btn" data-pane="act">' +
+        '<i class="fa fa-cogs"></i> Activities ' +
+        '<span class="oees-count" id="c-activities-tab">0</span>' +
+      '</button>' +
+      '<button type="button" class="oees-tab-btn" data-pane="tool">' +
+        '<i class="fa fa-wrench"></i> Tool Entries ' +
+        '<span class="oees-count" id="c-tools-tab">0</span>' +
+      '</button>';
+    if (head && head.parentNode) { head.parentNode.insertBefore(bar, head); head.style.display = "none"; }
+
+    // Move Top Losses body in and mark original card hidden
+    var lossBody = lossCard ? lossCard.querySelector(".oees-card-body") : null;
+    if (lossBody) {
+      lossBody.classList.add("oees-loss-pane");
+      actCard.appendChild(lossBody);
+      lossCard.classList.add("oees-merged-hide");
+    }
+
+    // Move Tool Entries body in and hide its old card
+    var tolBody = tolCard.querySelector(".oees-card-body");
+    if (tolBody) {
+      tolBody.classList.add("oees-tool-pane");
+      tolBody.hidden = true;
+      actCard.appendChild(tolBody);
+    }
+    tolCard.classList.add("oees-merged-hide");
+
+    // Activities body already in actCard
+    var actBody = actCard.querySelector(".oees-card-body:not(.oees-tool-pane):not(.oees-loss-pane)");
+    if (actBody) { actBody.classList.add("oees-act-pane"); actBody.hidden = true; }
+
+    // Default active: Top Losses
+    if (lossBody) lossBody.hidden = false;
+
+    // Wire tab clicks
+    bar.querySelectorAll(".oees-tab-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        bar.querySelectorAll(".oees-tab-btn").forEach(function (b) { b.classList.remove("active"); });
+        btn.classList.add("active");
+        var p = btn.dataset.pane;
+        if (lossBody) lossBody.hidden = (p !== "loss");
+        if (actBody)  actBody.hidden  = (p !== "act");
+        if (tolBody)  tolBody.hidden  = (p !== "tool");
+      });
+    });
+
+    // Sync counts (strip trailing " rows" so tab shows only the number)
+    function stripRows(s) { return String(s || "").replace(/\s*rows?\s*$/i, "").trim(); }
+    function syncCounts() {
+      var lossOld = document.getElementById("c-losses");
+      var actOld  = document.getElementById("c-activities");
+      var tolOld  = document.getElementById("c-tools");
+      var lossTab = document.getElementById("c-losses-tab");
+      var actTab  = document.getElementById("c-activities-tab");
+      var tolTab  = document.getElementById("c-tools-tab");
+      if (lossOld && lossTab) lossTab.textContent = stripRows(lossOld.textContent);
+      if (actOld  && actTab)  actTab.textContent  = stripRows(actOld.textContent);
+      if (tolOld  && tolTab)  tolTab.textContent  = stripRows(tolOld.textContent);
+    }
+    syncCounts();
+    var obs = new MutationObserver(syncCounts);
+    ["c-losses", "c-activities", "c-tools"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) obs.observe(el, { childList: true, characterData: true, subtree: true });
+    });
+    document.addEventListener("click", function (e) {
+      if (e.target && e.target.closest && e.target.closest("#oees-apply, .oees-preset")) {
+        setTimeout(syncCounts, 250);
+      }
+    });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+
+/* OEE_ENTRY_CHANGELOG_UI_V1_START */
+(function () {
+  "use strict";
+
+  function esc(v) {
+    return String(v === null || v === undefined ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function el(id) { return document.getElementById(id); }
+
+  function val(v) {
+    if (v === null || v === undefined || v === "") {
+      return "<em style='color:#94a3b8;'>empty</em>";
+    }
+    return esc(v);
+  }
+
+  function badge(action) {
+    var isDel = String(action) === "delete";
+    var bg = isDel ? "#fef2f2" : "#eef2ff";
+    var bd = isDel ? "#fecaca" : "#c7d2fe";
+    var fg = isDel ? "#b91c1c" : "#3730a3";
+    return "<span style='background:" + bg + ";border:1px solid " + bd
+      + ";color:" + fg + ";border-radius:4px;padding:1px 6px;font-size:11px;"
+      + "font-weight:700;text-transform:uppercase;'>" + esc(action) + "</span>";
+  }
+
+  function change(r) {
+    if (String(r.action) === "delete") {
+      return "<span style='color:#b91c1c;font-weight:600;'>Entry deleted</span>";
+    }
+    return "<span style='color:#475569;'>" + val(r.old_value) + "</span>"
+      + " <span style='color:#94a3b8;'>&rarr;</span> "
+      + "<span style='color:#0f172a;font-weight:600;'>" + val(r.new_value) + "</span>";
+  }
+
+  async function fetchAudit(params) {
+    var qs = new URLSearchParams(params).toString();
+    var res = await fetch("/api/oee/entry-audit?" + qs, { cache: "no-store" });
+    if (res.status === 403) { return { forbidden: true }; }
+    var d = await res.json();
+    if (!d || d.success === false) {
+      throw new Error((d && d.error) || "Change log request failed.");
+    }
+    return d;
+  }
+
+  window.closeOeeEntryHistory = function () {
+    var m = el("oee-entry-history-modal");
+    if (m) { m.style.display = "none"; }
+  };
+
+  window.openOeeEntryHistory = async function (entryId) {
+    var m = el("oee-entry-history-modal");
+    var body = el("oee-history-body");
+    var title = el("oee-history-title");
+    if (!m || !body) { return; }
+
+    if (title) { title.textContent = "Change history - entry #" + entryId; }
+    body.innerHTML = "<div style='padding:14px;color:#64748b;'>Loading...</div>";
+    m.style.display = "flex";
+
+    try {
+      var d = await fetchAudit({ entry_id: entryId, limit: 200 });
+
+      if (d.forbidden) {
+        body.innerHTML = "<div style='padding:14px;color:#b91c1c;'>"
+          + "Supervisor access required.</div>";
+        return;
+      }
+
+      if (!d.rows.length) {
+        body.innerHTML = "<div style='padding:14px;color:#64748b;'>"
+          + "No changes recorded for this entry.</div>";
+        return;
+      }
+
+      var h = "<table style='width:100%;border-collapse:collapse;font-size:12px;'>"
+        + "<thead><tr style='background:#f8fafc;'>"
+        + "<th style='text-align:left;padding:6px 8px;'>When</th>"
+        + "<th style='text-align:left;padding:6px 8px;'>Action</th>"
+        + "<th style='text-align:left;padding:6px 8px;'>Field</th>"
+        + "<th style='text-align:left;padding:6px 8px;'>Change</th>"
+        + "<th style='text-align:left;padding:6px 8px;'>Reason</th>"
+        + "<th style='text-align:left;padding:6px 8px;'>By</th>"
+        + "</tr></thead><tbody>";
+
+      d.rows.forEach(function (r) {
+        h += "<tr style='border-top:1px solid #e2e8f0;'>"
+          + "<td style='padding:6px 8px;white-space:nowrap;'>" + esc(r.changed_at) + "</td>"
+          + "<td style='padding:6px 8px;'>" + badge(r.action) + "</td>"
+          + "<td style='padding:6px 8px;'>" + (r.field_name ? esc(r.field_name) : "&mdash;") + "</td>"
+          + "<td style='padding:6px 8px;'>" + change(r) + "</td>"
+          + "<td style='padding:6px 8px;'>" + (r.reason ? esc(r.reason) : "&mdash;") + "</td>"
+          + "<td style='padding:6px 8px;'>" + esc(r.changed_by_name || "") + "</td>"
+          + "</tr>";
+      });
+
+      body.innerHTML = h + "</tbody></table>";
+
+    } catch (err) {
+      body.innerHTML = "<div style='padding:14px;color:#b91c1c;'>" + esc(err.message) + "</div>";
+    }
+  };
+
+  function dstr(d) {
+    var m = String(d.getMonth() + 1);
+    var day = String(d.getDate());
+    if (m.length < 2) { m = "0" + m; }
+    if (day.length < 2) { day = "0" + day; }
+    return d.getFullYear() + "-" + m + "-" + day;
+  }
+
+  async function loadChangeLog() {
+    var card = el("oee-changelog-card");
+    var body = el("body-changelog");
+    var count = el("c-changelog");
+    if (!card || !body) { return; }
+
+    body.innerHTML = "<tr><td colspan='8' class='oees-loading'>Loading...</td></tr>";
+
+    var params = { limit: 300 };
+    var f = el("oee-changelog-from");
+    var t = el("oee-changelog-to");
+    var a = el("oee-changelog-action");
+    if (f && f.value) { params.date_from = f.value; }
+    if (t && t.value) { params.date_to = t.value; }
+    if (a && a.value) { params.action = a.value; }
+
+    try {
+      var d = await fetchAudit(params);
+
+      if (d.forbidden) { card.style.display = "none"; return; }
+
+      card.style.display = "";
+
+      if (count) { count.textContent = d.count + " rows"; }
+
+      if (!d.rows.length) {
+        body.innerHTML = "<tr><td colspan='8' class='oees-empty'>No changes in this range.</td></tr>";
+        return;
+      }
+
+      var h = "";
+      d.rows.forEach(function (r) {
+        h += "<tr>"
+          + "<td style='white-space:nowrap;'>" + esc(r.changed_at) + "</td>"
+          + "<td>" + badge(r.action) + "</td>"
+          + "<td>#" + esc(r.oee_entry_id) + "</td>"
+          + "<td>" + esc(r.job_card_no || "") + "</td>"
+          + "<td>" + esc(r.machine_no || "") + "</td>"
+          + "<td>" + (r.field_name ? esc(r.field_name) : "&mdash;") + "</td>"
+          + "<td>" + change(r) + (r.reason ? "<div style='color:#64748b;font-size:11px;'>" + esc(r.reason) + "</div>" : "") + "</td>"
+          + "<td>" + esc(r.changed_by_name || "") + "</td>"
+          + "</tr>";
+      });
+      body.innerHTML = h;
+
+    } catch (err) {
+      body.innerHTML = "<tr><td colspan='8' class='oees-empty' style='color:#b91c1c;'>"
+        + esc(err.message) + "</td></tr>";
+    }
+  }
+
+  window.loadOeeChangeLog = loadChangeLog;
+
+  function start() {
+    var f = el("oee-changelog-from");
+    var t = el("oee-changelog-to");
+    if (f && !f.value) {
+      var d0 = new Date();
+      d0.setDate(d0.getDate() - 7);
+      f.value = dstr(d0);
+    }
+    if (t && !t.value) { t.value = dstr(new Date()); }
+
+    var btn = el("oee-changelog-refresh");
+    if (btn) { btn.addEventListener("click", loadChangeLog); }
+
+    var a = el("oee-changelog-action");
+    if (a) { a.addEventListener("change", loadChangeLog); }
+
+    var close = el("oee-history-close");
+    if (close) { close.addEventListener("click", window.closeOeeEntryHistory); }
+
+    var modal = el("oee-entry-history-modal");
+    if (modal) {
+      modal.addEventListener("click", function (ev) {
+        if (ev.target === modal) { window.closeOeeEntryHistory(); }
+      });
+    }
+
+    loadChangeLog();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+/* OEE_ENTRY_CHANGELOG_UI_V1_END */
+
+
+/* OEE_EDIT_ENTER_NAV_V1_START */
+/*
+ * Enter moves to the next field inside the edit drawer.
+ * Shift+Enter moves back.
+ *
+ * Scoped to #drillBody so nothing else on the page changes.
+ * Bubble phase + defaultPrevented so any existing handler wins.
+ * Remarks is a textarea and keeps Enter for new lines.
+ */
+(function () {
+  "use strict";
+
+  var SELECTOR = "input:not([type=hidden]),select,textarea";
+
+  function usable(el) {
+    if (!el || el.disabled || el.readOnly) return false;
+    var t = String(el.type || "").toLowerCase();
+    if (t === "hidden" || t === "button" || t === "submit" || t === "reset") return false;
+    if (el.tabIndex === -1) return false;
+    if (!el.offsetParent && el.offsetWidth === 0 && el.offsetHeight === 0) return false;
+    return true;
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter") return;
+    if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+
+    var target = event.target;
+    if (!target || !target.closest) return;
+
+    var root = target.closest("#drillBody");
+    if (!root) return;
+
+    var tag = String(target.tagName || "").toUpperCase();
+    if (tag === "TEXTAREA") return;
+    if (tag !== "INPUT" && tag !== "SELECT") return;
+
+    event.preventDefault();
+
+    var list = Array.prototype.slice.call(root.querySelectorAll(SELECTOR)).filter(usable);
+    var index = list.indexOf(target);
+    if (index < 0) return;
+
+    var next = list[index + (event.shiftKey ? -1 : 1)];
+    if (!next) return;
+
+    next.focus();
+
+    var nt = String(next.type || "").toLowerCase();
+    if (typeof next.select === "function"
+        && nt !== "checkbox" && nt !== "radio" && nt !== "date"
+        && String(next.tagName).toUpperCase() !== "SELECT") {
+      try { next.select(); } catch (e) { /* ignore */ }
+    }
+
+    if (typeof next.scrollIntoView === "function") {
+      try { next.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { /* ignore */ }
+    }
+  });
+
+})();
+/* OEE_EDIT_ENTER_NAV_V1_END */
+</script>
+
+{% endblock %}

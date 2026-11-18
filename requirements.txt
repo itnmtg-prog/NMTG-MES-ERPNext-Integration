@@ -1,0 +1,45 @@
+# ============================================================
+# NMTG JMS - runtime dependencies
+# ============================================================
+# Pinned from the DEV interpreter (Python 3.14.5) where the app
+# imports cleanly and registers 297 Flask routes.
+#
+# Install:  pip install -r requirements.txt
+# ============================================================
+
+# ---- core web ----
+Flask==3.0.3                      # web framework
+Werkzeug==3.0.3                   # WSGI utils, password hashing
+flask-cors==6.0.2                 # CORS for the Vue front ends
+mysql-connector-python==8.0.33    # MySQL driver
+
+# ---- FastAPI migration layer (asgi.py mounts Flask inside FastAPI) ----
+fastapi==0.142.2                  # ASGI application
+a2wsgi==1.10.10                   # WSGI-to-ASGI bridge for the Flask mount
+uvicorn==0.54.0                   # ASGI server: uvicorn asgi:api
+itsdangerous==2.2.0               # reads the Flask session cookie in routers/_common.py
+
+# ---- file handling ----
+openpyxl==3.1.5                   # .xlsx read/write (8 route modules)
+xlrd==2.0.2                       # legacy .xls uploads
+pandas==3.0.3                     # job card bulk upload parsing
+pypdf==6.16.2                     # job card PDF handling
+
+# ---- production WSGI server (server only, not installed on dev) ----
+waitress==3.0.1                   # used by deploy/production_server.py
+
+# ============================================================
+# KNOWN VERSION DRIFT: DEV vs PRODUCTION SERVER
+# ============================================================
+# The production server was previously recorded as running:
+#   Flask==3.1.3
+#   Werkzeug==3.1.8
+#   mysql-connector-python==9.7.0
+#
+# The mysql-connector gap is the one that matters. Versions 8 and 9
+# differ in authentication plugin handling, and db.py hardcodes
+#   auth_plugin="mysql_native_password"
+# Verify that setting against whichever connector version you install.
+#
+# Reconcile dev and server before treating these pins as final.
+# ============================================================

@@ -1,0 +1,108 @@
+<link rel="stylesheet" href="{{ url_for('static', filename='css/stage-modal.css') }}?v={{ version }}" />
+<!-- SHARED STAGE CHANGE MODAL  included by any page that drives stage changes -->
+<div id="stage-modal" class="modal-overlay">
+  <div class="modal-box">
+    <div class="modal-title" id="modal-title">Change Stage?</div>
+    <div class="modal-body">
+
+      <div class="modal-qty-row">
+        <div class="modal-qty-field">
+          <span class="modal-qty-label">Planned Qty</span>
+          <input class="modal-qty-input" type="number" id="modal-planned-qty" min="0" readonly />
+        </div>
+        <div class="modal-qty-field">
+          <span class="modal-qty-label">Actual Qty</span>
+          <input class="modal-qty-input" type="number" id="modal-actual-qty" min="0" />
+        </div>
+      </div>
+
+      <div id="modal-current-row" style="margin-bottom:12px">
+        <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px;">Complete Current Process</div>
+        <span style="background:#f0fdf4;border:1px solid #86efac;color:#16a34a;padding:4px 12px;border-radius:20px;font-size:13px;font-weight:700;">
+          <span id="modal-current-process"></span>
+        </span>
+      </div>
+
+      <div style="margin-bottom:14px">
+        <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px;">Move To</div>
+        <span style="background:#eff6ff;border:1px solid #bfdbfe;color:#1a56db;padding:4px 12px;border-radius:20px;font-size:13px;font-weight:700;">
+          <i class="fa fa-check" aria-hidden="true"></i> <span id="modal-next-process"></span>
+        </span>
+      </div>
+
+      <div id="rm-reason-section" style="display:none;margin-bottom:14px;padding:14px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;">
+        <div style="font-size:12px;font-weight:700;color:#92400e;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px;">
+          <i class="fa fa-cube" aria-hidden="true"></i> Raw Material Status
+        </div>
+        <div style="display:flex;gap:10px;">
+          <button type="button" id="rm-btn-testing" onclick="selectRmReason('testing')" style="flex:1;padding:12px;border:2px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;">
+            <i class="fa fa-flask"></i> Testing
+          </button>
+          <button type="button" id="rm-btn-shortage" onclick="selectRmReason('shortage')" style="flex:1;padding:12px;border:2px solid #fde68a;background:#fffbeb;color:#92400e;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;">
+            <i class="fa fa-exclamation-triangle"></i> Shortage
+          </button>
+        </div>
+        <input type="hidden" id="rm-hold-reason-value" value="" />
+      </div>
+
+      <div class="modal-note" id="modal-note"></div>
+
+      <div id="stage-remark-row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+        <label style="font-size:11px;font-weight:700;color:#374151;text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:5px;">
+          Stage Change Remark <span style="color:var(--muted);font-weight:500">(Optional)</span>
+        </label>
+        <textarea id="modal-stage-remark" placeholder="Enter remark for this stage change..." style="width:100%;box-sizing:border-box;min-height:70px;resize:vertical;padding:9px 12px;border:1px solid #d0d7e2;border-radius:6px;font-size:13px;outline:none;"></textarea>
+      </div>
+
+      <div id="subcontract-section" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;font-weight:600;color:#92400e;">
+          <input type="checkbox" id="subcontract-checkbox" style="width:16px;height:16px;cursor:pointer" onchange="toggleSubcontractVendor(this.checked)" />
+          <i class="fa fa-truck"></i> Send Next Stage to Subcontracting
+        </label>
+        <div id="vendor-row" style="display:none;margin-top:10px">
+          <div style="margin-bottom:8px">
+            <label style="font-size:11px;font-weight:700;color:#92400e;text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">
+              Vendor <span style="color:#ef4444">*</span>
+            </label>
+            <input type="text" id="modal-vendor-name" placeholder="Enter vendor / subcontractor name" style="width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid #fde68a;border-radius:4px;font-size:13px;outline:none;background:#fffbeb;" />
+          </div>
+          <div>
+            <label style="font-size:11px;font-weight:700;color:#92400e;text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Lead Days</label>
+            <div style="display:flex;align-items:center;gap:10px">
+              <input type="number" id="modal-lead-days" min="1" max="365" placeholder="e.g. 5" style="width:100px;padding:8px 12px;border:1px solid #fde68a;border-radius:4px;font-size:13px;outline:none;background:#fffbeb;" oninput="updateExpectedDate()" />
+              <span id="modal-expected-date-label" style="font-size:12px;color:var(--muted);font-weight:500"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+    <div class="modal-actions">
+      <button class="btn-modal-cancel" onclick="closeSharedStageModal()">Cancel</button>
+      <button class="btn-modal-confirm" id="modal-confirm-btn" onclick="confirmSharedStageChange()">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div id="confirm-stage-modal" class="modal-overlay">
+  <div class="modal-box" style="max-width:400px">
+    <div class="modal-title" style="color:#dc2626">
+      <i class="fa fa-exclamation-triangle"></i> Confirm Stage Change
+    </div>
+    <div class="modal-body">
+      <p style="font-size:14px;margin-bottom:12px">You are moving this item to the next stage.</p>
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap;">
+        <span id="csm-from" style="background:#f0fdf4;border:1px solid #86efac;color:#16a34a;padding:5px 14px;border-radius:20px;font-size:13px;font-weight:700;"></span>
+        <i class="fa fa-arrow-right" style="color:var(--muted)"></i>
+        <span id="csm-to" style="background:#eff6ff;border:1px solid #bfdbfe;color:#1a56db;padding:5px 14px;border-radius:20px;font-size:13px;font-weight:700;"></span>
+      </div>
+      <div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;padding:10px 14px;font-size:13px;color:#dc2626;font-weight:500;">
+        <i class="fa fa-lock"></i> This action <strong>cannot be undone</strong>. Make sure the current stage is fully complete.
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-modal-cancel" onclick="closeSharedConfirmStageModal()">Cancel</button>
+      <button class="btn-modal-confirm" id="csm-confirm-btn" style="background:#dc2626" onclick="proceedSharedStageChange()">Yes, Change The Stage</button>
+    </div>
+  </div>
+</div>

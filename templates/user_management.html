@@ -1,0 +1,230 @@
+{% extends "base.html" %} {% set active_page = "user_management" %} {% block
+title %}User Management | NMTG{% endblock %} {% block extra_head %}
+<link
+  rel="stylesheet"
+  href="{{ url_for('static', filename='css/user_management.css') }}?v={{ version }}"
+/>
+{% endblock %} {% block content %}
+<div class="main">
+  <div class="page-header">
+    <div>
+      <h1>User Management</h1>
+      <!-- <p>Create new users and manage system access</p> -->
+    </div>
+    <button class="btn-primary" onclick="openAddUserModal()">
+      <i class="fa fa-plus" aria-hidden="true"></i>&nbsp;Add New User
+    </button>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>User</th>
+          <th>Role</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="users-table-body">
+        <tr class="empty-row">
+          <td colspan="5">Loading Data...</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ── ADD USER MODAL ────────────────────────────────────────────────────── -->
+<div class="modal-overlay" id="add-user-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>Add New User</h2>
+      <button class="modal-close" onclick="closeAddUserModal()">
+        <i class="fa fa-close" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <div class="form-grid-2">
+        <div class="form-group span-2">
+          <label>Username <span class="req">*</span></label>
+          <input
+            type="text"
+            id="u-username"
+            placeholder="e.g. jdoe"
+            autocomplete="off"
+          />
+        </div>
+        <div class="form-group span-2">
+          <label>Password <span class="req">*</span></label>
+          <input
+            type="password"
+            id="u-password"
+            placeholder="Minimum 6 characters"
+            autocomplete="new-password"
+          />
+        </div>
+        <div class="form-group">
+          <label>Full Name</label>
+          <input type="text" id="u-full-name" placeholder="e.g. John Doe" />
+        </div>
+        <div class="form-group">
+          <label>Role <span class="req">*</span></label>
+          <select id="u-role">
+            <option value="">-- Select Role --</option>
+            <option value="admin">Admin</option>
+            <option value="plant_head">Plant Head</option>
+            <option value="supervisor">Supervisor</option>
+            <option value="operator">Operator</option>
+            <option value="purchase">Purchase</option>
+            <option value="ppc">PPC</option>
+            <option value="quality">Quality</option>
+            <option value="assembly">Assembly</option>
+            <option value="packaging">Packaging</option>
+            <option value="store">Store</option>
+            <option value="sales">Sales</option>
+            <option value="dispatch">Dispatch</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn-cancel" onclick="closeAddUserModal()">Cancel</button>
+      <button
+        class="btn-primary"
+        id="add-user-save-btn"
+        onclick="saveNewUser()"
+      >
+        Create User
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ── USER DETAIL MODAL ──────────────────────────────────────────────────── -->
+<div class="modal-overlay" id="user-detail-modal">
+  <div class="modal modal-wide">
+    <div class="modal-header">
+      <h2>User Details</h2>
+      <button class="modal-close" onclick="closeUserDetail()">
+        <i class="fa fa-close" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <div class="user-hero">
+        <div class="user-hero-avatar" id="ud-avatar">--</div>
+        <div class="user-hero-info">
+          <span class="user-hero-name" id="ud-full-name"></span>
+          <span class="user-hero-username" id="ud-username"></span>
+        </div>
+        <div class="user-hero-badges">
+          <span id="ud-role"></span>
+          <span id="ud-status"></span>
+        </div>
+      </div>
+      <!-- Edit Role section — hidden until "Edit Role" is clicked -->
+      <div id="permissions-section" class="section-block">
+        <div class="section-block-header">
+          <span class="detail-label">Rights Allocation</span>
+          <button
+            class="btn-primary"
+            id="permissions-save-btn"
+            onclick="savePermissions()"
+          >
+            Save Rights
+          </button>
+        </div>
+        <div class="permissions-grid">
+          <div class="permission-panel">
+            <div class="detail-label">Process Access</div>
+            <div id="permission-process-list" class="perm-list"></div>
+          </div>
+          <div class="permission-panel">
+            <div class="detail-label">System Page Access</div>
+            <div id="permission-page-list" class="perm-list"></div>
+            <div class="detail-label">Field Edit Rights</div>
+            <div id="permission-field-list" class="perm-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="edit-role-section" class="section-block">
+        <span class="detail-label block-label">Select New Role</span>
+        <div class="role-pill-row">
+          <button
+            class="role-pill admin"
+            id="role-pill-admin"
+            onclick="selectRolePill('admin')"
+          >
+            Admin
+          </button>
+          <button
+            class="role-pill supervisor"
+            id="role-pill-supervisor"
+            onclick="selectRolePill('supervisor')"
+          >
+            Supervisor
+          </button>
+          <button
+            class="role-pill operator"
+            id="role-pill-operator"
+            onclick="selectRolePill('operator')"
+          >
+            Operator
+          </button>
+          <button class="role-pill supervisor" id="role-pill-plant_head" onclick="selectRolePill('plant_head')">Plant Head</button>
+          <button class="role-pill supervisor" id="role-pill-purchase" onclick="selectRolePill('purchase')">Purchase</button>
+          <button class="role-pill supervisor" id="role-pill-ppc" onclick="selectRolePill('ppc')">PPC</button>
+          <button class="role-pill supervisor" id="role-pill-quality" onclick="selectRolePill('quality')">Quality</button>
+          <button class="role-pill supervisor" id="role-pill-assembly" onclick="selectRolePill('assembly')">Assembly</button>
+          <button class="role-pill supervisor" id="role-pill-packaging" onclick="selectRolePill('packaging')">Packaging</button>
+          <button class="role-pill supervisor" id="role-pill-store" onclick="selectRolePill('store')">Store</button>
+          <button class="role-pill supervisor" id="role-pill-sales" onclick="selectRolePill('sales')">Sales</button>
+          <button class="role-pill supervisor" id="role-pill-dispatch" onclick="selectRolePill('dispatch')">Dispatch</button>
+        </div>
+        <div class="section-block-footer">
+          <button class="btn-cancel" onclick="hideEditRole()">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-footer" id="detail-modal-footer">
+      <button class="btn-cancel" onclick="closeUserDetail()">Close</button>
+      <button class="btn-edit-role" onclick="showEditRole()">
+        <i class="fa fa-pencil" aria-hidden="true"></i>&nbsp;Edit Role
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ── ROLE CHANGE CONFIRM MODAL ──────────────────────────────────────────── -->
+<div class="modal-overlay" id="role-confirm-modal">
+  <div class="modal modal-narrow">
+    <div class="modal-header">
+      <h2>Confirm Role Change</h2>
+      <button class="modal-close" onclick="cancelRoleChange()">
+        <i class="fa fa-close" aria-hidden="true"></i>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p id="role-confirm-msg" class="confirm-msg"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-cancel" onclick="cancelRoleChange()">Cancel</button>
+      <button
+        class="btn-primary"
+        id="role-confirm-btn"
+        onclick="confirmRoleChange()"
+      >
+        Confirm
+      </button>
+    </div>
+  </div>
+</div>
+
+{% endblock %} {% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/user_management.js') }}?v={{ version }}"></script>
+{% endblock %}

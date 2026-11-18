@@ -1,0 +1,4736 @@
+{% extends "base.html" %} {% block title %}OEE Dashboard{% endblock %} {% block
+content %}
+<link
+  rel="stylesheet"
+  href="{{ url_for('static', filename='vendor/frappe-charts.min.css') }}"
+/>
+<style>
+  :root {
+    --tp: #1f272e;
+    --ts: #525f6b;
+    --tm: #8d97a1;
+    --bd: #e2e6ea;
+    --rl: #f5f7fa;
+    --rh: #fbfcfd;
+    --ac: #2490ef;
+    --ac-soft: #eaf4fd;
+    --card: #ffffff;
+  }
+  .od {
+    padding: 18px 22px;
+    font-family: "IBM Plex Sans", "Inter", system-ui, sans-serif;
+    color: var(--tp);
+    background: #f5f7fa;
+    min-height: 100vh;
+  }
+
+  .od-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    margin-bottom: 12px;
+  }
+  .od-title {
+    font-size: 20px;
+    font-weight: 600;
+    margin: 0;
+  }
+  .od-sub {
+    font-size: 12px;
+    color: var(--ts);
+    margin-top: 3px;
+  }
+
+  .od-btn {
+    background: var(--ac);
+    color: var(--card);
+    border: none;
+    border-radius: var(--radius-xs);
+    padding: 8px 13px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: background 0.15s;
+  }
+  .od-btn:hover {
+    background: #1a7fd8;
+  }
+  .od-btn.ghost {
+    background: var(--card);
+    color: var(--tp);
+    border: 1px solid var(--bd);
+  }
+  .od-btn.ghost:hover {
+    background: var(--rl);
+  }
+  .od-btn .spin {
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .od-presets {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .od-preset {
+    padding: 6px 13px;
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    font-size: 12px;
+    color: var(--ts);
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .od-preset:hover {
+    color: var(--tp);
+    border-color: #c8d0d8;
+  }
+  .od-preset.active {
+    background: var(--tp);
+    color: var(--card);
+    border-color: var(--tp);
+  }
+
+  .od-filters {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    padding: 12px 14px;
+    display: flex;
+    gap: 12px;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .od-fld {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .od-fld label {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--ts);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .od-fld input,
+  .od-fld select {
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    font-family: inherit;
+    font-size: 12.5px;
+    color: var(--tp);
+    background: var(--card);
+    min-width: 130px;
+    transition: border-color 0.15s;
+  }
+  .od-fld input:focus,
+  .od-fld select:focus {
+    border-color: var(--ac);
+    outline: none;
+  }
+  .od-filters .sp {
+    flex: 1;
+  }
+
+  .od-chips {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .od-chip {
+    background: var(--ac-soft);
+    color: var(--ac);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: var(--radius-xs);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .od-chip .x {
+    cursor: pointer;
+    opacity: 0.7;
+    font-weight: 700;
+  }
+  .od-chip .x:hover {
+    opacity: 1;
+  }
+
+  .od-tabs {
+    display: flex;
+    gap: 2px;
+    border-bottom: 1px solid var(--bd);
+    margin-bottom: 14px;
+  }
+  .od-tab {
+    padding: 10px 16px 9px;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--ts);
+    font-weight: 500;
+    font-size: 12.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition:
+      color 0.15s,
+      border-color 0.15s;
+  }
+  .od-tab:hover {
+    color: var(--tp);
+  }
+  .od-tab.active {
+    color: var(--ac);
+    border-bottom-color: var(--ac);
+  }
+
+  .od-nums {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .od-num {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    padding: 14px 16px;
+  }
+  .od-num-l {
+    font-size: 11px;
+    color: var(--ts);
+    font-weight: 500;
+    margin-bottom: 6px;
+  }
+  .od-num-v {
+    font-size: 24px;
+    font-weight: 600;
+    color: var(--tp);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+  .od-num-v .u {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ts);
+    margin-left: 2px;
+  }
+  .od-num-d {
+    font-size: 11px;
+    color: var(--tm);
+    margin-top: 4px;
+  }
+
+  .od-grid {
+    display: grid;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .od-g21 {
+    grid-template-columns: 2fr 1fr;
+  }
+  .od-g11 {
+    grid-template-columns: 1fr 1fr;
+  }
+  .od-gfull {
+    grid-template-columns: 1fr;
+  }
+  .od-card {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    padding: 14px 16px;
+  }
+  .od-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--bd);
+  }
+  .od-card-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--tp);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .od-card-title .fa {
+    color: var(--ac);
+    font-size: 12px;
+  }
+  .od-card-sub {
+    font-size: 10.5px;
+    color: var(--ts);
+  }
+  .od-chart {
+    min-height: 260px;
+  }
+  .od-chart.tall {
+    min-height: 300px;
+  }
+  .od-chart.short {
+    min-height: 200px;
+  }
+
+  .od-pane {
+    display: none;
+  }
+  .od-pane.active {
+    display: block;
+  }
+  .od-empty {
+    padding: 40px;
+    text-align: center;
+    color: var(--tm);
+    font-size: 13px;
+  }
+  .od-empty .fa {
+    font-size: 26px;
+    display: block;
+    margin-bottom: 10px;
+    color: #c8d0d8;
+  }
+
+  .od-mini {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .od-mini th {
+    text-align: left;
+    color: var(--ts);
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 10px;
+    padding: 7px 6px;
+    border-bottom: 1px solid var(--bd);
+  }
+  .od-mini td {
+    padding: 8px 6px;
+    border-bottom: 1px solid var(--rl);
+  }
+  .od-mini td.num {
+    text-align: right;
+    font-family: "IBM Plex Mono", monospace;
+    font-weight: 500;
+    color: var(--tp);
+    font-variant-numeric: tabular-nums;
+  }
+  .od-mini tbody tr:hover {
+    background: var(--rl);
+  }
+
+  .od-status {
+    padding: 10px 12px;
+    background: #fff4e6;
+    border: 1px solid #ffd8a8;
+    border-radius: var(--radius-xs);
+    font-size: 12px;
+    color: #b7791f;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .od-status.err {
+    background: #fdecec;
+    border-color: #f2c1c1;
+    color: #a12c39;
+  }
+
+  .od-chart .chart-container {
+    background: transparent !important;
+  }
+  .od-chart .frappe-chart .title {
+    font-family: "IBM Plex Sans", sans-serif !important;
+    font-size: 12px !important;
+    fill: var(--ts) !important;
+  }
+  .od-chart svg text {
+    font-family: "IBM Plex Sans", sans-serif !important;
+  }
+  .od-chart .graph-svg-tip {
+    font-size: 11px !important;
+  }
+
+  @media (max-width: 1200px) {
+    .od-nums {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    .od-g21,
+    .od-g11 {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* OEE_VISIBLE_ANIMATION_GATE_V1
+     Keep Frappe charts invisible while they are being built.
+     They become visible only when the approved animation starts.
+  */
+  .od.oee-anim-wait .od-chart {
+    visibility: hidden;
+  }
+  /* OEE_MACHINE_PERF_CHARTS_V1 */
+  .mpb-wrap {
+    font-size: 11px;
+    max-height: 560px;
+    overflow-y: auto;
+    padding: 6px 4px 0 0;
+  }
+  .mpb-row { display: flex; align-items: center; margin-bottom: 7px; }
+  .mpb-lbl {
+    flex: 0 0 175px; width: 175px; padding-right: 10px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: var(--tp); font-weight: 600;
+  }
+  .mpb-lbl small { color: var(--tm); font-weight: 400; margin-left: 5px; }
+  .mpb-track {
+    position: relative; flex: 1 1 auto; height: 20px;
+    background: var(--rl); border-radius: 4px;
+    overflow: hidden; display: flex;
+  }
+  .mpb-seg {
+    height: 20px; min-width: 2px; color: #fff; font-size: 10px;
+    line-height: 20px; padding: 0 6px; overflow: hidden;
+    white-space: nowrap; box-sizing: border-box;
+    border-right: 2px solid var(--card); cursor: default;
+  }
+  .mpb-seg:first-child { border-radius: 4px 0 0 4px; }
+  .mpb-seg:last-child { border-right: 0; border-radius: 0 4px 4px 0; }
+  .mpb-seg:hover { filter: brightness(0.92); }
+  .mpb-tot {
+    flex: 0 0 78px; width: 78px; text-align: right;
+    font-weight: 600; color: var(--tp);
+    font-variant-numeric: tabular-nums;
+  }
+  .mpb-legend {
+    display: flex; gap: 16px; margin-top: 12px;
+    font-size: 11px; color: var(--ts); flex-wrap: wrap;
+  }
+  .mpb-legend i {
+    display: inline-block; width: 10px; height: 10px;
+    border-radius: 2px; margin-right: 5px; vertical-align: -1px;
+  }
+  .mpb-oee-track {
+    position: relative; flex: 1 1 auto; height: 18px;
+    background: var(--rl); border-radius: 4px;
+  }
+  .mpb-oee-bar {
+    height: 18px; border-radius: 4px; background: #2a78d6;
+  }
+  .mpb-target {
+    position: absolute; top: -3px; bottom: -3px;
+    width: 0; border-left: 2px dashed #52514e;
+  }
+  .mpb-empty {
+    color: var(--tm); font-size: 12px;
+    padding: 20px; text-align: center;
+  }
+  .mpb-idle {
+    margin-top: 10px; font-size: 11px;
+    color: var(--tm); line-height: 1.6;
+  }
+
+  /* machine perf charts v2 */
+  .mpc-wrap {
+    font-size: 11px; max-height: 620px;
+    overflow-y: auto; padding: 4px 4px 0 0;
+  }
+  .mpc-axis, .mpc-row { display: flex; align-items: center; }
+  .mpc-axis { margin-bottom: 10px; color: var(--tm); font-size: 10px; }
+  .mpc-lbl {
+    flex: 0 0 170px; width: 170px; padding-right: 10px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: var(--tp); font-weight: 600;
+  }
+  .mpc-axis .mpc-lbl {
+    color: var(--tm); text-transform: uppercase; letter-spacing: .05em;
+  }
+  .mpc-lbl small { color: var(--tm); font-weight: 400; margin-left: 5px; }
+  .mpc-plot { position: relative; flex: 1 1 auto; }
+  .mpc-axis .mpc-plot { height: 13px; }
+  .mpc-tick {
+    position: absolute; top: 0;
+    transform: translateX(-50%); white-space: nowrap;
+  }
+  .mpc-grid {
+    position: absolute; top: -2px; bottom: -2px;
+    width: 1px; background: var(--bd);
+  }
+  .mpc-val {
+    flex: 0 0 150px; width: 150px; text-align: right;
+    font-weight: 600; color: var(--tp);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .mpc-val span { font-weight: 400; color: var(--tm); }
+  .mpc-axis .mpc-val {
+    color: var(--tm); text-transform: uppercase; letter-spacing: .05em;
+  }
+  .mpc-row { margin-bottom: 3px; }
+  .mpc-track {
+    position: relative; height: 20px;
+    background: var(--rl); border-radius: 4px; overflow: hidden;
+  }
+  .mpc-used {
+    position: absolute; top: 0; left: 0; height: 20px; display: flex;
+  }
+  .mpc-seg {
+    height: 20px; min-width: 2px; color: #fff; font-size: 10px;
+    line-height: 20px; padding: 0 6px; overflow: hidden;
+    white-space: nowrap; box-sizing: border-box;
+    border-right: 2px solid var(--card); cursor: default;
+  }
+  .mpc-seg:last-child { border-right: 0; }
+  .mpc-seg:hover { filter: brightness(0.92); }
+  .mpc-cap { display: flex; margin: 0 0 10px 0; }
+  .mpc-cap-sp { flex: 0 0 170px; width: 170px; }
+  .mpc-cap-txt {
+    flex: 1 1 auto; font-size: 10.5px;
+    color: var(--ts); line-height: 1.6;
+  }
+  .mpc-cap-dot {
+    display: inline-block; width: 8px; height: 8px;
+    border-radius: 2px; margin-right: 4px; vertical-align: -1px;
+  }
+  .mpc-legend {
+    display: flex; gap: 18px; margin-top: 14px;
+    font-size: 11px; color: var(--ts);
+    flex-wrap: wrap; align-items: center;
+  }
+  .mpc-legend i {
+    display: inline-block; width: 10px; height: 10px;
+    border-radius: 2px; margin-right: 5px; vertical-align: -1px;
+  }
+  .mpc-otrack {
+    position: relative; height: 18px;
+    background: var(--rl); border-radius: 4px;
+  }
+  .mpc-obar { height: 18px; border-radius: 4px; }
+  .mpc-target {
+    position: absolute; top: -3px; bottom: -3px;
+    width: 0; border-left: 2px dashed #52514e;
+  }
+  .mpc-target-lbl {
+    position: absolute; top: -1px; transform: translateX(-50%);
+    font-size: 10px; color: #52514e; white-space: nowrap;
+    background: var(--card); padding: 0 5px; font-weight: 600;
+  }
+  .mpc-empty {
+    color: var(--tm); font-size: 12px;
+    padding: 20px; text-align: center;
+  }
+  .mpc-idle {
+    margin-top: 12px; font-size: 11px;
+    color: var(--tm); line-height: 1.6;
+  }
+
+  /* shift board */
+  .sb-wrap { overflow-x: auto; }
+  .sb-tbl {
+    width: 100%; border-collapse: collapse; font-size: 11px;
+  }
+  .sb-tbl th {
+    padding: 8px 10px; text-align: left;
+    color: var(--ts); background: var(--rl);
+    border-bottom: 1px solid var(--bd);
+    font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .05em;
+  }
+  .sb-tbl th small {
+    color: var(--tm); font-weight: 600; letter-spacing: 0;
+  }
+  .sb-tbl th.sb-m, .sb-tbl td.sb-m { width: 190px; }
+  .sb-tbl td {
+    padding: 9px 10px; vertical-align: top;
+    border-bottom: 1px solid var(--rl);
+  }
+  .sb-tbl tr:hover td { background: #fbfcfd; }
+  .sb-tbl td.sb-m strong {
+    display: block; color: var(--tp);
+    font-size: 12px; font-weight: 650;
+  }
+  .sb-tbl td.sb-m small {
+    color: var(--tm); font-size: 10px;
+  }
+  .sb-idle td { background: #fcfcfd; }
+  .sb-idle td.sb-m strong { color: #a9b4bd; }
+  .sb-cell.empty {
+    color: #b3bcc4; font-size: 10px; font-style: italic;
+  }
+  .sb-ops {
+    display: flex; flex-direction: column; gap: 2px;
+    margin-bottom: 6px;
+  }
+  .sb-op {
+    color: var(--tp); font-size: 11px; line-height: 1.35;
+  }
+  .sb-op em {
+    color: var(--ts); font-style: normal; font-weight: 700;
+  }
+  .sb-bar {
+    height: 8px; background: #eef1f4;
+    border-radius: 4px; overflow: hidden;
+  }
+  .sb-bar span {
+    display: block; height: 8px; border-radius: 4px;
+  }
+  .sb-tot {
+    margin-top: 4px; color: var(--tm);
+    font-size: 10px; font-variant-numeric: tabular-nums;
+  }
+
+  /* ---- OP PERFORMANCE TIMELINE ---- */
+  .opf-tl-modes {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+  }
+  .opf-mode {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: var(--radius-xs);
+    padding: 4px 10px;
+    font-size: 11px;
+    color: var(--ts);
+    cursor: pointer;
+  }
+  .opf-mode:hover {
+    background: var(--rl);
+  }
+  .opf-mode.active {
+    background: var(--ac);
+    border-color: var(--ac);
+    color: #fff;
+  }
+  .opf-tl {
+    font-size: 11px;
+    max-height: 520px;
+    overflow-y: auto;
+    margin-top: 10px;
+  }
+  .opf-tl-date {
+    font-weight: 600;
+    color: var(--tp);
+    background: var(--rl);
+    padding: 4px 8px;
+    border-radius: 3px;
+    margin: 12px 0 6px;
+  }
+  .opf-tl-axis,
+  .opf-tl-row {
+    display: flex;
+    align-items: center;
+  }
+  .opf-tl-axis {
+    margin-bottom: 4px;
+    color: var(--tm);
+    font-size: 10px;
+  }
+  .opf-tl-row {
+    margin-bottom: 4px;
+  }
+  .opf-tl-lbl {
+    flex: 0 0 165px;
+    width: 165px;
+    padding-right: 8px;
+    color: var(--ts);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .opf-tl-tot {
+    flex: 0 0 72px;
+    width: 72px;
+    text-align: right;
+    color: var(--tp);
+    font-weight: 600;
+  }
+  .opf-tl-track {
+    position: relative;
+    flex: 1 1 auto;
+    height: 22px;
+    background: var(--rl);
+    border-radius: 3px;
+  }
+  .opf-tl-axis .opf-tl-track {
+    height: 14px;
+    background: transparent;
+  }
+  .opf-tl-grid {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--bd);
+  }
+  .opf-tl-tick {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+  .opf-tl-bar {
+    position: absolute;
+    top: 3px;
+    height: 16px;
+    min-width: 2px;
+    border-radius: 3px;
+    color: #fff;
+    font-size: 10px;
+    line-height: 16px;
+    padding: 0 4px;
+    overflow: hidden;
+    white-space: nowrap;
+    box-sizing: border-box;
+    cursor: default;
+  }
+  .opf-tl-bar:hover {
+    outline: 2px solid var(--tp);
+    z-index: 3;
+  }
+  .opf-tl-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 10px;
+    font-size: 10px;
+    color: var(--ts);
+  }
+  .opf-tl-legend i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    margin-right: 4px;
+    vertical-align: -1px;
+  }
+</style>
+
+<div class="od oee-anim-wait">
+  <div class="od-head">
+    <div>
+      <h1 class="od-title">OEE Dashboard</h1>
+      <div class="od-sub" id="od-sub-text">Loading...</div>
+    </div>
+    <div>
+      <button class="od-btn ghost" id="od-refresh">
+        <i class="fa fa-refresh" id="od-refresh-i"></i> Refresh
+      </button>
+    </div>
+  </div>
+
+  <div class="od-presets">
+    <span class="od-preset active" data-preset="today">Today</span>
+    <span class="od-preset" data-preset="yesterday">Yesterday</span>
+    <span class="od-preset" data-preset="this_week">This Week</span>
+    <span class="od-preset" data-preset="last_week">Last Week</span>
+    <span class="od-preset" data-preset="this_month">This Month</span>
+    <span class="od-preset" data-preset="last_month">Last Month</span>
+  </div>
+
+  <div class="od-filters">
+    <div class="od-fld">
+      <label>From Date</label><input type="date" id="od-from" />
+    </div>
+    <div class="od-fld">
+      <label>To Date</label><input type="date" id="od-to" />
+    </div>
+    <div class="od-fld">
+      <label>Zone</label
+      ><select id="od-zone">
+        <option value="">All</option>
+      </select>
+    </div>
+    <div class="od-fld">
+      <label>Machine</label
+      ><select id="od-machine">
+        <option value="">All</option>
+      </select>
+    </div>
+    <div class="od-fld">
+      <label>Operator</label
+      ><select id="od-operator">
+        <option value="">All</option>
+      </select>
+    </div>
+    <!-- OEE_MACHINE_PERF_SHIFT_FILTER_V1 -->
+    <div class="od-fld">
+      <label>Shift</label
+      ><select id="od-shift">
+        <option value="">All</option>
+        <option value="Shift 1">Shift 1</option>
+        <option value="Shift 2">Shift 2</option>
+      </select>
+    </div>
+    <div class="sp"></div>
+    <button class="od-btn" id="od-apply">
+      <i class="fa fa-check"></i> Apply
+    </button>
+    <button class="od-btn ghost" id="od-reset">Reset</button>
+  </div>
+
+  <div class="od-chips" id="od-chips"></div>
+
+  <div class="od-tabs">
+    <button class="od-tab active" data-p="prod">
+      <i class="fa fa-cogs"></i> Production (Job Card)
+    </button>
+    <button class="od-tab" data-p="opperf">
+      <i class="fa fa-users"></i> Op. Performance
+    </button>
+    <button class="od-tab" data-p="ml">
+      <i class="fa fa-exclamation-triangle"></i> Machine Losses (No JC)
+    </button>
+    <button class="od-tab" data-p="tr">
+      <i class="fa fa-wrench"></i> Tool Room + Development
+    </button>
+    <button class="od-tab" data-p="tool">
+      <i class="fa fa-cube"></i> Tooling Activity
+    </button>
+  </div>
+
+  <div id="od-status-bar"></div>
+
+  <div class="od-pane active" data-pane="prod">
+    <div class="od-nums">
+      <div class="od-num">
+        <div class="od-num-l">Sessions</div>
+        <div class="od-num-v" id="n-sessions">0</div>
+        <div class="od-num-d">production job-card sessions</div>
+      </div>
+      <div class="od-num">
+        <div class="od-num-l">Avg OEE</div>
+        <div class="od-num-v">
+          <span id="n-oee">0</span><span class="u">%</span>
+        </div>
+        <div class="od-num-d">across all sessions</div>
+      </div>
+      <div class="od-num">
+        <div class="od-num-l">OK Produced</div>
+        <div class="od-num-v" id="n-ok">0</div>
+        <div class="od-num-d" id="n-ok-d">good quantity</div>
+      </div>
+      <div class="od-num">
+        <div class="od-num-l">Rejected</div>
+        <div class="od-num-v" id="n-rej">0</div>
+        <div class="od-num-d" id="n-rej-d">rejected quantity</div>
+      </div>
+    </div>
+
+    <div class="od-grid od-g21">
+      <div class="od-card" data-anim-card>
+        <div class="od-card-head">
+          <div class="od-card-title">
+            <i class="fa fa-line-chart"></i> OEE Trend
+          </div>
+          <div class="od-card-sub">daily average</div>
+        </div>
+        <div class="od-chart" id="ch-trend"></div>
+      </div>
+      <div class="od-card" data-anim-card>
+        <div class="od-card-head">
+          <div class="od-card-title">
+            <i class="fa fa-pie-chart"></i> Loss Category
+          </div>
+          <div class="od-card-sub">total lost min</div>
+        </div>
+        <div class="od-chart short" id="ch-loss-cat"></div>
+      </div>
+    </div>
+<!-- OEE_DAYWISE_V1 -->
+<style>
+  .dw-sec { margin:18px 0 6px; padding:14px 16px 12px; background:#f8f9fd; border:1px solid #e9edf5; border-radius:13px; }
+  .dw-title { font-size:13px; font-weight:700; color:#253044; }
+  .dw-sub { font-size:11px; color:#8994a3; margin-top:3px; line-height:1.5; }
+  .dw-leg { display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:9px; font-size:10.5px; color:#8994a3; }
+  .dw-leg span { display:inline-flex; align-items:center; gap:5px; }
+  .dw-leg i { width:9px; height:9px; border-radius:3px; display:inline-block; }
+  .dw-list { margin-top:11px; display:flex; flex-direction:column; gap:7px; }
+  .dw-day { background:#fff; border:1px solid #e9edf5; border-radius:10px; padding:9px 11px 10px; }
+  .dw-row1 { display:flex; align-items:center; gap:8px; }
+  .dw-dt { font-size:12.5px; font-weight:700; color:#253044; font-variant-numeric:tabular-nums; }
+  .dw-dow { font-size:11px; color:#8994a3; }
+  .dw-pill { margin-left:auto; font-size:11.5px; font-weight:700; padding:2px 9px; border-radius:999px; }
+  .dw-pill.ok { background:#dcfce7; color:#166534; }
+  .dw-pill.warn { background:#fef3c7; color:#92400e; }
+  .dw-pill.bad { background:#fee2e2; color:#991b1b; }
+  .dw-tb { display:flex; height:13px; margin-top:9px; border-radius:7px; overflow:hidden; background:#eef1f6; }
+  .dw-tb i { display:block; height:100%; }
+  .dw-s1 { background:#2E7D75; }
+  .dw-s2 { background:#6C9A82; }
+  .dw-s3 { background:#A37859; }
+  .dw-cap { margin-top:5px; font-size:10.5px; color:#8994a3; font-variant-numeric:tabular-nums; }
+  .dw-rates { margin-top:8px; display:flex; flex-direction:column; gap:4px; }
+  .dw-rr { display:flex; align-items:center; gap:7px; }
+  .dw-rl { width:21px; font-size:10px; font-weight:700; color:#8994a3; }
+  .dw-rt { flex:1; height:6px; border-radius:4px; background:#eef1f6; overflow:hidden; }
+  .dw-rt i { display:block; height:100%; border-radius:4px; }
+  .dw-rv { width:36px; text-align:right; font-size:10.5px; font-weight:700; color:#253044; font-variant-numeric:tabular-nums; }
+  .dw-ar { background:#2E7D75; }
+  .dw-pr { background:#4F8FA6; }
+  .dw-qr { background:#7E9E57; }
+  .dw-day.dw-none { background:#fbfbfd; }
+  .dw-norec { margin-top:6px; font-size:11.5px; color:#a3abb8; font-style:italic; }
+</style>
+<script>
+  /* OEE_DAYWISE_V1 */
+  function dwN(v, d) { var x = Number(v); if (!isFinite(x)) { x = 0; } return x.toFixed(d); }
+  function dwHM(m) { m = Math.max(0, Math.round(Number(m) || 0)); var h = Math.floor(m / 60), r = m % 60; return h + "h " + (r < 10 ? "0" + r : r) + "m"; }
+  function dwDMY(iso) { var p = String(iso).split("-"); return p.length === 3 ? p[2] + "-" + p[1] + "-" + p[0] : String(iso); }
+  function dwDay(iso) { var d = new Date(String(iso) + "T00:00:00"); return isNaN(d.getTime()) ? "" : ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][d.getDay()]; }
+  function dwBand(v) { v = Number(v) || 0; if (v >= 70) { return "ok"; } if (v >= 50) { return "warn"; } return "bad"; }
+  function dwBuildSection(mno, shiftTitle) {
+    var st = window.OD_DW || null;
+    if (!st || !st.from || !st.to) { return null; }
+    if (String(st.from) === String(st.to)) { return null; }
+    var all = (st.map && st.map[mno]) ? st.map[mno] : [];
+    var shifts = {};
+    all.forEach(function (r) { shifts[String(r.shift)] = 1; });
+    var want = String(shiftTitle || "").trim();
+    var useShift = shifts[want] ? true : false;
+    var rows = useShift ? all.filter(function (r) { return String(r.shift) === want; }) : all;
+    var scope = useShift ? want : "all shifts";
+    var byDate = {};
+    rows.forEach(function (r) {
+      var d = byDate[r.date];
+      if (!d) { d = byDate[r.date] = { run:0, loss:0, util:0, planned:0, ok:0, rej:0, sess:0, wa:0, wp:0, wq:0, wo:0 }; }
+      var k = Number(r.sessions) || 1;
+      d.run += Number(r.run_min) || 0;
+      d.loss += Number(r.loss_min) || 0;
+      d.util += Number(r.util_min) || 0;
+      d.planned += Number(r.planned_min) || 0;
+      d.ok += Number(r.ok_qty) || 0;
+      d.rej += Number(r.rej_qty) || 0;
+      d.sess += k;
+      d.wa += (Number(r.a) || 0) * k;
+      d.wp += (Number(r.p) || 0) * k;
+      d.wq += (Number(r.q) || 0) * k;
+      d.wo += (Number(r.oee) || 0) * k;
+    });
+    var days = [], guard = 0, base = 60;
+    var cur = new Date(String(st.from) + "T00:00:00");
+    var end = new Date(String(st.to) + "T00:00:00");
+    while (cur <= end && guard < 400) {
+      guard++;
+      var iso = cur.getFullYear() + "-" + ("0" + (cur.getMonth() + 1)).slice(-2) + "-" + ("0" + cur.getDate()).slice(-2);
+      var dd = byDate[iso] || null;
+      if (dd) { var b = Math.max(dd.planned, dd.util, dd.run + dd.loss); if (b > base) { base = b; } }
+      days.push({ iso: iso, d: dd });
+      cur.setDate(cur.getDate() + 1);
+    }
+    var wpc = function (v) { return (Math.max(0, Number(v) || 0) / base * 100).toFixed(2); };
+    var rbar = function (lab, val, cls) {
+      var v = Math.max(0, Math.min(100, Number(val) || 0));
+      return "<div class='dw-rr'><span class='dw-rl'>" + lab + "</span>"
+        + "<span class='dw-rt'><i class='" + cls + "' style='width:" + v.toFixed(1) + "%'></i></span>"
+        + "<span class='dw-rv'>" + dwN(val, 1) + "</span></div>";
+    };
+    var html = "", prod = 0, none = 0;
+    days.forEach(function (x) {
+      if (!x.d) {
+        none++;
+        html += "<div class='dw-day dw-none'>"
+          + "<div class='dw-row1'><span class='dw-dt'>" + dwDMY(x.iso) + "</span>"
+          + "<span class='dw-dow'>" + dwDay(x.iso) + "</span></div>"
+          + "<div class='dw-norec'>No production recorded</div></div>";
+        return;
+      }
+      prod++;
+      var d = x.d, s = d.sess || 1;
+      var extra = Math.max(0, d.util - d.run);
+      var tip = dwDMY(x.iso) + "  run " + dwHM(d.run) + ", used " + dwHM(d.util)
+        + ", loss " + dwHM(d.loss) + ", planned " + dwHM(d.planned)
+        + ", " + d.ok + " OK, " + d.rej + " rejected, " + s + " session(s)";
+      html += "<div class='dw-day' title='" + tip + "'>"
+        + "<div class='dw-row1'><span class='dw-dt'>" + dwDMY(x.iso) + "</span>"
+        + "<span class='dw-dow'>" + dwDay(x.iso) + "</span>"
+        + "<span class='dw-pill " + dwBand(d.wo / s) + "'>" + dwN(d.wo / s, 1) + "% OEE</span></div>"
+        + "<div class='dw-tb'>"
+        + "<i class='dw-s1' style='width:" + wpc(d.run) + "%'></i>"
+        + "<i class='dw-s2' style='width:" + wpc(extra) + "%'></i>"
+        + "<i class='dw-s3' style='width:" + wpc(d.loss) + "%'></i>"
+        + "</div>"
+        + "<div class='dw-cap'>" + dwHM(d.run) + " run &middot; " + dwHM(d.loss) + " loss &middot; of "
+        + dwHM(d.planned) + " planned &middot; " + d.ok + " OK &middot; " + d.rej + " rej</div>"
+        + "<div class='dw-rates'>"
+        + rbar("AR", d.wa / s, "dw-ar")
+        + rbar("PR", d.wp / s, "dw-pr")
+        + rbar("QR", d.wq / s, "dw-qr")
+        + "</div></div>";
+    });
+    var sec = document.createElement("section");
+    sec.className = "dw-sec";
+    sec.setAttribute("aria-label", "Day-wise breakdown");
+    sec.innerHTML = "<div class='dw-title'>Day-wise Breakdown</div>"
+      + "<div class='dw-sub'>" + dwDMY(st.from) + " to " + dwDMY(st.to) + " &middot; " + scope
+      + "<br>" + prod + " day(s) with production" + (none ? ", " + none + " without" : "") + "</div>"
+      + "<div class='dw-leg'><span><i style='background:#2E7D75'></i>Run time</span>"
+      + "<span><i style='background:#6C9A82'></i>Other utilized</span>"
+      + "<span><i style='background:#A37859'></i>Loss time</span>"
+      + "<span><i style='background:#eef1f6'></i>Idle vs planned</span></div>"
+      + "<div class='dw-list'>" + html + "</div>";
+    return sec;
+  }
+</script>
+
+    <div class="od-grid od-g11">
+      <div class="od-card" data-anim-card>
+        <div class="od-card-head">
+          <div class="od-card-title">
+            <i class="fa fa-bar-chart"></i> Machine OEE Ranking
+          </div>
+          <div class="od-card-sub">top 10</div>
+        </div>
+        <div class="od-chart tall" id="ch-machine-rank"></div>
+      </div>
+      <div class="od-card" data-anim-card>
+        <div class="od-card-head">
+          <div class="od-card-title">
+            <i class="fa fa-columns"></i> Shift Comparison
+          </div>
+          <div class="od-card-sub">avg OEE by shift</div>
+        </div>
+        <div class="od-chart tall" id="ch-shift"></div>
+      </div>
+    </div>
+
+    <div class="od-grid od-gfull">
+      <div class="od-card" data-anim-card>
+        <div class="od-card-head">
+          <div class="od-card-title">
+            <i class="fa fa-signal"></i> Loss Pareto - Top 10 Reasons
+          </div>
+          <div class="od-card-sub">bars: minutes - line: cumulative %</div>
+        </div>
+        <div class="od-chart tall" id="ch-pareto"></div>
+      </div>
+    </div>
+
+    <div class="od-grid od-g11">
+      <div class="od-card">
+        <div class="od-card-head">
+          <div class="od-card-title">
+            <i class="fa fa-user"></i> Operator Ranking
+          </div>
+          <div class="od-card-sub">top by avg OEE</div>
+        </div>
+        <div id="op-tbl"></div>
+      </div>
+      <div class="od-card">
+        <div class="od-card-head">
+          <div class="od-card-title">
+            <i class="fa fa-th"></i> Zone Comparison
+          </div>
+          <div class="od-card-sub">avg OEE by zone</div>
+        </div>
+        <div id="zn-tbl"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="od-pane" data-pane="opperf">
+
+    <!-- OEE_SHIFT_HEATMAP_TOGGLE_V1 -->
+    <div class="od-grid od-gfull">
+      <div class="od-card">
+        <div class="od-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div class="od-card-title">
+            <i class="fa fa-th"></i> Machine Performance Heatmap
+          </div>
+          <div id="oee-heat-view-v1" role="group" aria-label="Select view"
+               style="display:inline-flex;align-items:center;gap:3px;padding:4px;background:#eef3f1;border:1px solid #dce7e1;border-radius:9px;">
+            <button type="button" data-view="machine" aria-pressed="true"
+                    style="padding:9px 15px;border:0;border-radius:6px;background:#2E7D75;color:#ffffff;font-size:12px;font-weight:700;cursor:pointer;">
+              <i class="fa fa-cogs"></i> Machine-wise
+            </button>
+            <button type="button" data-view="operator" aria-pressed="false"
+                    style="padding:9px 15px;border:0;border-radius:6px;background:transparent;color:#596b65;font-size:12px;font-weight:700;cursor:pointer;">
+              <i class="fa fa-user"></i> Operator-wise
+            </button>
+          </div>
+          <div id="oee-shift-toggle-v1" role="group"
+               aria-label="Select shift"
+               style="display:inline-flex;align-items:center;gap:3px;padding:4px;background:#eef3f1;border:1px solid #dce7e1;border-radius:9px;">
+            <button type="button" data-shift="day"
+                    aria-pressed="true"
+                    style="padding:9px 15px;border:0;border-radius:6px;background:#2E7D75;color:#ffffff;font-size:12px;font-weight:700;cursor:pointer;">
+              <i class="fa fa-sun-o"></i> Day Shift
+            </button>
+            <button type="button" data-shift="night"
+                    aria-pressed="false"
+                    style="padding:9px 15px;border:0;border-radius:6px;background:transparent;color:#596b65;font-size:12px;font-weight:700;cursor:pointer;">
+              <i class="fa fa-moon-o"></i> Night Shift
+            </button>
+          </div>
+        </div>
+
+        <div id="oee-day-panel-v1">
+          <div class="od-card-sub" id="sc-day-sub" style="margin-bottom:10px;"></div>
+          <div class="od-chart tall" id="sc-day"></div>
+        </div>
+
+        <div id="oee-night-panel-v1" style="display:none;">
+          <div class="od-card-sub" id="sc-night-sub" style="margin-bottom:10px;"></div>
+          <div class="od-chart tall" id="sc-night"></div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="od-pane" data-pane="ml">
+    <div class="od-card">
+      <div class="od-empty">
+        <i class="fa fa-clock-o"></i>Machine Losses (No JC) charts are coming in
+        the next step.
+      </div>
+    </div>
+  </div>
+  <div class="od-pane" data-pane="tr">
+    <div class="od-card">
+      <div class="od-empty">
+        <i class="fa fa-clock-o"></i>Tool Room + Development charts are coming
+        in the next step.
+      </div>
+    </div>
+  </div>
+  <div class="od-pane" data-pane="tool">
+    <div class="od-card">
+      <div class="od-empty">
+        <i class="fa fa-clock-o"></i>Tooling Activity charts are coming in the
+        next step.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/frappe-charts.min.iife.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/anime.min.js') }}"></script>
+<script>
+  (function () {
+    var PAL = {
+      blue: "#2490ef",
+      lblue: "#7cd6fd",
+      purple: "#743ee2",
+      green: "#28a745",
+      amber: "#ffa00a",
+      red: "#ff5858",
+      teal: "#5e64ff",
+      gray: "#a9a9a9",
+      dark: "#1f272e",
+    };
+    var charts = {};
+    function fmt(n, d) {
+      if (n === null || n === undefined || isNaN(n)) return "-";
+      return Number(n).toFixed(d === undefined ? 1 : d);
+    }
+    function toIso(dt) {
+      return (
+        dt.getFullYear() +
+        "-" +
+        String(dt.getMonth() + 1).padStart(2, "0") +
+        "-" +
+        String(dt.getDate()).padStart(2, "0")
+      );
+    }
+
+    var today = new Date();
+    ERP.$("#od-from").value = toIso(today);
+    ERP.$("#od-to").value = toIso(today);
+
+    // ================================================================
+    // ANIMATION LAYER using Anime.js
+    // ================================================================
+    function animateChart(containerId) {
+      /* OEE_EXACT_CONSOLE_ANIMATION_FINAL_V1 */
+
+      const roots = [...document.querySelectorAll(".od-chart")];
+
+      console.log(`Animating ${roots.length} OEE charts`);
+
+      roots.forEach((root, chartIndex) => {
+        const svg = root.querySelector("svg");
+        if (!svg) return;
+
+        const baseDelay = chartIndex * 120;
+
+        // ============================
+        // BAR CHARTS - GROW UPWARD
+        // ============================
+
+        const bars = [
+          ...svg.querySelectorAll('rect.bar, .bar rect, rect[class*="bar"]'),
+        ];
+
+        bars.forEach((bar, i) => {
+          bar.style.transformBox = "fill-box";
+          bar.style.transformOrigin = "center bottom";
+
+          bar.animate(
+            [
+              {
+                transform: "scaleY(0)",
+                opacity: 0.25,
+              },
+              {
+                transform: "scaleY(1)",
+                opacity: 1,
+              },
+            ],
+            {
+              duration: 700,
+              delay: baseDelay + i * 35,
+              easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+              fill: "both",
+            },
+          );
+        });
+
+        // ============================
+        // LINE CHARTS - DRAW THE LINE
+        // ============================
+
+        const lines = [
+          ...svg.querySelectorAll(
+            'path.line-graph-path, path[class*="line-graph"]',
+          ),
+        ];
+
+        lines.forEach((line, i) => {
+          try {
+            const length = line.getTotalLength();
+
+            line.animate(
+              [
+                {
+                  strokeDasharray: `${length}`,
+                  strokeDashoffset: `${length}`,
+                  opacity: 0.35,
+                },
+                {
+                  strokeDasharray: `${length}`,
+                  strokeDashoffset: "0",
+                  opacity: 1,
+                },
+              ],
+              {
+                duration: 1100,
+                delay: baseDelay + 120 + i * 100,
+                easing: "ease-out",
+                fill: "both",
+              },
+            );
+          } catch (e) {}
+        });
+
+        // ============================
+        // DATA POINTS - POP IN
+        // ============================
+
+        const points = [
+          ...svg.querySelectorAll(
+            'circle.data-point, circle[class*="data-point"], .data-point circle',
+          ),
+        ];
+
+        points.forEach((point, i) => {
+          point.style.transformBox = "fill-box";
+          point.style.transformOrigin = "center";
+
+          point.animate(
+            [
+              {
+                transform: "scale(0)",
+                opacity: 0,
+              },
+              {
+                transform: "scale(1.25)",
+                opacity: 1,
+              },
+              {
+                transform: "scale(1)",
+                opacity: 1,
+              },
+            ],
+            {
+              duration: 450,
+              delay: baseDelay + 650 + i * 40,
+              easing: "ease-out",
+              fill: "both",
+            },
+          );
+        });
+
+        // ============================
+        // LIGHT CHART FADE
+        // ============================
+
+        svg.animate([{ opacity: 0.55 }, { opacity: 1 }], {
+          duration: 500,
+          delay: baseDelay,
+          easing: "ease-out",
+          fill: "both",
+        });
+
+        console.log(
+          root.id,
+          "bars:",
+          bars.length,
+          "lines:",
+          lines.length,
+          "points:",
+          points.length,
+        );
+      });
+    }
+
+    function afterFrappe(containerId) {
+      /*
+       * OEE_FINAL_AUTO_TRIGGER_V2
+       *
+       * Do nothing here.
+       * At this point Frappe SVG rendering is still settling.
+       * The approved animation is started later from load().
+       */
+      return;
+    }
+
+    /*
+     * Manual browser-console replay:
+     *
+     * runOeeDashboardAnimation()
+     */
+    window.runOeeDashboardAnimation = function () {
+      animateChart();
+    };
+
+    // ================================================================
+    // PRESETS / TABS / BUTTONS
+    // ================================================================
+    document.querySelectorAll(".od-preset").forEach(function (el) {
+      el.addEventListener("click", function () {
+        document.querySelectorAll(".od-preset").forEach(function (x) {
+          x.classList.remove("active");
+        });
+        el.classList.add("active");
+        applyPreset(el.dataset.preset);
+        load();
+      });
+    });
+    function applyPreset(p) {
+      var d0 = new Date(),
+        d1 = new Date();
+      if (p === "yesterday") {
+        d0.setDate(d0.getDate() - 1);
+        d1.setDate(d1.getDate() - 1);
+      } else if (p === "this_week") {
+        var day = d0.getDay() || 7;
+        d0.setDate(d0.getDate() - day + 1);
+      } else if (p === "last_week") {
+        var day = d1.getDay() || 7;
+        d1.setDate(d1.getDate() - day);
+        d0 = new Date(d1);
+        d0.setDate(d0.getDate() - 6);
+      } else if (p === "this_month") {
+        d0.setDate(1);
+      } else if (p === "last_month") {
+        d1.setDate(0);
+        d0 = new Date(d1);
+        d0.setDate(1);
+      }
+      ERP.$("#od-from").value = toIso(d0);
+      ERP.$("#od-to").value = toIso(d1);
+    }
+
+    document.querySelectorAll(".od-tab").forEach(function (t) {
+      t.addEventListener("click", function () {
+        document.querySelectorAll(".od-tab").forEach(function (x) {
+          x.classList.remove("active");
+        });
+        t.classList.add("active");
+        document.querySelectorAll(".od-pane").forEach(function (p) {
+          p.classList.remove("active");
+        });
+        document
+          .querySelector('.od-pane[data-pane="' + t.dataset.p + '"]')
+          .classList.add("active");
+      });
+    });
+
+    window.__opfTabBound = 1;
+    document.querySelectorAll('.od-tab[data-p="opperf"]').forEach(function (t) {
+      t.addEventListener("click", function () {
+        if (window.__opfRerender) window.__opfRerender();
+      });
+    });
+    ERP.$("#od-apply").addEventListener("click", load);
+    ERP.$("#od-refresh").addEventListener("click", load);
+    ERP.$("#od-reset").addEventListener("click", function () {
+      document.querySelectorAll(".od-preset").forEach(function (x) {
+        x.classList.remove("active");
+      });
+      document
+        .querySelector('.od-preset[data-preset="today"]')
+        .classList.add("active");
+      applyPreset("today");
+      ERP.$("#od-zone").value = "";
+      ERP.$("#od-machine").value = "";
+      ERP.$("#od-operator").value = "";
+      if (ERP.$("#od-shift")) ERP.$("#od-shift").value = "";
+      load();
+    });
+
+    function renderChips() {
+      var chips = [];
+      var z = ERP.$("#od-zone").value,
+        m = ERP.$("#od-machine").value,
+        o = ERP.$("#od-operator").value;
+      if (z) chips.push({ k: "zone", label: "Zone: " + z });
+      if (m) chips.push({ k: "machine", label: "Machine: " + m });
+      if (o) chips.push({ k: "operator", label: "Operator: " + o });
+      var cs = ERP.$("#od-chips");
+      cs.innerHTML = chips
+        .map(function (c) {
+          return (
+            '<span class="od-chip">' +
+            c.label +
+            ' <span class="x" data-k="' +
+            c.k +
+            '">&times;</span></span>'
+          );
+        })
+        .join("");
+      cs.querySelectorAll(".x").forEach(function (x) {
+        x.addEventListener("click", function () {
+          var k = x.dataset.k;
+          if (k === "zone") ERP.$("#od-zone").value = "";
+          if (k === "machine") ERP.$("#od-machine").value = "";
+          if (k === "operator") ERP.$("#od-operator").value = "";
+          load();
+        });
+      });
+    }
+
+    function status(msg, isErr) {
+      var el = ERP.$("#od-status-bar");
+      if (!msg) {
+        el.innerHTML = "";
+        return;
+      }
+      el.innerHTML =
+        '<div class="od-status' +
+        (isErr ? " err" : "") +
+        '"><i class="fa fa-' +
+        (isErr ? "exclamation-circle" : "info-circle") +
+        '"></i>' +
+        msg +
+        "</div>";
+    }
+
+    function load() {
+      var btn = ERP.$("#od-refresh-i");
+      if (btn) btn.classList.add("spin");
+      var params = new URLSearchParams({
+        from_date: ERP.$("#od-from").value,
+        to_date: ERP.$("#od-to").value,
+        zone: ERP.$("#od-zone").value || "",
+        machine: ERP.$("#od-machine").value || "",
+        operator: ERP.$("#od-operator").value || "",
+        shift: (ERP.$("#od-shift") || {}).value || "",
+      });
+      fetch("/api/oee-dashboard/production?" + params.toString(), {
+        credentials: "same-origin",
+      })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then(function (d) {
+          if (!d.success) throw new Error(d.error || "Unknown error");
+          renderAll(d);
+
+          /*
+           * OEE_FINAL_AUTO_TRIGGER_V2
+           *
+           * The manual Console test proved that the animation is
+           * perfect only after Frappe has completely settled.
+           *
+           * Therefore run that SAME approved function automatically
+           * 3 seconds after renderAll().
+           */
+          clearTimeout(window.__oeeFinalAnimationTimerV2);
+
+          window.__oeeFinalAnimationTimerV2 = setTimeout(function () {
+            if (typeof window.runOeeDashboardAnimation === "function") {
+              console.log("Running final approved OEE animation");
+
+              /*
+               * Frappe has finished building the charts while hidden.
+               *
+               * Reveal and start the exact approved animation in the
+               * SAME JavaScript task, so the user never sees the
+               * finished static chart before the animation.
+               */
+              const oeeDashboard = document.querySelector(".od");
+
+              if (oeeDashboard) {
+                oeeDashboard.classList.remove("oee-anim-wait");
+              }
+
+              window.runOeeDashboardAnimation();
+            }
+          }, 1000);
+
+          status("");
+        })
+        .catch(function (e) {
+          status("Failed to load: " + e.message, true);
+        })
+        .finally(function () {
+          if (btn) btn.classList.remove("spin");
+        });
+    }
+
+    // OEE_OPPERF_OPERATOR_FIRST_V1
+    function opfNorm(v) { return String(v || "").replace(/\s+/g, " ").trim(); }
+    function opfHM(m) {
+      m = Math.max(0, Math.round(Number(m) || 0));
+      return Math.floor(m / 60) + "h " + ("0" + (m % 60)).slice(-2) + "m";
+    }
+    function opfBand(v) {
+      v = Number(v) || 0;
+      if (v >= 70) { return "ok"; }
+      if (v >= 50) { return "warn"; }
+      return "bad";
+    }
+    function opfEsc(s) {
+      return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+      });
+    }
+
+    function renderOpTableV1(data) {
+      var body = document.getElementById("opf-body");
+      if (!body) { return; }
+      var list = (data && data.operators) || [];
+      var map = {};
+      list.forEach(function (o) {
+        var key = opfNorm(o.operator) || "Unknown";
+        var e = map[key];
+        if (!e) { e = map[key] = { name: key, entries: 0, time: 0, pct: 0, ok: 0, rej: 0, jobs: [] }; }
+        e.entries += Number(o.entries) || 0;
+        e.time += Number(o.time_used_min) || 0;
+        e.pct += Number(o.pct_of_planned) || 0;
+        e.ok += Number(o.ok_qty) || 0;
+        e.rej += Number(o.reject_qty) || 0;
+        (o.jobs || []).forEach(function (j) { e.jobs.push(j); });
+      });
+      var rows = Object.keys(map).map(function (k) { return map[k]; });
+      rows.forEach(function (r) {
+        var tw = 0, ow = 0, mset = {};
+        r.jobs.forEach(function (j) {
+          var t = Number(j.time_min) || 0;
+          tw += t;
+          ow += t * (Number(j.oee) || 0);
+          if (j.machine) { mset[j.machine] = 1; }
+        });
+        r.avgOee = tw > 0 ? ow / tw : 0;
+        r.machines = Object.keys(mset).length;
+        r.jobs.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+      });
+      rows.sort(function (a, b) { return b.time - a.time; });
+
+      var html = "";
+      rows.forEach(function (r, i) {
+        html += "<tr class='opf-row' data-i='" + i + "'>"
+          + "<td class='opf-name'><i class='fa fa-caret-right opf-car'></i> " + opfEsc(r.name) + "</td>"
+          + "<td class='num'>" + r.entries + "</td>"
+          + "<td class='num'>" + opfHM(r.time) + "</td>"
+          + "<td class='num'>" + r.pct.toFixed(1) + "%</td>"
+          + "<td class='num'>" + r.ok + "</td>"
+          + "<td class='num'>" + r.rej + "</td>"
+          + "<td class='num'><span class='opf-pill " + opfBand(r.avgOee) + "'>" + r.avgOee.toFixed(1) + "%</span></td>"
+          + "<td class='num'>" + r.machines + "</td></tr>";
+        var inner = "<table class='opf-sub'><thead><tr>"
+          + "<th>Date</th><th>Shift</th><th>Machine</th><th>JC</th>"
+          + "<th>Start</th><th>End</th><th class='num'>Time</th>"
+          + "<th class='num'>OK</th><th class='num'>Rej</th><th class='num'>OEE</th>"
+          + "</tr></thead><tbody>";
+        r.jobs.forEach(function (j) {
+          inner += "<tr><td>" + opfEsc(j.date) + "</td><td>" + opfEsc(j.shift) + "</td>"
+            + "<td>" + opfEsc(j.machine) + "</td><td>" + opfEsc(j.jc) + "</td>"
+            + "<td>" + opfEsc(j.start) + "</td><td>" + opfEsc(j.end) + "</td>"
+            + "<td class='num'>" + opfHM(j.time_min) + "</td>"
+            + "<td class='num'>" + (j.ok_qty || 0) + "</td>"
+            + "<td class='num'>" + (j.rej_qty || 0) + "</td>"
+            + "<td class='num'>" + (Number(j.oee) || 0).toFixed(1) + "%</td></tr>";
+        });
+        inner += "</tbody></table>";
+        html += "<tr class='opf-det' id='opf-det-" + i + "' style='display:none'>"
+          + "<td colspan='8'>" + inner + "</td></tr>";
+      });
+      body.innerHTML = html || "<tr><td colspan='8' class='opf-empty'>No operator data.</td></tr>";
+
+      body.querySelectorAll(".opf-row").forEach(function (tr) {
+        tr.addEventListener("click", function () {
+          var det = document.getElementById("opf-det-" + this.getAttribute("data-i"));
+          if (!det) { return; }
+          var open = det.style.display !== "none";
+          det.style.display = open ? "none" : "";
+          var car = this.querySelector(".opf-car");
+          if (car) { car.className = "fa opf-car " + (open ? "fa-caret-right" : "fa-caret-down"); }
+        });
+      });
+
+      var sub = document.getElementById("opf-sub");
+      if (sub) { sub.textContent = rows.length + " operators, click a row to see their jobs"; }
+    }
+    // OEE_OPPERF_CHARTS_V1
+    function opfMergeV1(data) {
+      var list = (data && data.operators) || [];
+      var map = {};
+      list.forEach(function (o) {
+        var key = String(o.operator || "").replace(/\s+/g, " ").trim() || "Unknown";
+        var e = map[key];
+        if (!e) {
+          e = map[key] = { name: key, entries: 0, time: 0, ok: 0, rej: 0, tw: 0, ow: 0, mset: {} };
+        }
+        e.entries += Number(o.entries) || 0;
+        e.time += Number(o.time_used_min) || 0;
+        e.ok += Number(o.ok_qty) || 0;
+        e.rej += Number(o.reject_qty) || 0;
+        (o.jobs || []).forEach(function (j) {
+          var tm = Number(j.time_min) || 0;
+          e.tw += tm;
+          e.ow += tm * (Number(j.oee) || 0);
+          if (j.machine) { e.mset[j.machine] = 1; }
+        });
+      });
+      return Object.keys(map).map(function (k) {
+        var e = map[k];
+        e.avgOee = e.tw > 0 ? e.ow / e.tw : 0;
+        e.machines = Object.keys(e.mset).length;
+        return e;
+      });
+    }
+
+    function opfHMV1(m) {
+      m = Math.max(0, Math.round(Number(m) || 0));
+      return Math.floor(m / 60) + "h " + ("0" + (m % 60)).slice(-2) + "m";
+    }
+
+    function opfOeeColorV1(v) {
+      v = Number(v) || 0;
+      if (v >= 70) { return "#00897B"; }
+      if (v >= 50) { return "#D08A1F"; }
+      return "#C0392B";
+    }
+
+    function renderOpChartsV1(data) {
+      if (!document.getElementById("opf-ch-oee")) { return; }
+      var rows = opfMergeV1(data);
+      var sub = document.getElementById("opf-sub");
+      if (sub) {
+        sub.textContent = rows.length + " operators in this period, ranked within each chart";
+      }
+
+      mpcBars("opf-ch-oee", rows.slice().sort(function (a, b) {
+        return b.avgOee - a.avgOee;
+      }).map(function (r) {
+        return {
+          label: r.name,
+          sub: r.entries + " entries on " + r.machines + " machines",
+          value: Math.round(r.avgOee * 10) / 10,
+          display: fmt(r.avgOee, 1) + "%",
+          color: opfOeeColorV1(r.avgOee),
+          tip: r.name + "   OEE " + fmt(r.avgOee, 1) + "%   " + opfHMV1(r.time) + " utilised   " + r.ok + " OK"
+        };
+      }), {
+        max: 100,
+        ticks: [0, 25, 50, 75, 100],
+        target: 70,
+        tickFmt: function (tk) { return fmt(tk, 0) + "%"; },
+        labelHead: "Operator",
+        valueHead: "Avg OEE",
+        empty: "No operator entries in this period."
+      });
+
+      mpcBars("opf-ch-time", rows.slice().sort(function (a, b) {
+        return b.time - a.time;
+      }).map(function (r) {
+        return {
+          label: r.name,
+          sub: r.entries + " entries",
+          value: Math.round(r.time),
+          display: opfHMV1(r.time),
+          color: "#00897B",
+          tip: r.name + "   " + opfHMV1(r.time) + " utilised across " + r.entries + " entries"
+        };
+      }), {
+        tickFmt: function (tk) { return fmt(tk / 60, 0) + "h"; },
+        labelHead: "Operator",
+        valueHead: "Time Utilised",
+        empty: "No operator entries in this period."
+      });
+
+      mpcBars("opf-ch-out", rows.slice().sort(function (a, b) {
+        return b.ok - a.ok;
+      }).map(function (r) {
+        return {
+          label: r.name,
+          sub: r.rej > 0 ? r.rej + " rejected" : "",
+          value: r.ok,
+          display: (r.ok || 0).toLocaleString(),
+          color: r.rej > 0 ? "#D08A1F" : "#00897B",
+          tip: r.name + "   " + r.ok + " OK, " + r.rej + " rejected"
+        };
+      }), {
+        labelHead: "Operator",
+        valueHead: "OK Pieces",
+        empty: "No output recorded in this period."
+      });
+    }
+
+    function renderAll(d) {
+      ERP.$("#od-sub-text").textContent =
+        "Showing " + d.period.from_date + " to " + d.period.to_date;
+      fillDropdown("od-zone", d.filter_options.zones);
+      fillDropdown("od-machine", d.filter_options.machines);
+      fillDropdown("od-operator", d.filter_options.operators);
+      renderChips();
+
+      var k = d.kpis;
+      ERP.$("#n-sessions").textContent = (k.sessions || 0).toLocaleString();
+      ERP.$("#n-oee").textContent = fmt(k.avg_oee, 1);
+      ERP.$("#n-ok").textContent = (k.total_ok || 0).toLocaleString();
+      ERP.$("#n-rej").textContent = (k.total_reject || 0).toLocaleString();
+      var rejRate =
+        k.total_ok + k.total_reject > 0
+          ? (k.total_reject * 100) / (k.total_ok + k.total_reject)
+          : 0;
+      ERP.$("#n-rej-d").textContent = "reject rate " + fmt(rejRate, 1) + "%";
+      ERP.$("#n-ok-d").textContent =
+        "of " +
+        ((k.total_ok || 0) + (k.total_reject || 0)).toLocaleString() +
+        " total";
+
+      renderTrend(d.oee_trend);
+      renderLossCat(d.loss_category);
+      window.OD_DW = { map: (d.machine_daywise || {}), from: d.period.from_date, to: d.period.to_date };
+      renderMachineRank(d.machine_ranking);
+      renderShift(d.shift_comparison);
+      renderPareto(d.loss_pareto);
+      renderShiftChartsV1(d.machine_performance);
+      renderOperators(d.operator_ranking);
+      renderZones(d.zone_comparison);
+    }
+
+    function fillDropdown(id, arr) {
+      var sel = document.getElementById(id);
+      if (!sel || !arr) return;
+      var prev = sel.value;
+      sel.innerHTML = '<option value="">All</option>';
+      arr.forEach(function (v) {
+        var o = document.createElement("option");
+        o.value = v;
+        o.textContent = v;
+        sel.appendChild(o);
+      });
+      sel.value = prev;
+    }
+
+    function clearContainer(id) {
+      var el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    }
+
+    // ================================================================
+    // CHART RENDERERS
+    // ================================================================
+    function renderTrend(rows) {
+      clearContainer("ch-trend");
+      if (!rows || !rows.length) {
+        document.getElementById("ch-trend").innerHTML =
+          '<div class="od-empty">No trend data.</div>';
+        return;
+      }
+      charts.trend = new frappe.Chart("#ch-trend", {
+        animate: 0,
+        type: "line",
+        height: 260,
+        colors: [PAL.blue, PAL.amber, PAL.purple, PAL.green],
+        lineOptions: { hideDots: 0, dotSize: 3, spline: 1, regionFill: 0 },
+        axisOptions: { xAxisMode: "tick", yAxisMode: "tick" },
+        data: {
+          labels: rows.map(function (r) {
+            return r.date.slice(5);
+          }),
+          datasets: [
+            {
+              name: "OEE",
+              values: rows.map(function (r) {
+                return r.oee;
+              }),
+            },
+            {
+              name: "Availability",
+              values: rows.map(function (r) {
+                return r.a;
+              }),
+            },
+            {
+              name: "Performance",
+              values: rows.map(function (r) {
+                return r.p;
+              }),
+            },
+            {
+              name: "Quality",
+              values: rows.map(function (r) {
+                return r.q;
+              }),
+            },
+          ],
+          yMarkers: [
+            { label: "50%", value: 50, options: { labelPos: "left" } },
+          ],
+        },
+        tooltipOptions: {
+          formatTooltipY: function (v) {
+            return fmt(v, 1) + "%";
+          },
+        },
+      });
+      afterFrappe("ch-trend");
+    }
+
+    function renderLossCat(d) {
+      clearContainer("ch-loss-cat");
+      var arr = [d.AR || 0, d.PR || 0, d.QR || 0];
+      if (
+        arr.reduce(function (a, b) {
+          return a + b;
+        }, 0) === 0
+      ) {
+        document.getElementById("ch-loss-cat").innerHTML =
+          '<div class="od-empty">No losses.</div>';
+        return;
+      }
+      charts.cat = new frappe.Chart("#ch-loss-cat", {
+        animate: 0,
+        type: "pie",
+        height: 240,
+        colors: [PAL.amber, PAL.purple, PAL.red],
+        data: { labels: ["AR", "PR", "QR"], datasets: [{ values: arr }] },
+        tooltipOptions: {
+          formatTooltipY: function (v) {
+            return fmt(v, 1) + " min";
+          },
+        },
+      });
+      afterFrappe("ch-loss-cat");
+    }
+
+    function renderMachineRank(rows) {
+      clearContainer("ch-machine-rank");
+      if (!rows || !rows.length) {
+        document.getElementById("ch-machine-rank").innerHTML =
+          '<div class="od-empty">No machines.</div>';
+        return;
+      }
+      charts.mrank = new frappe.Chart("#ch-machine-rank", {
+        animate: 0,
+        type: "bar",
+        height: 300,
+        colors: [PAL.blue],
+        barOptions: { spaceRatio: 0.4 },
+        axisOptions: { xAxisMode: "tick" },
+        data: {
+          labels: rows.map(function (r) {
+            return r.machine;
+          }),
+          datasets: [
+            {
+              name: "Avg OEE %",
+              values: rows.map(function (r) {
+                return r.avg_oee;
+              }),
+            },
+          ],
+        },
+        tooltipOptions: {
+          formatTooltipY: function (v) {
+            return fmt(v, 1) + "%";
+          },
+        },
+      });
+      afterFrappe("ch-machine-rank");
+    }
+
+    function renderShift(rows) {
+      clearContainer("ch-shift");
+      if (!rows || !rows.length) {
+        document.getElementById("ch-shift").innerHTML =
+          '<div class="od-empty">No shift data.</div>';
+        return;
+      }
+      charts.shift = new frappe.Chart("#ch-shift", {
+        animate: 0,
+        type: "bar",
+        height: 300,
+        colors: [PAL.lblue, PAL.blue, PAL.green, PAL.dark],
+        barOptions: { spaceRatio: 0.5, stacked: 0 },
+        axisOptions: { xAxisMode: "tick" },
+        data: {
+          labels: rows.map(function (r) {
+            return r.shift;
+          }),
+          datasets: [
+            {
+              name: "Availability",
+              values: rows.map(function (r) {
+                return r.a;
+              }),
+            },
+            {
+              name: "Performance",
+              values: rows.map(function (r) {
+                return r.p;
+              }),
+            },
+            {
+              name: "Quality",
+              values: rows.map(function (r) {
+                return r.q;
+              }),
+            },
+            {
+              name: "OEE",
+              values: rows.map(function (r) {
+                return r.oee;
+              }),
+            },
+          ],
+        },
+        tooltipOptions: {
+          formatTooltipY: function (v) {
+            return fmt(v, 1) + "%";
+          },
+        },
+      });
+      afterFrappe("ch-shift");
+    }
+
+    function renderPareto(rows) {
+      clearContainer("ch-pareto");
+      if (!rows || !rows.length) {
+        document.getElementById("ch-pareto").innerHTML =
+          '<div class="od-empty">No losses.</div>';
+        return;
+      }
+      var total = rows.reduce(function (s, r) {
+        return s + (r.total_min || 0);
+      }, 0);
+      var cum = 0;
+      var cumPct = rows.map(function (r) {
+        cum += r.total_min || 0;
+        return total ? +((cum / total) * 100).toFixed(1) : 0;
+      });
+      charts.pareto = new frappe.Chart("#ch-pareto", {
+        animate: 0,
+        type: "axis-mixed",
+        height: 300,
+        colors: [PAL.amber, PAL.dark],
+        barOptions: { spaceRatio: 0.4 },
+        lineOptions: { hideDots: 0, dotSize: 3, spline: 0 },
+        axisOptions: { xAxisMode: "tick" },
+        data: {
+          labels: rows.map(function (r) {
+            return (r.code || "") + " " + (r.name || "").slice(0, 18);
+          }),
+          datasets: [
+            {
+              name: "Loss min",
+              chartType: "bar",
+              values: rows.map(function (r) {
+                return r.total_min;
+              }),
+            },
+            { name: "Cumulative %", chartType: "line", values: cumPct },
+          ],
+        },
+        tooltipOptions: {
+          formatTooltipY: function (v) {
+            return fmt(v, 1);
+          },
+        },
+      });
+      afterFrappe("ch-pareto");
+    }
+
+    // OEE_MACHINE_PERF_UI_V1 renderer
+    function mpEsc(s) {
+      return String(s === null || s === undefined ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    function mpNum(v) { return (Number(v) || 0).toLocaleString(); }
+    function mpHrs(m) {
+      var t = Number(m) || 0;
+      var h = Math.floor(t / 60);
+      var r = Math.round(t % 60);
+      return h + "h " + (r < 10 ? "0" : "") + r + "m";
+    }
+    function mpPct(v) {
+      var n = Number(v) || 0;
+      var c = n >= 75 ? "#28a745" : (n >= 50 ? "#ffa00a" : "#ff5858");
+      return '<span style="color:' + c + ';font-weight:600;">'
+        + fmt(n, 1) + "%</span>";
+    }
+
+    // OEE_MACHINE_PERF_CHARTS_V1
+    var MPB_SHIFT_COLORS = {
+      "Shift 1": "#2a78d6",
+      "Shift 2": "#eb6834"
+    };
+    var MPB_TARGET = 65;
+
+    function mpbColor(shift) {
+      return MPB_SHIFT_COLORS[shift] || "#8d97a1";
+    }
+
+    function renderMachineChartsV1(data) {
+      var utilHost = document.getElementById("mpb-util");
+      var oeeHost = document.getElementById("mpb-oee");
+      if (!utilHost || !oeeHost) return;
+
+      var ms = (data && data.machines) || [];
+      var active = ms.filter(function (m) { return !m.idle; });
+      var idle = ms.filter(function (m) { return m.idle; });
+
+      if (!active.length) {
+        utilHost.innerHTML =
+          '<div class="mpb-empty">No machine activity in this period.</div>';
+      } else {
+        var maxT = 0;
+        active.forEach(function (m) {
+          if (m.time_min > maxT) maxT = m.time_min;
+        });
+        if (maxT <= 0) maxT = 1;
+
+        var rows = active.slice().sort(function (a, b) {
+          return b.time_min - a.time_min;
+        });
+
+        var h = "";
+
+        rows.forEach(function (m) {
+          var segs = (m.stints && m.stints.length)
+            ? m.stints
+            : (m.operators || []).map(function (o) {
+                return {
+                  operator: o.operator, shift: "-",
+                  time_min: o.time_min, jobs: o.jobs,
+                  ok_qty: o.ok_qty, oee: o.oee
+                };
+              });
+
+          var pctOfMax = (m.time_min / maxT) * 100;
+
+          h += '<div class="mpb-row">'
+            + '<div class="mpb-lbl">' + mpEsc(m.machine_no)
+            + "<small>" + mpEsc(m.machine_name) + "</small></div>"
+            + '<div class="mpb-track" style="max-width:'
+            + pctOfMax.toFixed(2) + '%;">';
+
+          segs.forEach(function (s) {
+            var w = m.time_min > 0
+              ? (s.time_min / m.time_min) * 100
+              : 0;
+            var tip = s.operator + "   " + s.shift
+              + "   " + mpHrs(s.time_min)
+              + "   " + s.jobs + " jobs"
+              + "   " + s.ok_qty + " OK"
+              + "   OEE " + fmt(s.oee, 1) + "%";
+            h += '<div class="mpb-seg" style="width:' + w.toFixed(2)
+              + "%;background:" + mpbColor(s.shift) + ';" title="'
+              + mpEsc(tip) + '">' + mpEsc(s.operator) + "</div>";
+          });
+
+          h += "</div>"
+            + '<div class="mpb-tot">' + mpHrs(m.time_min) + "</div>"
+            + "</div>";
+        });
+
+        utilHost.innerHTML = h;
+      }
+
+      var lg = document.getElementById("mpb-util-legend");
+      if (lg) {
+        lg.innerHTML =
+          '<span><i style="background:#2a78d6;"></i>Shift 1</span>'
+          + '<span><i style="background:#eb6834;"></i>Shift 2</span>'
+          + '<span style="color:#8d97a1;">bar width is time on the '
+          + "machine, relative to the busiest machine</span>";
+      }
+
+      var idleHost = document.getElementById("mpb-idle");
+      if (idleHost) {
+        idleHost.innerHTML = idle.length
+          ? "Idle in this period: "
+            + idle.map(function (m) {
+                return mpEsc(m.machine_no);
+              }).join(", ")
+          : "";
+      }
+
+      if (!active.length) {
+        oeeHost.innerHTML =
+          '<div class="mpb-empty">No machine activity in this period.</div>';
+        return;
+      }
+
+      var ranked = active.slice().sort(function (a, b) {
+        return b.oee - a.oee;
+      });
+
+      var o = "";
+
+      ranked.forEach(function (m) {
+        var w = Math.max(0, Math.min(100, Number(m.oee) || 0));
+        var tip = m.machine_no
+          + "   OEE " + fmt(m.oee, 1) + "%"
+          + "   A " + fmt(m.a, 1)
+          + "   P " + fmt(m.p, 1)
+          + "   Q " + fmt(m.q, 1);
+        o += '<div class="mpb-row">'
+          + '<div class="mpb-lbl">' + mpEsc(m.machine_no)
+          + "<small>" + mpEsc(m.machine_name) + "</small></div>"
+          + '<div class="mpb-oee-track">'
+          + '<div class="mpb-oee-bar" style="width:' + w.toFixed(2)
+          + '%;" title="' + mpEsc(tip) + '"></div>'
+          + '<div class="mpb-target" style="left:' + MPB_TARGET
+          + '%;"></div>'
+          + "</div>"
+          + '<div class="mpb-tot">' + fmt(m.oee, 1) + "%</div>"
+          + "</div>";
+      });
+
+      oeeHost.innerHTML = o;
+    }
+
+    // OEE_MACHINE_PERF_CHARTS_V2 renderer
+    var MPC_SHIFT_COLORS = {
+      "Shift 1": "#2a78d6",
+      "Shift 2": "#eb6834"
+    };
+    var MPC_TARGET = 65;
+
+    function mpcColor(sh) {
+      return MPC_SHIFT_COLORS[sh] || "#8d97a1";
+    }
+
+    function mpcBand(v) {
+      var n = Number(v) || 0;
+      if (n >= MPC_TARGET) return "#1baf7a";
+      if (n >= 50) return "#eda100";
+      return "#e34948";
+    }
+
+    function mpcInitials(name) {
+      var p = String(name || "").trim().split(/\s+/).filter(Boolean);
+      if (!p.length) return "";
+      if (p.length === 1) return p[0].slice(0, 2).toUpperCase();
+      return (p[0].charAt(0) + p[p.length - 1].charAt(0)).toUpperCase();
+    }
+
+    function renderMachineChartsV2(data) {
+      var utilHost = document.getElementById("mpb-util");
+      var oeeHost = document.getElementById("mpb-oee");
+      if (!utilHost || !oeeHost) return;
+
+      var ms = (data && data.machines) || [];
+      var active = ms.filter(function (m) { return !m.idle; });
+      var idle = ms.filter(function (m) { return m.idle; });
+
+      if (!active.length) {
+        utilHost.innerHTML =
+          '<div class="mpc-empty">No machine activity in this period.</div>';
+        oeeHost.innerHTML =
+          '<div class="mpc-empty">No machine activity in this period.</div>';
+        var lg0 = document.getElementById("mpb-util-legend");
+        if (lg0) lg0.innerHTML = "";
+        return;
+      }
+
+      var maxP = 0;
+      active.forEach(function (m) {
+        var cap = Math.max(
+          Number(m.planned_min) || 0,
+          Number(m.time_min) || 0
+        );
+        if (cap > maxP) maxP = cap;
+      });
+      if (maxP <= 0) maxP = 60;
+
+      var hrs = maxP / 60;
+      var step = 48;
+      [1, 2, 3, 4, 6, 8, 12, 24, 48].some(function (s) {
+        if (hrs / s <= 8) { step = s; return true; }
+        return false;
+      });
+
+      var ticks = [];
+      for (var t = 0; t <= hrs + 0.001; t += step) ticks.push(t);
+
+      function mpcTicks() {
+        return ticks.map(function (v) {
+          return '<span class="mpc-tick" style="left:'
+            + ((v * 60 / maxP) * 100).toFixed(2) + '%;">'
+            + v + "h</span>";
+        }).join("");
+      }
+
+      function mpcGrid() {
+        return ticks.map(function (v) {
+          return '<span class="mpc-grid" style="left:'
+            + ((v * 60 / maxP) * 100).toFixed(2) + '%;"></span>';
+        }).join("");
+      }
+
+      var rows = active.slice().sort(function (a, b) {
+        return b.time_min - a.time_min;
+      });
+
+      var h = '<div class="mpc-axis">'
+        + '<div class="mpc-lbl">Machine</div>'
+        + '<div class="mpc-plot">' + mpcTicks() + "</div>"
+        + '<div class="mpc-val">Used of planned</div></div>';
+
+      rows.forEach(function (m) {
+        var used = Number(m.time_min) || 0;
+        var planned = Math.max(Number(m.planned_min) || 0, used);
+        var trackPct = (planned / maxP) * 100;
+        var usedPct = planned > 0 ? (used / planned) * 100 : 0;
+
+        var segs = (m.stints && m.stints.length)
+          ? m.stints
+          : (m.operators || []).map(function (o) {
+              return {
+                operator: o.operator, shift: "-",
+                time_min: o.time_min, jobs: o.jobs,
+                ok_qty: o.ok_qty, oee: o.oee
+              };
+            });
+
+        h += '<div class="mpc-row">'
+          + '<div class="mpc-lbl">' + mpEsc(m.machine_no)
+          + "<small>" + mpEsc(m.machine_name) + "</small></div>"
+          + '<div class="mpc-plot">' + mpcGrid()
+          + '<div class="mpc-track" style="width:'
+          + trackPct.toFixed(2) + '%;">'
+          + '<div class="mpc-used" style="width:'
+          + usedPct.toFixed(2) + '%;">';
+
+        segs.forEach(function (s) {
+          var w = used > 0 ? (s.time_min / used) * 100 : 0;
+          var label = w >= 20
+            ? s.operator
+            : (w >= 8 ? mpcInitials(s.operator) : "");
+          var tip = s.operator + "   " + s.shift
+            + "   " + mpHrs(s.time_min)
+            + "   " + s.jobs + " jobs"
+            + "   " + s.ok_qty + " OK"
+            + "   OEE " + fmt(s.oee, 1) + "%";
+          h += '<div class="mpc-seg" style="width:' + w.toFixed(2)
+            + "%;background:" + mpcColor(s.shift) + ';" title="'
+            + mpEsc(tip) + '">' + mpEsc(label) + "</div>";
+        });
+
+        h += "</div></div></div>"
+          + '<div class="mpc-val">' + mpHrs(used)
+          + ' <span>of ' + mpHrs(planned) + "  &middot;  "
+          + fmt(usedPct, 0) + "%</span></div></div>";
+
+        var cap = segs.map(function (s) {
+          return '<span style="white-space:nowrap;">'
+            + '<span class="mpc-cap-dot" style="background:'
+            + mpcColor(s.shift) + ';"></span>'
+            + mpEsc(s.operator) + " " + mpHrs(s.time_min)
+            + "</span>";
+        }).join(" &nbsp;&nbsp; ");
+
+        h += '<div class="mpc-cap"><div class="mpc-cap-sp"></div>'
+          + '<div class="mpc-cap-txt">' + cap + "</div></div>";
+      });
+
+      utilHost.innerHTML = h;
+
+      var lg = document.getElementById("mpb-util-legend");
+      if (lg) {
+        lg.innerHTML =
+          '<span><i style="background:#2a78d6;"></i>Shift 1</span>'
+          + '<span><i style="background:#eb6834;"></i>Shift 2</span>'
+          + '<span><i style="background:#f5f7fa;border:1px solid #e2e6ea;">'
+          + "</i>Planned time not used</span>";
+      }
+
+      var idleHost = document.getElementById("mpb-idle");
+      if (idleHost) {
+        idleHost.innerHTML = idle.length
+          ? "Idle in this period, no entries: "
+            + idle.map(function (m) {
+                return mpEsc(m.machine_no);
+              }).join(", ")
+          : "";
+      }
+
+      var oticks = [0, 25, 50, 75, 100];
+
+      function mpcOGrid() {
+        return oticks.map(function (v) {
+          return '<span class="mpc-grid" style="left:' + v + '%;"></span>';
+        }).join("");
+      }
+
+      var ranked = active.slice().sort(function (a, b) {
+        return b.oee - a.oee;
+      });
+
+      var o = '<div class="mpc-axis">'
+        + '<div class="mpc-lbl">Machine</div>'
+        + '<div class="mpc-plot">'
+        + oticks.map(function (v) {
+            return '<span class="mpc-tick" style="left:' + v
+              + '%;">' + v + "%</span>";
+          }).join("")
+        + '<span class="mpc-target-lbl" style="left:' + MPC_TARGET
+        + '%;">Target ' + MPC_TARGET + "%</span>"
+        + "</div>"
+        + '<div class="mpc-val">OEE</div></div>';
+
+      ranked.forEach(function (m) {
+        var w = Math.max(0, Math.min(100, Number(m.oee) || 0));
+        var tip = m.machine_no
+          + "   OEE " + fmt(m.oee, 1) + "%"
+          + "   Availability " + fmt(m.a, 1) + "%"
+          + "   Performance " + fmt(m.p, 1) + "%"
+          + "   Quality " + fmt(m.q, 1) + "%";
+        o += '<div class="mpc-row" style="margin-bottom:7px;">'
+          + '<div class="mpc-lbl">' + mpEsc(m.machine_no)
+          + "<small>" + mpEsc(m.machine_name) + "</small></div>"
+          + '<div class="mpc-plot">' + mpcOGrid()
+          + '<div class="mpc-otrack">'
+          + '<div class="mpc-obar" style="width:' + w.toFixed(2)
+          + "%;background:" + mpcBand(m.oee) + ';" title="'
+          + mpEsc(tip) + '"></div>'
+          + '<div class="mpc-target" style="left:' + MPC_TARGET
+          + '%;"></div></div></div>'
+          + '<div class="mpc-val">' + fmt(m.oee, 1) + "%</div></div>";
+      });
+
+      oeeHost.innerHTML = o;
+    }
+
+    // OEE_PERF_CHARTS_UI_V1
+    // One bar component, five questions. Each chart carries a
+    // single measure, sorted, with the value printed at the end
+    // of every bar, so nothing has to be decoded.
+    function mpcNiceMax(v) {
+      if (!v || v <= 0) return 1;
+      var mag = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+      var n = v / mag;
+      var step = n <= 1 ? 1 : (n <= 2 ? 2 : (n <= 5 ? 5 : 10));
+      return step * mag;
+    }
+
+    function mpcBars(hostId, rows, opt) {
+      var host = document.getElementById(hostId);
+      if (!host) return;
+
+      opt = opt || {};
+
+      if (!rows || !rows.length) {
+        host.innerHTML = '<div class="mpc-empty">'
+          + (opt.empty || "Nothing recorded in this period.")
+          + "</div>";
+        return;
+      }
+
+      var maxV = opt.max;
+
+      if (!maxV) {
+        var biggest = 0;
+        rows.forEach(function (r) {
+          if (r.value > biggest) biggest = r.value;
+        });
+        maxV = mpcNiceMax(biggest);
+      }
+
+      var ticks = opt.ticks || [
+        0, maxV * 0.25, maxV * 0.5, maxV * 0.75, maxV
+      ];
+
+      function tfmt(t) {
+        return opt.tickFmt ? opt.tickFmt(t) : fmt(t, 0);
+      }
+
+      var grid = ticks.map(function (t) {
+        return '<span class="mpc-grid" style="left:'
+          + ((t / maxV) * 100).toFixed(2) + '%;"></span>';
+      }).join("");
+
+      var h = '<div class="mpc-axis">'
+        + '<div class="mpc-lbl">' + mpEsc(opt.labelHead || "")
+        + "</div>"
+        + '<div class="mpc-plot">'
+        + ticks.map(function (t) {
+            return '<span class="mpc-tick" style="left:'
+              + ((t / maxV) * 100).toFixed(2) + '%;">'
+              + tfmt(t) + "</span>";
+          }).join("")
+        + (opt.target
+            ? '<span class="mpc-target-lbl" style="left:'
+              + ((opt.target / maxV) * 100).toFixed(2)
+              + '%;">Target ' + opt.target + "%</span>"
+            : "")
+        + "</div>"
+        + '<div class="mpc-val">' + mpEsc(opt.valueHead || "")
+        + "</div></div>";
+
+      rows.forEach(function (r) {
+        var w = Math.max(0, Math.min(100, (r.value / maxV) * 100));
+        h += '<div class="mpc-row" style="margin-bottom:7px;">'
+          + '<div class="mpc-lbl">' + mpEsc(r.label)
+          + (r.sub ? "<small>" + mpEsc(r.sub) + "</small>" : "")
+          + "</div>"
+          + '<div class="mpc-plot">' + grid
+          + '<div class="mpc-otrack">'
+          + '<div class="mpc-obar" style="width:' + w.toFixed(2)
+          + "%;background:" + (r.color || "#2a78d6")
+          + ';" title="' + mpEsc(r.tip || "") + '"></div>'
+          + (opt.target
+              ? '<div class="mpc-target" style="left:'
+                + ((opt.target / maxV) * 100).toFixed(2)
+                + '%;"></div>'
+              : "")
+          + "</div></div>"
+          + '<div class="mpc-val">' + mpEsc(r.display)
+          + "</div></div>";
+      });
+
+      host.innerHTML = h;
+    }
+
+    function mpcPctTick(t) { return fmt(t, 0) + "%"; }
+
+    // shift board: 30 machines down, 2 shifts across
+    function sbDays(period) {
+      try {
+        var a = new Date(period.from_date + "T00:00:00");
+        var b = new Date(period.to_date + "T00:00:00");
+        var n = Math.round((b - a) / 86400000) + 1;
+        return n > 0 ? n : 1;
+      } catch (e) {
+        return 1;
+      }
+    }
+
+    function sbCell(list, cap, scale, oneDay) {
+      if (!list.length) {
+        return '<td class="sb-cell empty">no run</td>';
+      }
+
+      var total = 0;
+      list.forEach(function (s) {
+        total += Number(s.time_min) || 0;
+      });
+
+      /* bar length is relative to the busiest shift cell, so it
+         stays readable over any date range */
+      var pct = Math.max(
+        0,
+        Math.min(100, (total / (scale || 1)) * 100)
+      );
+
+      /* colour only carries meaning for a single day, where the
+         11 hour shift is a real target */
+      var fill = oneDay
+        ? (total / cap) * 100
+        : pct;
+
+      var color = fill >= 80
+        ? "#1baf7a"
+        : (fill >= 50 ? "#eda100" : "#e34948");
+
+      var names = list.slice().sort(function (a, b) {
+        return b.time_min - a.time_min;
+      }).map(function (s) {
+        return '<span class="sb-op">' + mpEsc(s.operator)
+          + " <em>" + mpHrs(s.time_min) + "</em></span>";
+      }).join("");
+
+      return '<td class="sb-cell">'
+        + '<div class="sb-ops">' + names + "</div>"
+        + '<div class="sb-bar"><span style="width:'
+        + pct.toFixed(1) + "%;background:" + color
+        + ';"></span></div>'
+        + '<div class="sb-tot">' + mpHrs(total)
+        + (oneDay
+            ? (" of 11h  &middot;  "
+               + fmt((total / cap) * 100, 0) + "%")
+            : "")
+        + "</div></td>";
+    }
+
+    function renderShiftBoardV1(data, period) {
+      var host = document.getElementById("pc-shift-board");
+      if (!host) return;
+
+      var ms = (data && data.machines) || [];
+
+      if (!ms.length) {
+        host.innerHTML =
+          '<div class="mpc-empty">No machines.</div>';
+        return;
+      }
+
+      var days = sbDays(period || {});
+      var oneDay = (days === 1);
+      var cap = 660;
+
+      /* busiest single shift cell on the board sets the scale */
+      var scale = 0;
+
+      ms.forEach(function (m) {
+        var t1 = 0;
+        var t2 = 0;
+
+        (m.stints || []).forEach(function (s) {
+          if (String(s.shift || "").trim() === "Shift 2") {
+            t2 += Number(s.time_min) || 0;
+          } else {
+            t1 += Number(s.time_min) || 0;
+          }
+        });
+
+        if (t1 > scale) { scale = t1; }
+        if (t2 > scale) { scale = t2; }
+      });
+
+      if (scale <= 0) { scale = cap; }
+
+      var sub = document.getElementById("pc-shift-board-sub");
+      if (sub) {
+        sub.textContent = ms.length
+          + " machines, 2 shifts of 11 hours"
+          + (oneDay
+              ? ""
+              : (", totals over " + days
+                 + " days, bar is relative to the busiest shift"));
+      }
+
+      var h = '<table class="sb-tbl"><thead><tr>'
+        + '<th class="sb-m">Machine</th>'
+        + "<th>Shift 1" + (oneDay ? " <small>11h</small>" : "")
+        + "</th>"
+        + "<th>Shift 2" + (oneDay ? " <small>11h</small>" : "")
+        + "</th>"
+        + "</tr></thead><tbody>";
+
+      ms.forEach(function (m) {
+        var s1 = [];
+        var s2 = [];
+
+        (m.stints || []).forEach(function (s) {
+          if (String(s.shift || "").trim() === "Shift 2") {
+            s2.push(s);
+          } else {
+            s1.push(s);
+          }
+        });
+
+        h += "<tr" + (m.idle ? ' class="sb-idle"' : "") + ">"
+          + '<td class="sb-m"><strong>' + mpEsc(m.machine_no)
+          + "</strong><small>" + mpEsc(m.machine_name)
+          + "</small></td>"
+          + sbCell(s1, cap, scale, oneDay)
+          + sbCell(s2, cap, scale, oneDay)
+          + "</tr>";
+      });
+
+      h += "</tbody></table>";
+      host.innerHTML = h;
+    }
+
+    function renderPerfChartsV1(pc) {
+      pc = pc || {};
+
+      var mach = (pc.machines || []).slice().sort(function (a, b) {
+        return b.oee - a.oee;
+      });
+
+      mpcBars("pc-machine-oee", mach.map(function (m) {
+        return {
+          label: m.machine,
+          value: m.oee,
+          display: fmt(m.oee, 1) + "%",
+          color: mpcBand(m.oee),
+          tip: m.machine + "   OEE " + fmt(m.oee, 1) + "%"
+            + "   Availability " + fmt(m.a, 1) + "%"
+            + "   Performance " + fmt(m.p, 1) + "%"
+            + "   Quality " + fmt(m.q, 1) + "%"
+        };
+      }), {
+        max: 100, ticks: [0, 25, 50, 75, 100],
+        target: MPC_TARGET, tickFmt: mpcPctTick,
+        labelHead: "Machine", valueHead: "OEE",
+        empty: "No machine ran in this period."
+      });
+
+      var ops = pc.operators || [];
+
+      mpcBars("pc-op-oee", ops.slice().sort(function (a, b) {
+        return b.oee - a.oee;
+      }).map(function (o) {
+        return {
+          label: o.operator,
+          value: o.oee,
+          display: fmt(o.oee, 1) + "%",
+          color: mpcBand(o.oee),
+          tip: o.operator + "   OEE " + fmt(o.oee, 1) + "%"
+            + "   " + o.jobs + " job cards"
+            + "   " + mpHrs(o.time_min) + " worked"
+            + "   " + o.ok_qty + " OK"
+        };
+      }), {
+        max: 100, ticks: [0, 25, 50, 75, 100],
+        target: MPC_TARGET, tickFmt: mpcPctTick,
+        labelHead: "Operator", valueHead: "OEE",
+        empty: "No operator ran a job in this period."
+      });
+
+      var withSetups = ops.filter(function (o) {
+        return o.setup_count > 0;
+      });
+
+      mpcBars("pc-op-setup-count", withSetups.slice().sort(
+        function (a, b) { return b.setup_count - a.setup_count; }
+      ).map(function (o) {
+        return {
+          label: o.operator,
+          value: o.setup_count,
+          display: String(o.setup_count),
+          color: "#2a78d6",
+          tip: o.operator + "   " + o.setup_count + " setups"
+            + "   " + mpHrs(o.setup_min) + " in total"
+        };
+      }), {
+        labelHead: "Operator", valueHead: "Setups",
+        empty: "No setup time was booked in this period."
+      });
+
+      mpcBars("pc-op-setup-avg", withSetups.slice().sort(
+        function (a, b) {
+          return b.setup_avg_min - a.setup_avg_min;
+        }
+      ).map(function (o) {
+        return {
+          label: o.operator,
+          value: o.setup_avg_min,
+          display: fmt(o.setup_avg_min, 0) + " min",
+          color: "#eb6834",
+          tip: o.operator + "   " + fmt(o.setup_avg_min, 1)
+            + " min per setup across " + o.setup_count + " setups"
+        };
+      }), {
+        labelHead: "Operator", valueHead: "Avg per setup",
+        tickFmt: function (t) { return fmt(t, 0) + "m"; },
+        empty: "No setup time was booked in this period."
+      });
+
+      mpcBars("pc-day-oee", (pc.days || []).map(function (d) {
+        return {
+          label: d.date,
+          value: d.oee,
+          display: fmt(d.oee, 1) + "%",
+          color: mpcBand(d.oee),
+          tip: d.date + "   OEE " + fmt(d.oee, 1) + "%"
+            + "   A " + fmt(d.a, 1) + "%"
+            + "   P " + fmt(d.p, 1) + "%"
+            + "   Q " + fmt(d.q, 1) + "%"
+            + "   " + d.ok_qty + " OK"
+        };
+      }), {
+        max: 100, ticks: [0, 25, 50, 75, 100],
+        target: MPC_TARGET, tickFmt: mpcPctTick,
+        labelHead: "Date", valueHead: "OEE",
+        empty: "No entries in this period."
+      });
+    }
+
+    function renderMachinePerfV1(data) {
+      var host = document.getElementById("mp-table");
+      if (!host) return;
+      if (!data) {
+        host.innerHTML = '<div class="od-empty">No data.</div>';
+        return;
+      }
+
+      var t = data.totals || {};
+      ERP.$("#mp-k-machines").textContent =
+        (t.active_machines || 0) + " / " + (t.machines || 0);
+      ERP.$("#mp-k-jobs").textContent = mpNum(t.jobs);
+      ERP.$("#mp-k-time").textContent = mpHrs(t.time_min);
+      ERP.$("#mp-k-ok").textContent = mpNum(t.ok_qty);
+      ERP.$("#mp-k-oee").innerHTML =
+        fmt(t.oee, 1) + '<span class="u">%</span>';
+
+      var ms = data.machines || [];
+      var html = '<table class="od-mini"><thead><tr>'
+        + "<th>Machine</th><th>Zone</th>"
+        + '<th class="num">Ops</th><th class="num">Jobs</th>'
+        + '<th class="num">Time</th><th class="num">OK</th>'
+        + '<th class="num">Rej</th><th class="num">A</th>'
+        + '<th class="num">P</th><th class="num">Q</th>'
+        + '<th class="num">OEE</th></tr></thead><tbody>';
+
+      ms.forEach(function (m, i) {
+        var rid = "mp-r-" + i;
+
+        if (m.idle) {
+          html += '<tr style="color:#a9a9a9;"><td>'
+            + mpEsc(m.machine_no)
+            + ' <span style="font-size:10px;">'
+            + mpEsc(m.machine_name) + "</span></td>"
+            + "<td>" + mpEsc(m.zone) + "</td>"
+            + '<td colspan="9" style="color:#a9a9a9;">'
+            + "idle, no entries in this period</td></tr>";
+          return;
+        }
+
+        html += '<tr data-mp-toggle="' + rid + '" style="cursor:pointer;">'
+          + "<td><i class='fa fa-caret-right' style='margin-right:5px;'></i>"
+          + "<strong>" + mpEsc(m.machine_no) + "</strong> "
+          + '<span style="font-size:10px;color:#8d97a1;">'
+          + mpEsc(m.machine_name) + "</span></td>"
+          + "<td>" + mpEsc(m.zone) + "</td>"
+          + '<td class="num">' + m.operator_count + "</td>"
+          + '<td class="num">' + m.jobs + "</td>"
+          + '<td class="num">' + mpHrs(m.time_min) + "</td>"
+          + '<td class="num">' + mpNum(m.ok_qty) + "</td>"
+          + '<td class="num">' + mpNum(m.reject_qty) + "</td>"
+          + '<td class="num">' + fmt(m.a, 1) + "</td>"
+          + '<td class="num">' + fmt(m.p, 1) + "</td>"
+          + '<td class="num">' + fmt(m.q, 1) + "</td>"
+          + '<td class="num">' + mpPct(m.oee) + "</td></tr>";
+
+        var sub = '<table class="od-mini" style="margin:4px 0 4px 22px;'
+          + 'background:var(--ac-soft);border-radius:4px;">'
+          + "<thead><tr><th>Operator</th>"
+          + '<th class="num">Jobs</th><th class="num">Entries</th>'
+          + '<th class="num">Planned</th><th class="num">Time</th>'
+          + '<th class="num">Run</th><th class="num">OK</th>'
+          + '<th class="num">Rej</th><th class="num">Rework</th>'
+          + '<th class="num">A</th><th class="num">P</th>'
+          + '<th class="num">Q</th><th class="num">OEE</th>'
+          + "</tr></thead><tbody>";
+
+        (m.operators || []).forEach(function (o) {
+          sub += "<tr><td>" + mpEsc(o.operator) + "</td>"
+            + '<td class="num">' + o.jobs + "</td>"
+            + '<td class="num">' + o.entries + "</td>"
+            + '<td class="num">' + mpHrs(o.planned_min) + "</td>"
+            + '<td class="num">' + mpHrs(o.time_min) + "</td>"
+            + '<td class="num">' + mpHrs(o.run_min) + "</td>"
+            + '<td class="num">' + mpNum(o.ok_qty) + "</td>"
+            + '<td class="num">' + mpNum(o.reject_qty) + "</td>"
+            + '<td class="num">' + mpNum(o.rework_qty) + "</td>"
+            + '<td class="num">' + fmt(o.a, 1) + "</td>"
+            + '<td class="num">' + fmt(o.p, 1) + "</td>"
+            + '<td class="num">' + fmt(o.q, 1) + "</td>"
+            + '<td class="num">' + mpPct(o.oee) + "</td></tr>";
+        });
+
+        sub += "</tbody></table>";
+
+        var lh = "";
+        if ((m.top_losses || []).length) {
+          lh = '<div style="margin:2px 0 8px 22px;font-size:11px;'
+            + 'color:#525f6b;"><strong>Top losses:</strong> '
+            + m.top_losses.map(function (l) {
+                return mpEsc(l.label) + " " + fmt(l.minutes, 0) + "m";
+              }).join("  &middot;  ")
+            + "</div>";
+        }
+
+        html += '<tr id="' + rid + '" style="display:none;">'
+          + '<td colspan="11" style="padding:0;">' + sub + lh
+          + "</td></tr>";
+      });
+
+      if (!ms.length) {
+        html += '<tr><td colspan="11" style="text-align:center;'
+          + 'color:#8d97a1;">No machines.</td></tr>';
+      }
+
+      html += "</tbody></table>";
+      host.innerHTML = html;
+
+      host.querySelectorAll("[data-mp-toggle]").forEach(function (tr) {
+        tr.addEventListener("click", function () {
+          var el = document.getElementById(
+            this.getAttribute("data-mp-toggle")
+          );
+          if (el) {
+            el.style.display =
+              el.style.display === "none" ? "" : "none";
+          }
+        });
+      });
+    }
+
+    // OEE_SHIFT_CHARTS_V1
+    // One chart per shift. One bar per machine. The bar is the
+    // minutes that machine was worked in that shift, against
+    // the 660 minute shift marker.
+    function shiftRowsV1(mp, shiftName) {
+      const out = [];
+
+      ((mp && mp.machines) || []).forEach(function (m) {
+        let mins = 0;
+        let arLoss = 0;
+        let prLoss = 0;
+        const ops = {};
+
+        // OEE_SHIFT_LOSS_ROW_DATA_V1
+        (m.stints || []).forEach(function (s) {
+          if (String(s.shift || "").trim() !== shiftName) {
+            return;
+          }
+
+          const t = Number(s.time_min) || 0;
+          mins += t;
+          arLoss += Number(s.ar_loss_min) || 0;
+          prLoss += Number(s.pr_loss_min) || 0;
+          ops[s.operator] = (ops[s.operator] || 0) + t;
+        });
+
+        const opText = Object.keys(ops)
+          .sort(function (a, b) { return ops[b] - ops[a]; })
+          .join(", ");
+
+        out.push({
+          machine: m.machine_no,
+          machine_name: m.machine_name,
+          // OEE_HEATMAP_ZONE_DISPLAY_FIX_V1
+          zone: m.zone || "",
+          minutes: Math.round(mins),
+          ar_loss_min: Math.max(0, arLoss),
+          pr_loss_min: Math.max(0, prLoss),
+          ops: ops,
+          opText: opText
+        });
+      });
+
+      return out;
+    }
+
+    // OEE_SHIFT_DONUT_DRILLDOWN_V1
+    function showShiftDonutV1(r, shiftTitle) {
+      // OEE_SHIFT_DRAWER_PALETTE_V6_V1
+      // Hide any active chart tooltip before opening the drawer.
+      document.querySelectorAll('[id^="oee-shift-tooltip-"]')
+        .forEach(function (tip) {
+          tip.style.display = "none";
+        });
+
+      const existing = document.getElementById("oee-shift-donut-v1");
+      if (existing) { existing.remove(); }
+
+      const used = Math.max(0, Number(r.minutes) || 0);
+      const arRecorded = Math.max(0, Number(r.ar_loss_min) || 0);
+      const prRecorded = Math.max(0, Number(r.pr_loss_min) || 0);
+      const remaining = Math.max(0, 660 - used);
+      const arShown = Math.min(remaining, arRecorded);
+      const unaccounted = Math.max(0, remaining - arShown);
+      let total = Math.max(660, used);
+      const circumference = 2 * Math.PI * 87;
+
+      let parts = [
+        { name: "Utilized Time", value: used, color: "#2E7D75" },
+        { name: "Recorded AR Losses", value: arShown, color: "#6C9A82" },
+        { name: "Unaccounted Time", value: unaccounted, color: "#A37859" }
+      ];
+
+      const overlay = document.createElement("div");
+      overlay.id = "oee-shift-donut-v1";
+      overlay.setAttribute("role", "dialog");
+      overlay.setAttribute("aria-modal", "true");
+      overlay.setAttribute("aria-label", "Machine Time Analysis");
+
+      // OEE_SHIFT_DONUT_DRAWER_V2
+      // Right-side drawer with no modal backdrop.
+      overlay.setAttribute("aria-modal", "false");
+      overlay.style.cssText =
+        "position:fixed;inset:0;z-index:10500;" +
+        "display:flex;align-items:stretch;justify-content:flex-end;" +
+        "padding:0;box-sizing:border-box;" +
+        "background:transparent;pointer-events:none;";
+
+      const panel = document.createElement("div");
+      panel.style.cssText =
+        "width:min(450px,100vw);height:100vh;" +
+        "height:100dvh;overflow:auto;pointer-events:auto;" +
+        "background:#ffffff;color:#202936;" +
+        "border-left:1px solid #e1e6ee;" +
+        "border-radius:16px 0 0 16px;" +
+        "box-shadow:-14px 0 55px rgba(24,35,57,.16);" +
+        "padding:24px;box-sizing:border-box;";
+
+      panel.innerHTML =
+        '<div style="display:flex;align-items:flex-start;' +
+        'justify-content:space-between;gap:12px;">' +
+        '<div><div style="font-size:11px;color:#8994a3;' +
+        'font-weight:600;letter-spacing:.08em;">' +
+        'MACHINE TIME ANALYSIS</div>' +
+        '<div style="font-size:21px;font-weight:750;' +
+        'margin-top:5px;">' + scEsc(r.machine) + '</div>' +
+        '<div style="font-size:12px;color:#8190a0;">' +
+        scEsc(shiftTitle) + '</div></div>' +
+        '<button type="button" id="oee-donut-close-v1" ' +
+        'aria-label="Close chart" style="cursor:pointer;' +
+        'background:#f2f4f9;color:#596679;border:0;' +
+        'border-radius:9px;padding:8px 12px;' +
+        'font-size:13px;">Close</button></div>' +
+        '<div style="max-width:380px;margin:12px auto 0;">' +
+        '<svg viewBox="0 0 360 320" width="100%" ' +
+        'role="img" aria-label="Machine time distribution">' +
+        '<g transform="translate(180 145) rotate(-90)" ' +
+        'id="oee-donut-rings-v1"></g>' +
+        '<text id="oee-donut-value-v1" x="180" y="142" ' +
+        'text-anchor="middle" font-size="31" ' +
+        'font-weight="750" fill="#202936"></text>' +
+        '<text id="oee-donut-name-v1" x="180" y="164" ' +
+        'text-anchor="middle" font-size="12" ' +
+        'fill="#8190a0"></text>' +
+        '</svg></div>' +
+        '<div id="oee-donut-legend-v1" style="display:flex;' +
+        'flex-wrap:wrap;justify-content:center;gap:9px;' +
+        'margin-top:-5px;"></div>' +
+        '<div style="margin-top:18px;text-align:center;' +
+        'font-size:11px;color:#8994a3;">' +
+        'Hover or select a segment to explore machine time. ' +
+        'PR losses: ' + prRecorded.toFixed(1) +
+        ' min (included in utilized time).</div>';
+
+      // OEE_SHIFT_DRAWER_SUMMARY_V1
+      // Uses existing shift data; presentation only.
+      const utilizationPct = total > 0
+        ? (used / total) * 100 : 0;
+
+      const summary = document.createElement("section");
+      summary.setAttribute("aria-label", "Shift performance summary");
+      summary.style.cssText =
+        "margin:18px 0 6px;padding:16px;" +
+        "background:#f8f9fd;border:1px solid #e9edf5;" +
+        "border-radius:13px;";
+
+      summary.innerHTML =
+        '<div style="display:flex;align-items:center;' +
+        'justify-content:space-between;gap:10px;">' +
+        '<div><div style="font-size:13px;font-weight:700;' +
+        'color:#253044;">Shift Performance</div>' +
+        '<div style="font-size:11px;color:#8994a3;' +
+        'margin-top:3px;">Capacity utilization</div></div>' +
+        '<div style="font-size:24px;font-weight:750;' +
+        'color:#2E7D75;font-variant-numeric:tabular-nums;">' +
+        utilizationPct.toFixed(1) + '%</div></div>' +
+        '<div style="height:7px;background:#e4e8f1;' +
+        'border-radius:8px;overflow:hidden;margin:13px 0 17px;">' +
+        '<div id="oee-drawer-gauge-v1" style="height:100%;' +
+        'width:' + Math.min(100, utilizationPct).toFixed(2) +
+        '%;background:#2E7D75;' +
+        'border-radius:8px;"></div></div>' +
+        '<div style="display:grid;' +
+        'grid-template-columns:repeat(3,minmax(0,1fr));' +
+        'gap:8px;">' +
+        '<div style="padding:10px 7px;background:#fff;' +
+        'border:1px solid #eceef5;border-radius:9px;">' +
+        '<div style="font-size:10px;color:#7b8796;">Utilized</div>' +
+        '<div style="font-size:17px;font-weight:750;' +
+        'color:#2E7D75;margin-top:4px;">' +
+        used.toFixed(0) + '<small style="font-size:10px;' +
+        'font-weight:500;"> min</small></div></div>' +
+        '<div style="padding:10px 7px;background:#fff;' +
+        'border:1px solid #eceef5;border-radius:9px;">' +
+        '<div style="font-size:10px;color:#7b8796;">AR Loss</div>' +
+        '<div style="font-size:17px;font-weight:750;' +
+        'color:#6C9A82;margin-top:4px;">' +
+        arRecorded.toFixed(0) + '<small style="font-size:10px;' +
+        'font-weight:500;"> min</small></div></div>' +
+        '<div style="padding:10px 7px;background:#fff;' +
+        'border:1px solid #eceef5;border-radius:9px;">' +
+        '<div style="font-size:10px;color:#7b8796;">Unaccounted</div>' +
+        '<div style="font-size:17px;font-weight:750;' +
+        'color:#A37859;margin-top:4px;" id="oee-unacc-val-v1">' +
+        unaccounted.toFixed(0) + '<small style="font-size:10px;' +
+        'font-weight:500;"> min</small></div></div>' +
+        '</div>';
+
+      panel.querySelector("#oee-donut-legend-v1")
+        .insertAdjacentElement("afterend", summary);
+
+      // OEE_DAYWISE_HOOK_V2
+      try {
+        var dwSec = dwBuildSection(r.machine, shiftTitle);
+        if (dwSec) { summary.insertAdjacentElement("beforebegin", dwSec); }
+      } catch (dwErr) { }
+
+      const gauge = summary.querySelector("#oee-drawer-gauge-v1");
+      const summaryReduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)"
+      ).matches;
+
+      if (!summaryReduceMotion && gauge.animate) {
+        gauge.animate(
+          [
+            { transform: "scaleX(0)" },
+            { transform: "scaleX(1)" }
+          ],
+          {
+            duration: 850,
+            delay: 180,
+            easing: "cubic-bezier(.22,1,.36,1)",
+            fill: "both"
+          }
+        );
+        gauge.style.transformOrigin = "left center";
+      }
+
+      // OEE_SHIFT_OPERATOR_CHART_V1
+      // Uses the existing operator contribution data for this shift.
+      const operatorData = Object.keys(r.ops || {})
+        .map(function (name) {
+          return {
+            name: name || "Not recorded",
+            minutes: Math.max(0, Number(r.ops[name]) || 0)
+          };
+        })
+        .filter(function (item) { return item.minutes > 0; })
+        .sort(function (a, b) { return b.minutes - a.minutes; });
+
+      const operatorSection = document.createElement("section");
+      operatorSection.style.cssText =
+        "margin:16px 0;padding:16px;" +
+        "border:1px solid #e9edf5;border-radius:13px;" +
+        "background:#ffffff;";
+
+      operatorSection.innerHTML =
+        '<div style="font-size:13px;font-weight:700;' +
+        'color:#253044;">' + (OEE_HEAT_VIEW_V1 === "operator" ? "Machine Contribution" : "Operator Contribution") + '</div>' +
+        '<div style="font-size:11px;color:#8994a3;' +
+        'margin-top:4px;">Utilized minutes by operator</div>' +
+        '<div id="oee-operator-visual-v1"></div>';
+
+      const operatorVisual = operatorSection.querySelector(
+        "#oee-operator-visual-v1"
+      );
+
+      if (!operatorData.length) {
+        operatorVisual.innerHTML =
+          '<div style="padding:24px;text-align:center;' +
+          'font-size:12px;color:#8994a3;">' +
+          'No operator contribution recorded.</div>';
+      } else {
+        const operatorColors = [
+          "#2E7D75", "#6C9A82", "#A37859",
+          "#407E8C", "#83AAA0", "#B68A6B",
+          "#588D79", "#96745E"
+        ];
+
+        const opTotal = operatorData.reduce(function (sum, item) {
+          return sum + item.minutes;
+        }, 0);
+
+        operatorVisual.innerHTML =
+          '<svg viewBox="0 0 360 240" width="100%" ' +
+          'role="img" aria-label="Operator contribution chart">' +
+          '<g id="oee-operator-rings-v1" ' +
+          'transform="translate(180 120) rotate(-90)"></g>' +
+          '<text id="oee-operator-value-v1" x="180" y="115" ' +
+          'text-anchor="middle" font-size="23" font-weight="750" ' +
+          'fill="#253044"></text>' +
+          '<text id="oee-operator-percent-v1" x="180" y="135" ' +
+          'text-anchor="middle" font-size="12" ' +
+          'fill="#8190a0"></text></svg>' +
+          '<div id="oee-operator-legend-v1" ' +
+          'style="display:grid;gap:7px;"></div>';
+
+        const opRings = operatorVisual.querySelector(
+          "#oee-operator-rings-v1"
+        );
+        const opLegend = operatorVisual.querySelector(
+          "#oee-operator-legend-v1"
+        );
+        const opValue = operatorVisual.querySelector(
+          "#oee-operator-value-v1"
+        );
+        const opPercent = operatorVisual.querySelector(
+          "#oee-operator-percent-v1"
+        );
+
+        const svgNSOp = "http://www.w3.org/2000/svg";
+        const opCircumference = 2 * Math.PI * 76;
+        const opCircles = [];
+        const opButtons = [];
+
+        const opTrack = document.createElementNS(svgNSOp, "circle");
+        opTrack.setAttribute("r", "76");
+        opTrack.setAttribute("fill", "none");
+        opTrack.setAttribute("stroke", "#eef1f7");
+        opTrack.setAttribute("stroke-width", "24");
+        opRings.appendChild(opTrack);
+
+        function selectOperatorV1(index) {
+          const item = operatorData[index];
+          if (!item) { return; }
+
+          const percent = opTotal
+            ? item.minutes / opTotal * 100 : 0;
+
+          opValue.textContent = item.minutes.toFixed(1) + " min";
+          opPercent.textContent = percent.toFixed(1) + "% of utilized";
+
+          opCircles.forEach(function (circle, i) {
+            circle.setAttribute(
+              "stroke-width", i === index ? "31" : "24"
+            );
+            circle.setAttribute(
+              "opacity", i === index ? "1" : ".65"
+            );
+          });
+
+          opButtons.forEach(function (button, i) {
+            button.style.background =
+              i === index ? "#EEF6F2" : "#ffffff";
+            button.style.borderColor =
+              i === index ? "#A5C6B9" : "#e9edf5";
+          });
+        }
+
+        let opOffset = 0;
+
+        operatorData.forEach(function (item, index) {
+          const portion = item.minutes / opTotal;
+          const arcLength = portion * opCircumference;
+          const color = operatorColors[index % operatorColors.length];
+
+          const opCircle = document.createElementNS(
+            svgNSOp, "circle"
+          );
+
+          opCircle.setAttribute("r", "76");
+          opCircle.setAttribute("fill", "none");
+          opCircle.setAttribute("stroke", color);
+          opCircle.setAttribute("stroke-width", "24");
+          opCircle.setAttribute(
+            "stroke-dasharray",
+            arcLength + " " + opCircumference
+          );
+          opCircle.setAttribute("stroke-dashoffset", -opOffset);
+          opCircle.style.cssText =
+            "cursor:pointer;transition:stroke-width 200ms," +
+            "opacity 200ms;";
+
+          const opTitle = document.createElementNS(
+            svgNSOp, "title"
+          );
+          opTitle.textContent = item.name + ": " +
+            item.minutes.toFixed(1) + " min";
+          opCircle.appendChild(opTitle);
+
+          opCircle.addEventListener("mouseenter", function () {
+            selectOperatorV1(index);
+          });
+          opCircle.addEventListener("click", function () {
+            selectOperatorV1(index);
+          });
+
+          opRings.appendChild(opCircle);
+          opCircles.push(opCircle);
+
+          const opButton = document.createElement("button");
+          opButton.type = "button";
+          opButton.style.cssText =
+            "display:flex;align-items:center;gap:9px;" +
+            "text-align:left;padding:9px 11px;" +
+            "border:1px solid #e9edf5;border-radius:9px;" +
+            "background:#fff;cursor:pointer;color:#253044;";
+
+          opButton.innerHTML =
+            '<span style="flex:0 0 9px;height:9px;' +
+            'border-radius:50%;background:' + color + ';"></span>' +
+            '<span style="flex:1;min-width:0;font-size:11px;' +
+            'overflow:hidden;text-overflow:ellipsis;' +
+            'white-space:nowrap;">' + scEsc(item.name) + '</span>' +
+            '<strong style="font-size:11px;">' +
+            item.minutes.toFixed(1) + ' min</strong>';
+
+          opButton.addEventListener("click", function () {
+            selectOperatorV1(index);
+          });
+
+          opLegend.appendChild(opButton);
+          opButtons.push(opButton);
+
+          if (!summaryReduceMotion && opCircle.animate) {
+            opCircle.animate(
+              [
+                { opacity: 0, strokeWidth: 10 },
+                { opacity: 1, strokeWidth: 24 }
+              ],
+              {
+                duration: 650,
+                delay: index * 110,
+                easing: "cubic-bezier(.22,1,.36,1)"
+              }
+            );
+          }
+
+          opOffset += arcLength;
+        });
+
+        selectOperatorV1(0);
+      }
+
+      summary.insertAdjacentElement(
+        "afterend", operatorSection
+      );
+
+      overlay.appendChild(panel);
+      document.body.appendChild(overlay);
+      // OEE_DASH_SETTLE_HOOK_V1
+      if (window.oeeDashSettleHookV1) {
+        try { window.oeeDashSettleHookV1(r, shiftTitle, summary, (typeof OEE_HEAT_VIEW_V1 !== "undefined" ? OEE_HEAT_VIEW_V1 : "")); } catch (e) {}
+      }
+
+      const drawerReduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)"
+      ).matches;
+
+      if (!drawerReduceMotion && panel.animate) {
+        panel.animate(
+          [
+            { transform: "translateX(100%)", opacity: 0.6 },
+            { transform: "translateX(0)", opacity: 1 }
+          ],
+          {
+            duration: 420,
+            easing: "cubic-bezier(.22,1,.36,1)"
+          }
+        );
+      }
+
+      const svgNS = "http://www.w3.org/2000/svg";
+      const rings = panel.querySelector("#oee-donut-rings-v1");
+      const legend = panel.querySelector("#oee-donut-legend-v1");
+      const valueEl = panel.querySelector("#oee-donut-value-v1");
+      const nameEl = panel.querySelector("#oee-donut-name-v1");
+
+      // OEE_DONUT_FIT_V1
+      (function () {
+        var fitDonutText = function () {
+          if (!valueEl || !nameEl) { return; }
+          var s = String(valueEl.textContent || "");
+          var n = Math.max(s.length, 1);
+          var size = Math.floor(130 / (n * 0.56));
+          if (size > 31) { size = 31; }
+          if (size < 13) { size = 13; }
+          valueEl.setAttribute("font-size", String(size));
+          var t = String(nameEl.textContent || "");
+          nameEl.setAttribute("font-size", t.length > 18 ? "10.5" : "12");
+        };
+        fitDonutText();
+        try {
+          var mo = new MutationObserver(fitDonutText);
+          mo.observe(valueEl, { childList: true, characterData: true, subtree: true });
+          mo.observe(nameEl, { childList: true, characterData: true, subtree: true });
+        } catch (fitErr) { }
+      })();
+      const reduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)"
+      ).matches;
+
+      let active = -1;
+      const circles = [];
+
+      function selectPart(index) {
+        active = index;
+        const p = parts[index];
+        const pct = total ? (p.value / total * 100) : 0;
+        valueEl.textContent = p.value.toFixed(1) + " min";
+        nameEl.textContent = p.name + " (" + pct.toFixed(1) + "%)";
+        circles.forEach(function (circle, i) {
+          circle.setAttribute("stroke-width", i === index ? "38" : "30");
+          circle.setAttribute("opacity", i === index ? "1" : ".72");
+        });
+      }
+
+      const track = document.createElementNS(svgNS, "circle");
+      track.setAttribute("r", "87");
+      track.setAttribute("fill", "none");
+      track.setAttribute("stroke", "#edf1f7");
+      track.setAttribute("stroke-width", "30");
+      rings.appendChild(track);
+
+      let offset = 0;
+      parts.forEach(function (p, index) {
+        const length = (p.value / total) * circumference;
+        if (length <= 0) { return; }
+
+        const circle = document.createElementNS(svgNS, "circle");
+        circle.setAttribute("r", "87");
+        circle.setAttribute("fill", "none");
+        circle.setAttribute("stroke", p.color);
+        circle.setAttribute("stroke-width", "30");
+        circle.setAttribute(
+          "stroke-dasharray",
+          length + " " + circumference
+        );
+        circle.setAttribute("stroke-dashoffset", -offset);
+        circle.style.cssText =
+          "cursor:pointer;transition:stroke-width 200ms," +
+          "opacity 200ms;";
+        circle.addEventListener("mouseenter", function () {
+          selectPart(index);
+        });
+        circle.addEventListener("click", function () {
+          selectPart(index);
+        });
+        rings.appendChild(circle);
+        circles[index] = circle;
+
+        const item = document.createElement("button");
+        item.type = "button";
+        item.style.cssText =
+          "display:inline-flex;align-items:center;gap:6px;" +
+          "border:1px solid #e7ebf2;border-radius:20px;" +
+          "padding:7px 10px;background:#fff;cursor:pointer;" +
+          "font-size:11px;color:#3c4656;";
+        item.innerHTML =
+          '<span style="width:9px;height:9px;border-radius:50%;' +
+          'background:' + p.color + ';"></span>' + p.name;
+        item.addEventListener("click", function () {
+          selectPart(index);
+        });
+        legend.appendChild(item);
+
+        if (!reduceMotion) {
+          circle.animate(
+            [
+              { opacity: 0, strokeWidth: 12 },
+              { opacity: 1, strokeWidth: 30 }
+            ],
+            {
+              duration: 650,
+              delay: index * 120,
+              easing: "cubic-bezier(.22,1,.36,1)"
+            }
+          );
+        }
+
+        offset += length;
+      });
+
+      selectPart(0);
+      // OEE_DASH_SETTLE_DONUT_REDRAW_V1
+      overlay.__odsRedrawDonut = function (newParts, newTotal) {
+        parts = newParts;
+        if (newTotal) { total = newTotal; }
+        circles.length = 0;
+        rings.innerHTML = "";
+        legend.innerHTML = "";
+        rings.appendChild(track);
+        offset = 0;
+        parts.forEach(function (p, index) {
+          var length = (p.value / total) * circumference;
+          if (length <= 0) { return; }
+          var circle = document.createElementNS(svgNS, "circle");
+          circle.setAttribute("r", "87");
+          circle.setAttribute("fill", "none");
+          circle.setAttribute("stroke", p.color);
+          circle.setAttribute("stroke-width", "30");
+          circle.setAttribute("stroke-dasharray", length + " " + circumference);
+          circle.setAttribute("stroke-dashoffset", -offset);
+          circle.style.cssText = "cursor:pointer;transition:stroke-width 200ms,opacity 200ms;";
+          circle.addEventListener("mouseenter", function () { selectPart(index); });
+          circle.addEventListener("click", function () { selectPart(index); });
+          rings.appendChild(circle);
+          circles[index] = circle;
+          var item = document.createElement("button");
+          item.type = "button";
+          item.style.cssText = "display:inline-flex;align-items:center;gap:6px;border:1px solid #e7ebf2;border-radius:20px;padding:7px 10px;background:#fff;cursor:pointer;font-size:11px;color:#3c4656;";
+          item.innerHTML = '<span style="width:9px;height:9px;border-radius:50%;background:' + p.color + ';"></span>' + p.name;
+          item.addEventListener("click", function () { selectPart(index); });
+          legend.appendChild(item);
+          offset += length;
+        });
+        selectPart(0);
+      };
+
+
+      const closeButton = panel.querySelector("#oee-donut-close-v1");
+      const previousFocus = document.activeElement;
+
+      function closeDonut() {
+        document.removeEventListener("keydown", onKeydown);
+        overlay.remove();
+        if (previousFocus && previousFocus.isConnected) {
+          previousFocus.focus();
+        }
+      }
+
+      function onKeydown(e) {
+        if (e.key === "Escape") { closeDonut(); }
+      }
+
+      document.addEventListener("keydown", onKeydown);
+      closeButton.addEventListener("click", closeDonut);
+      overlay.addEventListener("click", function (e) {
+        if (e.target === overlay) { closeDonut(); }
+      });
+      closeButton.focus();
+    }
+
+    // OEE_HEATMAP_TYPOGRAPHY_CSS_V4
+    // Balanced, bold typography for both shift heatmaps.
+    if (!document.getElementById("oee-heatmap-font-v4")) {
+      const heatStyleV4 = document.createElement("style");
+      heatStyleV4.id = "oee-heatmap-font-v4";
+      heatStyleV4.textContent = `
+        .oee-heatmap-v1 table {
+          font-size: 14px !important;
+        }
+        .oee-heatmap-v1 th,
+        .oee-heatmap-v1 th button {
+          font-size: 13px !important;
+          font-weight: 800 !important;
+        }
+        .oee-heatmap-v1 th {
+          padding: 13px 11px !important;
+        }
+        .oee-heatmap-v1 td {
+          font-size: 14px !important;
+          font-weight: 700 !important;
+          padding: 11px 11px !important;
+          line-height: 1.4 !important;
+        }
+        .oee-heatmap-v1 td:nth-child(1) {
+          font-size: 13px !important;
+        }
+        .oee-heatmap-v1 td:nth-child(2),
+        .oee-heatmap-v1 td:nth-child(2) strong {
+          font-size: 15px !important;
+          font-weight: 800 !important;
+        }
+        .oee-heatmap-v1 td:nth-child(5),
+        .oee-heatmap-v1 td:nth-child(6),
+        .oee-heatmap-v1 td:nth-child(7),
+        .oee-heatmap-v1 td:nth-child(9) {
+          font-size: 15px !important;
+          font-weight: 800 !important;
+        }
+        .oee-heatmap-v1 td:nth-child(8) {
+          font-size: 14px !important;
+          font-weight: 800 !important;
+        }
+      `;
+      document.head.appendChild(heatStyleV4);
+    }
+    // OEE_SHIFT_HEATMAP_RENDER_V1
+    // OEE_HEATMAP_TYPOGRAPHY_V3
+    // Heatmap presentation only. Existing shift data and drawer retained.
+    function drawShiftChartV1(hostId, subId, rows, title, opt) {
+      // OEE_HEAT_PARAM_V1
+      opt = opt || {};
+      var LBL_NOUN = opt.noun || "machines";
+      var LBL_ID = opt.idLabel || "Machine No.";
+      var LBL_NAME = opt.nameLabel || "Machine Name / Model";
+      var LBL_EMPTY = opt.emptyText || "No machines for this selection.";
+      var LBL_CLICK = opt.clickText || "Click a machine to open analysis.";
+      const host = document.getElementById(hostId);
+      if (!host) { return; }
+
+      // Dismiss any tooltip left by the previous bar renderer.
+      document.querySelectorAll('[id^="oee-shift-tooltip-"]')
+        .forEach(function (tip) {
+          tip.style.display = "none";
+        });
+
+      const worked = rows.filter(function (r) {
+        return Number(r.minutes) > 0;
+      });
+
+      const sub = document.getElementById(subId);
+      if (sub) {
+        const totalMin = worked.reduce(function (sum, r) {
+          return sum + Number(r.minutes || 0);
+        }, 0);
+        sub.textContent = worked.length + " of " + rows.length
+          + " " + LBL_NOUN + " worked, " + scHrs(totalMin) + " total";
+      }
+
+      if (!rows.length) {
+        host.innerHTML =
+          '<div style="padding:28px;text-align:center;' +
+          'color:#89949e;">' + LBL_EMPTY + '</div>';
+        return;
+      }
+
+      // OEE_HEATMAP_BLUE_REVERT_V1
+      // Restore original V6 metric-specific palette.
+      const colors = {
+        used: [46, 125, 117],
+        ar: [108, 154, 130],
+        gap: [163, 120, 89]
+      };
+
+      function heatStyle(value, limit, rgb) {
+        const n = Math.max(0, Number(value) || 0);
+        if (n === 0) {
+          return "background:#f4f6f7;color:#75838b;";
+        }
+        const strength = Math.min(1, n / limit);
+        const alpha = 0.15 + strength * 0.80;
+        const bg = "rgba(" + rgb.join(",") + ","
+          + alpha.toFixed(3) + ")";
+        const foreground = alpha > 0.53
+          ? "#ffffff" : "#203238";
+        return "background:" + bg + ";color:" + foreground + ";";
+      }
+
+      const cellBase =
+        "padding:9px 10px;font-size:11px;" +
+        "font-variant-numeric:tabular-nums;" +
+        "border-bottom:1px solid #e9edf0;";
+
+      const thBase =
+        "padding:11px 10px;background:#eef3f5;" +
+        "color:#425660;text-align:left;font-size:10px;" +
+        "font-weight:700;white-space:nowrap;" +
+        "border-bottom:1px solid #dce5e8;";
+
+      const columns = [
+        ["sr", "Sr."],
+        ["machine", LBL_ID],
+        ["model", LBL_NAME],
+        ["zone", "Zone"],
+        ["used", "Utilized (min)"],
+        ["ar", "AR Loss (min)"],
+        ["gap", "Unaccounted (min)"],
+        ["worked", "Worked"],
+        ["pct", "Utilization (%)"]
+      ];
+
+      let html =
+        '<div class="oee-heatmap-v1" style="overflow-x:auto;' +
+        'border:1px solid #e3e9eb;border-radius:9px;">' +
+        '<table style="border-collapse:separate;' +
+        'border-spacing:0;width:100%;min-width:970px;">' +
+        '<thead><tr>';
+
+      columns.forEach(function (col) {
+        html += '<th scope="col" style="' + thBase + '">' +
+          '<button type="button" data-sort="' + col[0] + '" ' +
+          'style="padding:0;border:0;background:transparent;' +
+          'font:inherit;color:inherit;cursor:pointer;">' +
+          col[1] + '</button></th>';
+      });
+
+      html += '</tr></thead><tbody></tbody></table></div>' +
+        '<div style="display:flex;gap:15px;flex-wrap:wrap;' +
+        'font-size:10px;color:#697981;margin-top:9px;">' +
+        '<span>Heat intensity represents recorded minutes.</span>' +
+        '<span>Shift reference: 660 min</span>' +
+        '<span>' + LBL_CLICK + '</span></div>';
+
+      host.innerHTML = html;
+
+      const wrapper = host.querySelector(".oee-heatmap-v1");
+      const tbody = wrapper.querySelector("tbody");
+      const original = rows.map(function (r, index) {
+        return { r: r, originalIndex: index };
+      });
+
+      let sortKey = "sr";
+      let descending = false;
+
+      function dataFor(item, key) {
+        const r = item.r;
+        const used = Math.max(0, Number(r.minutes) || 0);
+        const remaining = Math.max(0, 660 - used);
+        const ar = Math.min(
+          remaining, Math.max(0, Number(r.ar_loss_min) || 0)
+        );
+        const gap = Math.max(0, remaining - ar);
+
+        if (key === "sr") { return item.originalIndex; }
+        if (key === "machine") { return r.machine || ""; }
+        if (key === "model") { return r.machine_name || ""; }
+        if (key === "zone") { return r.zone || ""; }
+        if (key === "used" || key === "worked") { return used; }
+        if (key === "ar") { return ar; }
+        if (key === "gap") { return gap; }
+        if (key === "pct") { return used / 660 * 100; }
+        return "";
+      }
+
+      function renderRows() {
+        const ordered = original.slice().sort(function (a, b) {
+          const av = dataFor(a, sortKey);
+          const bv = dataFor(b, sortKey);
+          let result;
+
+          if (typeof av === "number" && typeof bv === "number") {
+            result = av - bv;
+          } else {
+            result = String(av).localeCompare(
+              String(bv), undefined, { numeric: true }
+            );
+          }
+
+          if (result === 0) {
+            result = a.originalIndex - b.originalIndex;
+          }
+          return descending ? -result : result;
+        });
+
+        let body = "";
+
+        ordered.forEach(function (item, index) {
+          const r = item.r;
+          const used = Math.max(0, Number(r.minutes) || 0);
+          const remaining = Math.max(0, 660 - used);
+          const ar = Math.min(
+            remaining, Math.max(0, Number(r.ar_loss_min) || 0)
+          );
+          const gap = Math.max(0, remaining - ar);
+          const pct = used / 660 * 100;
+          const idle = used === 0 &&
+            Number(r.ar_loss_min || 0) === 0;
+          const rowShade = index % 2 ? "#fafcfc" : "#ffffff";
+
+          body += '<tr data-index="' + item.originalIndex +
+            '" tabindex="0" role="button" ' +
+            'aria-label="Open analysis for ' +
+            scEsc(r.machine) + '" style="cursor:pointer;' +
+            'background:' + rowShade + ';">';
+
+          function td(content, extraStyle) {
+            return '<td style="' + cellBase +
+              (extraStyle || "") + '">' + content + '</td>';
+          }
+
+          body += td(String(item.originalIndex + 1),
+            "color:#536672;font-weight:700;");
+          body += td('<strong>' + scEsc(r.machine) + '</strong>',
+            "color:#1e3038;font-size:16px;font-weight:800;");
+          body += td(scEsc(r.machine_name || "-"),
+            "color:#334b55;font-size:15px;font-weight:700;");
+          body += td(scEsc(r.zone || "-"), "color:#334b55;font-size:15px;font-weight:700;");
+          body += td(
+            idle ? "-" : used.toFixed(0),
+            "text-align:center;font-size:17px;font-weight:800;" +
+            heatStyle(used, 660, colors.used)
+          );
+          body += td(
+            ar > 0 ? ar.toFixed(0) : "-",
+            "text-align:center;font-size:17px;font-weight:800;" +
+            heatStyle(ar, 660, colors.ar)
+          );
+          body += td(
+            gap > 0 ? gap.toFixed(0) : "-",
+            "text-align:center;font-size:17px;font-weight:800;" +
+            heatStyle(gap, 660, colors.gap)
+          );
+          body += td(
+            used > 0 ? scHrs(used) : "-",
+            "text-align:center;font-size:16px;font-weight:800;color:#25333b;"
+          );
+          body += td(
+            idle ? "-" : pct.toFixed(1) + "%",
+            "text-align:center;font-size:17px;font-weight:800;" +
+            heatStyle(used, 660, colors.used)
+          );
+          body += "</tr>";
+        });
+
+        tbody.innerHTML = body;
+      }
+
+      wrapper.querySelectorAll("[data-sort]")
+        .forEach(function (button) {
+          button.addEventListener("click", function () {
+            const key = button.getAttribute("data-sort");
+            if (key === sortKey) {
+              descending = !descending;
+            } else {
+              sortKey = key;
+              descending = false;
+            }
+            renderRows();
+          });
+        });
+
+      function openHeatRow(row) {
+        if (!row) { return; }
+        const index = Number(row.getAttribute("data-index"));
+        if (!Number.isInteger(index) || !rows[index]) { return; }
+        showShiftDonutV1(rows[index], title);
+      }
+
+      tbody.addEventListener("click", function (event) {
+        openHeatRow(event.target.closest("tr[data-index]"));
+      });
+
+      tbody.addEventListener("keydown", function (event) {
+        if (event.key !== "Enter" && event.key !== " ") {
+          return;
+        }
+        const row = event.target.closest("tr[data-index]");
+        if (!row) { return; }
+        event.preventDefault();
+        openHeatRow(row);
+      });
+
+      renderRows();
+    }
+
+    // OEE_SHIFT_BAR_LEGACY_BACKUP_V1
+    // Kept temporarily for rollback during heatmap testing.
+    function drawShiftBarLegacyV1(hostId, subId, rows, title) {
+      const host = document.getElementById(hostId);
+      if (!host) { return; }
+
+      const worked = rows.filter(function (r) {
+        return r.minutes > 0;
+      });
+
+      const sub = document.getElementById(subId);
+
+      if (sub) {
+        const totalMin = worked.reduce(function (s, r) {
+          return s + r.minutes;
+        }, 0);
+
+        sub.textContent = worked.length
+          + " of " + rows.length + " machines worked, "
+          + scHrs(totalMin) + " total";
+      }
+
+      if (!rows.length) {
+        host.innerHTML =
+          '<div style="padding:30px;text-align:center;'
+          + 'color:#8d97a1;font-size:12px;">No machines.</div>';
+        return;
+      }
+
+      let peak = 660;
+      rows.forEach(function (r) {
+        if (r.minutes > peak) { peak = r.minutes; }
+      });
+
+      const step = peak <= 660 ? 120 : (peak <= 1800 ? 300 : 600);
+      const scale = Math.ceil(peak / step) * step;
+
+      const ticks = [];
+      for (let t = 0; t <= scale; t += step) { ticks.push(t); }
+
+      const L = "flex:0 0 150px;width:150px;padding-right:10px;"
+        + "white-space:nowrap;overflow:hidden;"
+        + "text-overflow:ellipsis;font-size:11px;";
+
+      const V = "flex:0 0 86px;width:86px;text-align:right;"
+        + "font-size:11px;font-weight:600;color:#1f272e;"
+        + "font-variant-numeric:tabular-nums;";
+
+      let h = '<div style="padding:4px 2px 0 0;">';
+
+      h += '<div style="display:flex;align-items:center;'
+        + 'margin-bottom:8px;color:#8d97a1;font-size:10px;">'
+        + '<div style="' + L + 'font-weight:700;">MACHINE</div>'
+        + '<div style="position:relative;flex:1 1 auto;height:12px;">';
+
+      ticks.forEach(function (t) {
+        h += '<span style="position:absolute;top:0;left:'
+          + ((t / scale) * 100).toFixed(2)
+          + '%;transform:translateX(-50%);white-space:nowrap;">'
+          + Math.round(t / 60) + "h</span>";
+      });
+
+      h += "</div>"
+        + '<div style="' + V + 'font-weight:700;color:#8d97a1;">'
+        + "WORKED</div></div>";
+
+      rows.forEach(function (r) {
+        const w = Math.max(0, Math.min(100, (r.minutes / scale) * 100));
+        const over = r.minutes > 660;
+        const color = r.minutes === 0
+          ? "#e8edf1"
+          : (over ? "#1baf7a" : "#2a78d6");
+
+        const tip = r.machine + "  " + scHrs(r.minutes)
+          + (r.opText ? ("  " + r.opText) : "  no operator");
+
+        // OEE_SHIFT_MOTION_ROW_V1
+        h += '<div class="oee-shift-motion-row-v1" '
+          + 'style="display:flex;align-items:center;'
+          + 'margin-bottom:5px;border-radius:4px;'
+          + 'transition:background-color 180ms ease;">';
+
+        h += '<div style="' + L + '">'
+          + '<strong style="color:#1f272e;">'
+          + scEsc(r.machine) + "</strong>"
+          + '<span style="color:#a9b4bd;margin-left:5px;">'
+          + scEsc(r.machine_name) + "</span></div>";
+
+        h += '<div style="position:relative;flex:1 1 auto;'
+          + 'height:20px;background:#f2f5f7;border-radius:4px;'
+          + 'overflow:hidden;">';
+
+        ticks.forEach(function (t) {
+          if (t === 0) { return; }
+          h += '<span style="position:absolute;top:0;bottom:0;'
+            + 'width:1px;background:#e2e6ea;left:'
+            + ((t / scale) * 100).toFixed(2) + '%;"></span>';
+        });
+
+        // OEE_SHIFT_INLINE_MINUTES_V1
+        // OEE_SHIFT_LOSS_SEGMENTS_V1
+        const remaining = Math.max(0, 660 - r.minutes);
+        const arRecorded = Math.max(0, Number(r.ar_loss_min) || 0);
+        const prRecorded = Math.max(0, Number(r.pr_loss_min) || 0);
+        const arShown = Math.min(remaining, arRecorded);
+        const unaccounted = Math.max(0, remaining - arShown);
+        const remainingPct = (remaining / scale) * 100;
+        const arPct = (arShown / scale) * 100;
+        const unaccountedPct = (unaccounted / scale) * 100;
+        const usedLabel = scHrs(r.minutes)
+          + " (" + r.minutes + " min)";
+        const detail = r.machine
+          + "\nShift capacity: 660 min"
+          + "\nOperator: " + (r.opText || "Not recorded")
+          + "\nUsed: " + usedLabel
+          + "\nRecorded AR losses: " + arRecorded.toFixed(1) + " min"
+          + "\nRecorded PR losses: " + prRecorded.toFixed(1) + " min"
+          + "\nUnaccounted within shift: "
+          + unaccounted.toFixed(1) + " min"
+          + "\nRemaining capacity: " + remaining + " min";
+
+        h += '<span title="' + scEsc(detail) + '" '
+          + 'style="position:absolute;top:0;left:0;height:20px;'
+          + 'border-radius:4px;background:' + color + ';width:'
+          + w.toFixed(2) + '%;"></span>';
+
+        // OEE_SHIFT_LOSS_BAR_RENDER_V1
+        if (arShown > 0) {
+          h += '<span title="' + scEsc(detail) + '" '
+            + 'style="position:absolute;top:0;left:'
+            + w.toFixed(2) + '%;width:'
+            + arPct.toFixed(2) + '%;height:20px;'
+            + 'background:#eb6834;color:#ffffff;'
+            + 'line-height:20px;text-align:center;'
+            + 'font-size:10px;font-weight:700;'
+            + 'white-space:nowrap;overflow:hidden;">'
+            + ""
+            + "</span>";
+        }
+
+        if (unaccounted > 0) {
+          h += '<span title="' + scEsc(detail) + '" '
+            + 'style="position:absolute;top:0;left:'
+            + (w + arPct).toFixed(2) + '%;width:'
+            + unaccountedPct.toFixed(2) + '%;height:20px;'
+            + 'line-height:20px;text-align:center;'
+            + 'font-size:10px;font-weight:700;color:#525f6b;'
+            + 'white-space:nowrap;overflow:hidden;">'
+            + ""
+            + "</span>";
+        }
+
+        h += '<span style="position:absolute;top:-2px;bottom:-2px;'
+          + 'width:0;border-left:2px dashed #52514e;left:'
+          + ((660 / scale) * 100).toFixed(2) + '%;'
+          + 'pointer-events:none;"></span>';
+
+        h += "</div>";
+
+        h += '<div style="' + V + '">'
+          + (r.minutes ? usedLabel : "-") + "</div>";
+
+        h += "</div>";
+      });
+
+      h += '<div style="margin-top:10px;color:#8d97a1;'
+        + 'font-size:10px;">Dashed line is one 660 minute shift. '
+        + 'Blue is within a shift, green is more than one shift '
+        + 'of work in the selected range.</div>';
+
+      h += "</div>";
+
+      host.innerHTML = h;
+
+      // OEE_SHIFT_MOTION_ANIMATION_V1
+      // Presentation only. Does not modify chart data.
+      const motionRows = Array.from(
+        host.querySelectorAll(".oee-shift-motion-row-v1")
+      );
+
+      const reduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)"
+      ).matches;
+
+      motionRows.forEach(function (row, index) {
+        // OEE_SHIFT_DONUT_ROW_CLICK_V1
+        row.style.cursor = "pointer";
+        row.setAttribute("tabindex", "0");
+        row.setAttribute("role", "button");
+        row.setAttribute(
+          "aria-label",
+          "Open time analysis for " + rows[index].machine
+        );
+        row.addEventListener("click", function () {
+          showShiftDonutV1(rows[index], title);
+        });
+        row.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            showShiftDonutV1(rows[index], title);
+          }
+        });
+
+        // OEE_SHIFT_BAR_STYLE_V2
+        const segments = Array.from(
+          row.querySelectorAll("span[title]")
+        );
+
+        // OEE_SHIFT_REFERENCE_PALETTE_V6
+        // Teal, Sage Green and Kraft.
+        const palette = [
+          {
+            bg: "#2E7D75",
+            shadow: "none",
+            text: "#ffffff",
+            extra: ""
+          },
+          {
+            bg: "#6C9A82",
+            shadow: "none",
+            text: "#ffffff",
+            extra: ""
+          },
+          {
+            bg: "#A37859",
+            shadow: "none",
+            text: "#ffffff",
+            extra: ""
+          }
+        ];
+
+        row.style.transition =
+          "background-color 200ms ease," +
+          "opacity 220ms ease,transform 220ms ease";
+
+        segments.forEach(function (segment, segmentIndex) {
+          const p = palette[
+            Math.min(segmentIndex, palette.length - 1)
+          ];
+
+          segment.style.background = p.bg;
+          segment.style.boxShadow = p.shadow;
+          segment.style.borderRadius = "5px";
+          segment.style.color = p.text;
+          if (p.extra) {
+            segment.style.cssText += p.extra;
+          }
+        });
+
+        // OEE_SHIFT_TOOLTIP_COMPACT_V2
+        // One reusable, stationary tooltip for each shift chart.
+        const tipId = "oee-shift-tooltip-" + hostId;
+        let floatingTip = document.getElementById(tipId);
+
+        if (!floatingTip) {
+          floatingTip = document.createElement("div");
+          floatingTip.id = tipId;
+          floatingTip.style.cssText =
+            "position:fixed;z-index:11000;display:none;" +
+            "width:245px;max-width:calc(100vw - 16px);" +
+            "padding:12px 13px;box-sizing:border-box;" +
+            "background:#ffffff;color:#20262d;" +
+            "border:1px solid #e1e6ea;border-radius:9px;" +
+            "box-shadow:0 7px 24px rgba(20,40,45,.12);" +
+            "pointer-events:none;font:inherit;" +
+            "font-size:11px;opacity:0;" +
+            "transition:opacity 150ms ease;";
+          document.body.appendChild(floatingTip);
+
+          const dismiss = function () {
+            floatingTip.style.display = "none";
+            floatingTip.style.opacity = "0";
+          };
+          window.addEventListener("scroll", dismiss, true);
+          window.addEventListener("resize", dismiss);
+        }
+
+        // Reset any old tooltip on chart refresh.
+        floatingTip.style.display = "none";
+        floatingTip.style.opacity = "0";
+
+        const currentRow = rows[index];
+        const usedMin = Math.max(0, Number(currentRow.minutes) || 0);
+        const arMin = Math.max(0, Number(currentRow.ar_loss_min) || 0);
+        const prMin = Math.max(0, Number(currentRow.pr_loss_min) || 0);
+        const remainingMin = Math.max(0, 660 - usedMin);
+        const arDisplayed = Math.min(remainingMin, arMin);
+        const gapMin = Math.max(0, remainingMin - arDisplayed);
+
+        function compactLine(label, value, color) {
+          return '<div style="display:flex;align-items:center;' +
+            'justify-content:space-between;gap:10px;' +
+            'padding:4px 0;">' +
+            '<span style="display:flex;align-items:center;' +
+            'gap:7px;color:#56616c;">' +
+            '<i style="width:8px;height:8px;flex:none;' +
+            'border-radius:50%;background:' + color +
+            ';"></i>' + label + '</span>' +
+            '<strong style="color:#20262d;font-size:11px;' +
+            'font-variant-numeric:tabular-nums;">' +
+            value.toFixed(1) + ' min</strong></div>';
+        }
+
+        const tooltipHtml =
+          '<div style="display:flex;align-items:center;' +
+          'justify-content:space-between;gap:8px;">' +
+          '<strong style="font-size:12px;color:#20262d;">' +
+          scEsc(currentRow.machine) + '</strong>' +
+          '<span style="font-size:9px;color:#89949e;">' +
+          '660 min</span></div>' +
+          '<div style="font-size:10px;color:#89949e;' +
+          'margin:2px 0 9px;">' + scEsc(title) + '</div>' +
+          '<div style="height:1px;background:#edf0f2;' +
+          'margin-bottom:6px;"></div>' +
+          compactLine("Utilized", usedMin, "#2E7D75") +
+          compactLine("AR Loss", arMin, "#6C9A82") +
+          compactLine("Unaccounted", gapMin, "#A37859") +
+          '<div style="border-top:1px solid #edf0f2;' +
+          'margin:6px 0 5px;"></div>' +
+          '<div style="display:flex;justify-content:space-between;' +
+          'color:#89949e;font-size:10px;">' +
+          '<span>PR Loss</span><strong style="color:#56616c;">' +
+          prMin.toFixed(1) + ' min</strong></div>' +
+          '<div style="text-align:center;font-size:9px;' +
+          'color:#89949e;margin-top:10px;">' +
+          'Click to view machine analysis</div>';
+
+        function hideShiftTipV2() {
+          floatingTip.style.display = "none";
+          floatingTip.style.opacity = "0";
+        }
+
+        function showShiftTipV2(segment) {
+          if (document.getElementById("oee-shift-donut-v1")) {
+            hideShiftTipV2();
+            return;
+          }
+
+          floatingTip.innerHTML = tooltipHtml;
+          floatingTip.style.display = "block";
+          floatingTip.style.opacity = "0";
+
+          const barRect = segment.getBoundingClientRect();
+          const tipRect = floatingTip.getBoundingClientRect();
+          const gap = 9;
+
+          const left = Math.max(8, Math.min(
+            barRect.left + barRect.width / 2 - tipRect.width / 2,
+            window.innerWidth - tipRect.width - 8
+          ));
+
+          let top = barRect.top - tipRect.height - gap;
+
+          if (top < 8) {
+            top = barRect.bottom + gap;
+          }
+          if (top + tipRect.height > window.innerHeight - 8) {
+            top = Math.max(
+              8, window.innerHeight - tipRect.height - 8
+            );
+          }
+
+          floatingTip.style.left = left + "px";
+          floatingTip.style.top = top + "px";
+
+          if (window.matchMedia(
+            "(prefers-reduced-motion: reduce)"
+          ).matches) {
+            floatingTip.style.opacity = "1";
+          } else {
+            requestAnimationFrame(function () {
+              if (floatingTip.style.display === "block") {
+                floatingTip.style.opacity = "1";
+              }
+            });
+          }
+        }
+
+        segments.forEach(function (segment) {
+          segment.removeAttribute("title");
+
+          segment.addEventListener("mouseenter", function () {
+            showShiftTipV2(segment);
+          });
+
+          segment.addEventListener("mouseleave", hideShiftTipV2);
+        });
+
+        row.addEventListener("mouseleave", hideShiftTipV2);
+        row.addEventListener("click", hideShiftTipV2);
+        row.addEventListener("focusout", hideShiftTipV2);
+        if (reduceMotion) { return; }
+
+        const delay = Math.min(index * 42, 900);
+
+        row.animate(
+          [
+            { opacity: 0.35, transform: "translateY(7px)" },
+            { opacity: 1, transform: "translateY(0)" }
+          ],
+          {
+            duration: 520,
+            delay: delay,
+            easing: "cubic-bezier(0.215,0.61,0.355,1)"
+          }
+        );
+
+        segments.forEach(function (segment, segmentIndex) {
+          segment.style.transformOrigin = "left center";
+
+          segment.animate(
+            [
+              {
+                transform: "scaleX(0)",
+                opacity: 0.12,
+                filter: "saturate(.82)"
+              },
+              {
+                transform: "scaleX(1)",
+                opacity: 1,
+                filter: "saturate(1)"
+              }
+            ],
+            {
+              duration: 960,
+              delay: delay + 140 + segmentIndex * 110,
+              easing: "cubic-bezier(0.215,0.61,0.355,1)",
+              fill: "both"
+            }
+          );
+        });
+      });
+
+      return;
+    }
+
+    function drawShiftChartOldV1(hostId, subId, rows, title) {
+      clearContainer(hostId);
+
+      const worked = rows.filter(function (r) {
+        return r.minutes > 0;
+      });
+
+      const sub = document.getElementById(subId);
+
+      if (sub) {
+        const totalMin = worked.reduce(function (s, r) {
+          return s + r.minutes;
+        }, 0);
+
+        sub.textContent = worked.length
+          + " of " + rows.length + " machines worked, "
+          + Math.round(totalMin / 60) + " hours total";
+      }
+
+      if (!rows.length) {
+        document.getElementById(hostId).innerHTML =
+          '<div class="od-empty">No machines.</div>';
+        return;
+      }
+
+      charts[hostId] = new frappe.Chart("#" + hostId, {
+        animate: 0,
+        type: "bar",
+        height: 330,
+        colors: [PAL.blue],
+        barOptions: { spaceRatio: 0.3 },
+        axisOptions: { xAxisMode: "tick", yAxisMode: "tick" },
+        data: {
+          labels: rows.map(function (r) { return r.machine; }),
+          datasets: [
+            {
+              name: title,
+              values: rows.map(function (r) {
+                return r.minutes;
+              })
+            }
+          ],
+          yMarkers: [
+            {
+              label: "Shift 660 min",
+              value: 660,
+              options: { labelPos: "left" }
+            }
+          ]
+        },
+        tooltipOptions: {
+          formatTooltipY: function (v) {
+            return fmt(v, 0) + " min";
+          }
+        }
+      });
+
+      afterFrappe(hostId);
+    }
+
+    function scHrs(m) {
+      const t = Number(m) || 0;
+      const h = Math.floor(t / 60);
+      const r = Math.round(t % 60);
+      return h + "h " + (r < 10 ? "0" : "") + r + "m";
+    }
+
+    function scEsc(s) {
+      return String(s === null || s === undefined ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    // OEE_SHIFT_HEATMAP_TOGGLE_LOGIC_V1
+    let oeeActiveShiftV1 = "day";
+
+    function setOeeActiveShiftV1(shift) {
+      oeeActiveShiftV1 = shift === "night" ? "night" : "day";
+
+      const dayPanel = document.getElementById("oee-day-panel-v1");
+      const nightPanel = document.getElementById("oee-night-panel-v1");
+      const toggle = document.getElementById("oee-shift-toggle-v1");
+
+      if (dayPanel) {
+        dayPanel.style.display =
+          oeeActiveShiftV1 === "day" ? "" : "none";
+      }
+      if (nightPanel) {
+        nightPanel.style.display =
+          oeeActiveShiftV1 === "night" ? "" : "none";
+      }
+
+      if (!toggle) { return; }
+
+      toggle.querySelectorAll("button[data-shift]")
+        .forEach(function (button) {
+          const active =
+            button.getAttribute("data-shift") === oeeActiveShiftV1;
+
+          button.setAttribute("aria-pressed", active ? "true" : "false");
+          button.style.background =
+            active ? "#2E7D75" : "transparent";
+          button.style.color =
+            active ? "#ffffff" : "#596b65";
+          button.style.boxShadow =
+            active ? "0 2px 7px rgba(46,125,117,.14)" : "none";
+        });
+    }
+
+    function initOeeShiftToggleV1() {
+      const toggle = document.getElementById("oee-shift-toggle-v1");
+      if (!toggle) { return; }
+
+      if (toggle.dataset.initialized !== "1") {
+        toggle.dataset.initialized = "1";
+
+        toggle.addEventListener("click", function (event) {
+          const button = event.target.closest("button[data-shift]");
+          if (!button || !toggle.contains(button)) { return; }
+
+          setOeeActiveShiftV1(
+            button.getAttribute("data-shift")
+          );
+        });
+      }
+
+      setOeeActiveShiftV1(oeeActiveShiftV1);
+    }
+
+    // OEE_HEAT_OPERATOR_VIEW_V1
+    var OEE_HEAT_VIEW_V1 = "machine";
+    var OEE_HEAT_MP_V1 = null;
+
+    function opShiftRowsV1(mp, shiftName) {
+      var map = {};
+      ((mp && mp.machines) || []).forEach(function (m) {
+        (m.stints || []).forEach(function (s) {
+          if (String(s.shift || "").trim() !== shiftName) { return; }
+          var op = String(s.operator || "").replace(/\s+/g, " ").trim() || "Unknown";
+          var e = map[op];
+          if (!e) { e = map[op] = { minutes: 0, ar: 0, pr: 0, machines: {}, zones: {} }; }
+          var tmin = Number(s.time_min) || 0;
+          e.minutes += tmin;
+          e.ar += Number(s.ar_loss_min) || 0;
+          e.pr += Number(s.pr_loss_min) || 0;
+          if (m.machine_no) { e.machines[m.machine_no] = (e.machines[m.machine_no] || 0) + tmin; }
+          if (m.zone) { e.zones[m.zone] = 1; }
+        });
+      });
+      return Object.keys(map).sort().map(function (op) {
+        var e = map[op];
+        var mList = Object.keys(e.machines).sort();
+        return {
+          machine: op,
+          machine_name: mList.join(", "),
+          zone: Object.keys(e.zones).sort().join(", "),
+          minutes: Math.round(e.minutes),
+          ar_loss_min: Math.max(0, e.ar),
+          pr_loss_min: Math.max(0, e.pr),
+          ops: e.machines,
+          opText: mList.join(", ")
+        };
+      });
+    }
+
+    function drawHeatViewV1() {
+      var mp = OEE_HEAT_MP_V1;
+      var isOp = OEE_HEAT_VIEW_V1 === "operator";
+      var opt = isOp ? {
+        noun: "operators",
+        idLabel: "Operator",
+        nameLabel: "Machines Used",
+        emptyText: "No operators for this selection.",
+        clickText: "Click an operator to open analysis."
+      } : {};
+      drawShiftChartV1("sc-day", "sc-day-sub",
+        isOp ? opShiftRowsV1(mp, "Shift 1") : shiftRowsV1(mp, "Shift 1"),
+        "Shift 1", opt);
+      drawShiftChartV1("sc-night", "sc-night-sub",
+        isOp ? opShiftRowsV1(mp, "Shift 2") : shiftRowsV1(mp, "Shift 2"),
+        "Shift 2", opt);
+    }
+
+    function initOeeHeatViewToggleV1() {
+      var box = document.getElementById("oee-heat-view-v1");
+      if (!box || box.getAttribute("data-bound-v1") === "1") { return; }
+      box.setAttribute("data-bound-v1", "1");
+      box.querySelectorAll("button[data-view]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          OEE_HEAT_VIEW_V1 = this.getAttribute("data-view");
+          box.querySelectorAll("button[data-view]").forEach(function (x) {
+            var on = x.getAttribute("data-view") === OEE_HEAT_VIEW_V1;
+            x.setAttribute("aria-pressed", on ? "true" : "false");
+            x.style.background = on ? "#2E7D75" : "transparent";
+            x.style.color = on ? "#ffffff" : "#596b65";
+          });
+          drawHeatViewV1();
+        });
+      });
+    }
+
+    function renderShiftChartsV1(mp) {
+      OEE_HEAT_MP_V1 = mp;
+      drawHeatViewV1();
+      initOeeShiftToggleV1();
+      initOeeHeatViewToggleV1();
+    }
+
+    function renderOpPerformance(data) {
+      if (!data) return;
+      var ops = data.operators || [];
+      var totalEntries = 0;
+      ops.forEach(function (o) { totalEntries += o.entries; });
+      ERP.$("#opf-entries").textContent = totalEntries.toLocaleString();
+      ERP.$("#opf-used").innerHTML =
+        fmt(data.used_minutes, 0) + '<span class="u">min</span>';
+      ERP.$("#opf-rem").innerHTML =
+        fmt(data.remaining_minutes, 0) + '<span class="u">min</span>';
+
+      // Collect unique shifts for grouped bar chart
+      var shiftSet = {};
+      ops.forEach(function (o) {
+        (o.jobs || []).forEach(function (j) {
+          shiftSet[j.shift || "Unknown"] = true;
+        });
+      });
+      var shifts = Object.keys(shiftSet).sort();
+
+      // Per-operator per-shift time totals
+      var opShiftTime = {};
+      ops.forEach(function (o) {
+        var m = {};
+        shifts.forEach(function (s) { m[s] = 0; });
+        (o.jobs || []).forEach(function (j) {
+          var s = j.shift || "Unknown";
+          m[s] = (m[s] || 0) + (j.time_min || 0);
+        });
+        opShiftTime[o.operator] = m;
+      });
+
+      clearContainer("ch-op-perf");
+      if (!ops.length) {
+        document.getElementById("ch-op-perf").innerHTML =
+          '<div class="od-empty">No operator data.</div>';
+      } else {
+        var shiftColors = [PAL.blue, PAL.amber, PAL.green, PAL.purple, PAL.red, PAL.teal];
+        var datasets = shifts.map(function (s, idx) {
+          return {
+            name: s,
+            values: ops.map(function (o) {
+              return Math.round((opShiftTime[o.operator][s] || 0) * 10) / 10;
+            }),
+          };
+        });
+        charts.opPerf = new frappe.Chart("#ch-op-perf", {
+          animate: 0,
+          type: "bar",
+          height: 300,
+          colors: shifts.map(function (_, i) { return shiftColors[i % shiftColors.length]; }),
+          barOptions: { spaceRatio: 0.4 },
+          axisOptions: { xAxisMode: "tick" },
+          data: {
+            labels: ops.map(function (r) { return r.operator; }),
+            datasets: datasets,
+          },
+          tooltipOptions: {
+            formatTooltipY: function (v) { return fmt(v, 1) + " min"; },
+          },
+        });
+        afterFrappe("ch-op-perf");
+      }
+
+      // OEE_OPPERF_OPERATOR_FIRST_V1
+      // The operator table is rendered by renderOpTableV1 now.
+      // The legacy block below targets markup that no longer
+      // exists, so it stops here.
+      return;
+
+      // Detail table: operator summary rows with machine+shift sub-rows
+      var html =
+        '<table class="od-mini"><thead><tr><th>#</th><th>Operator</th>' +
+        '<th class="num">Entries</th><th class="num">Time Used</th>' +
+        '<th class="num">% Plan</th><th class="num">OK</th>' +
+        '<th class="num">Rej</th></tr></thead><tbody>';
+      ops.forEach(function (r, i) {
+        var rid = "opf-jr-" + i;
+        html +=
+          '<tr data-opf-toggle="' + rid + '" style="cursor:pointer;">' +
+          "<td>" + (i + 1) + "</td>" +
+          "<td><i class='fa fa-caret-right' style='margin-right:4px;'></i>" +
+          (r.operator || "-") + "</td>" +
+          '<td class="num">' + r.entries + "</td>" +
+          '<td class="num">' + fmt(r.time_used_min, 1) + " min</td>" +
+          '<td class="num">' + fmt(r.pct_of_planned, 1) + "%</td>" +
+          '<td class="num">' + (r.ok_qty || 0).toLocaleString() + "</td>" +
+          '<td class="num">' + (r.reject_qty || 0).toLocaleString() + "</td></tr>";
+        // Group jobs by machine + shift
+        var grpMap = {};
+        (r.jobs || []).forEach(function (j) {
+          var key = (j.machine || "-") + "||" + (j.shift || "-");
+          if (!grpMap[key])
+            grpMap[key] = { machine: j.machine || "-", shift: j.shift || "-",
+                            cnt: 0, time: 0, run: 0, ok: 0 };
+          var g = grpMap[key];
+          g.cnt += 1;
+          g.time += (j.time_min || 0);
+          g.run += (j.run_min || 0);
+          g.ok += (j.ok_qty || 0);
+        });
+        var groups = Object.keys(grpMap).map(function (k) { return grpMap[k]; });
+        groups.sort(function (a, b) { return b.time - a.time; });
+
+        html +=
+          '<tr id="' + rid + '" style="display:none;"><td colspan="7" style="padding:0;">' +
+          '<table class="od-mini" style="margin:4px 0 4px 24px;background:var(--ac-soft);border-radius:4px;">' +
+          "<thead><tr><th>Machine</th><th>Shift</th>" +
+          '<th class="num">Entries</th><th class="num">Time Used</th>' +
+          '<th class="num">Run Time</th><th class="num">OK</th></tr></thead><tbody>';
+        groups.forEach(function (g) {
+          html +=
+            "<tr><td>" + g.machine + "</td>" +
+            "<td>" + g.shift + "</td>" +
+            '<td class="num">' + g.cnt + "</td>" +
+            '<td class="num">' + fmt(g.time, 1) + " min</td>" +
+            '<td class="num">' + fmt(g.run, 1) + " min</td>" +
+            '<td class="num">' + g.ok + "</td></tr>";
+        });
+        if (!groups.length)
+          html +=
+            '<tr><td colspan="6" style="color:#8d97a1;text-align:center;">No jobs.</td></tr>';
+        html += "</tbody></table></td></tr>";
+      });
+      if (!ops.length)
+        html +=
+          '<tr><td colspan="7" style="color:#8d97a1;text-align:center;">No operator data.</td></tr>';
+      html += "</tbody></table>";
+      ERP.$("#opf-detail").innerHTML = html;
+      document.querySelectorAll("[data-opf-toggle]").forEach(function (tr) {
+        tr.addEventListener("click", function () {
+          var el = document.getElementById(this.getAttribute("data-opf-toggle"));
+          if (el) el.style.display = el.style.display === "none" ? "" : "none";
+        });
+      });
+    }
+
+    function renderOperators(rows) {
+      var html =
+        '<table class="od-mini"><thead><tr><th>#</th><th>Operator</th><th class="num">Sessions</th><th class="num">Avg OEE</th></tr></thead><tbody>';
+      rows.forEach(function (r, i) {
+        html +=
+          "<tr><td>" +
+          (i + 1) +
+          "</td><td>" +
+          r.operator +
+          '</td><td class="num">' +
+          r.sessions +
+          '</td><td class="num">' +
+          fmt(r.avg_oee) +
+          "%</td></tr>";
+      });
+      if (!rows.length)
+        html +=
+          '<tr><td colspan="4" style="color:#8d97a1; text-align:center;">No operator data.</td></tr>';
+      html += "</tbody></table>";
+      ERP.$("#op-tbl").innerHTML = html;
+    }
+
+    function renderZones(rows) {
+      var html =
+        '<table class="od-mini"><thead><tr><th>Zone</th><th class="num">Sessions</th><th class="num">Avg OEE</th><th class="num">Losses</th></tr></thead><tbody>';
+      rows.forEach(function (r) {
+        html +=
+          "<tr><td>" +
+          (r.zone || "-") +
+          '</td><td class="num">' +
+          r.sessions +
+          '</td><td class="num">' +
+          fmt(r.avg_oee) +
+          '%</td><td class="num">' +
+          fmt(r.loss_min, 0) +
+          " min</td></tr>";
+      });
+      if (!rows.length)
+        html +=
+          '<tr><td colspan="4" style="color:#8d97a1; text-align:center;">No zone data.</td></tr>';
+      html += "</tbody></table>";
+      ERP.$("#zn-tbl").innerHTML = html;
+    }
+
+    load();
+  })();
+</script>
+
+<script>
+/* OEE_DASH_SETTLE_PANEL_V2  settle unaccounted minutes from the dashboard drawer */
+(function () {
+  var API = "/api/oee/settlement";
+  function sEsc(v) {
+    v = String(v == null ? "" : v);
+    return v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function hm(m) {
+    m = Math.max(0, Math.round(Number(m) || 0));
+    return Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
+  }
+  function setUnaccTile(summary, mins) {
+    var el = summary.querySelector("#oee-unacc-val-v1");
+    if (el) {
+      el.innerHTML = String(Math.max(0, Math.round(mins))) +
+        '<small style="font-size:10px;font-weight:500;"> min</small>';
+    }
+  }
+  function odsUpdateDonut(r, mo, serverSettled) {
+    try {
+      var ov = document.getElementById("oee-shift-donut-v1");
+      if (!ov || !ov.__odsRedrawDonut) { return; }
+      var used0 = Math.max(0, Number(r && r.minutes) || 0);
+      var remaining = Math.max(0, 660 - used0);
+      var arShown = Math.min(remaining, Math.max(0, Number(r && r.ar_loss_min) || 0));
+      var origUnacc = Math.max(0, remaining - arShown);
+      var unaccNow = Math.max(0, Number(mo.unaccounted) || 0);
+      var settled = Math.max(0, Number(serverSettled) || 0);
+      var denom = settled + unaccNow;
+      var frac = denom > 0 ? settled / denom : 0;
+      var settledSlice = origUnacc * frac;
+      var unaccSlice = Math.max(0, origUnacc - settledSlice);
+      var parts = [
+        { name: "Utilized Time", value: used0, color: "#2E7D75" },
+        { name: "Recorded AR Losses", value: arShown, color: "#6C9A82" },
+        { name: "Settled Losses", value: settledSlice, color: "#C99A2E" },
+        { name: "Unaccounted Time", value: unaccSlice, color: "#A37859" }
+      ];
+      ov.__odsRedrawDonut(parts, Math.max(660, used0));
+    } catch (e) { }
+  }
+
+  window.oeeDashSettleHookV1 = function (r, shiftTitle, summary, heatView) {
+    try {
+      var dw = window.OD_DW || null;
+      if (!dw || !dw.from || String(dw.from) !== String(dw.to)) { return; }
+      if (String(heatView) === "operator") { return; }
+      if (shiftTitle !== "Shift 1" && shiftTitle !== "Shift 2") { return; }
+      var mno = r && r.machine;
+      if (!mno || !summary) { return; }
+      var url = API + "/context?entry_date=" + encodeURIComponent(dw.from) +
+                "&shift=" + encodeURIComponent(shiftTitle);
+      fetch(url).then(function (res) {
+        if (res.status === 403) { return null; }
+        return res.json().catch(function () { return null; });
+      }).then(function (ctx) {
+        if (!ctx || !ctx.success || !ctx.machines) { return; }
+        var mo = null;
+        for (var i = 0; i < ctx.machines.length; i++) {
+          if (String(ctx.machines[i].machine_no) === String(mno)) { mo = ctx.machines[i]; break; }
+        }
+        if (!mo) { return; }
+        renderSettle(ctx, mo, shiftTitle, summary, r);
+      }).catch(function () { });
+    } catch (e) { }
+  };
+
+  function renderSettle(ctx, mo, shiftTitle, summary, r) {
+    setUnaccTile(summary, mo.unaccounted);
+    if ((Number(mo.settled) || 0) > 0) { odsUpdateDonut(r, mo, Number(mo.settled) || 0); }
+    var sec = document.createElement("section");
+    sec.style.cssText = "margin:14px 0 6px;padding:16px;background:#fff;" +
+      "border:1px solid #e9edf5;border-radius:13px;";
+    sec.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">' +
+      '<div><div style="font-size:13px;font-weight:700;color:#253044;">Loss Settlement</div>' +
+      '<div style="font-size:11px;color:#8994a3;margin-top:3px;">Assign unaccounted minutes to losses. OEE is not changed.</div></div>' +
+      '<div id="ods-unacc" style="font-size:18px;font-weight:750;color:#A37859;font-variant-numeric:tabular-nums;">' +
+      hm(mo.unaccounted) + '</div></div>' +
+      '<div id="ods-body" style="margin-top:12px;"></div>';
+    summary.insertAdjacentElement("afterend", sec);
+    var body = sec.querySelector("#ods-body");
+
+    function showButton() {
+      if ((Number(mo.unaccounted) || 0) <= 0) {
+        body.innerHTML = '<div style="padding:10px 12px;background:#eef7f1;color:#166534;' +
+          'border-radius:9px;font-size:12px;font-weight:600;">All time accounted for. Nothing to settle.</div>';
+        return;
+      }
+      body.innerHTML = '<button type="button" id="ods-open" style="cursor:pointer;' +
+        'background:#0e8c7d;color:#fff;border:0;border-radius:9px;padding:9px 14px;' +
+        'font-size:13px;font-weight:650;">Settle ' + hm(mo.unaccounted) + '</button>';
+      body.querySelector("#ods-open").onclick = openPanel;
+    }
+
+    function openPanel() {
+      var lt = ctx.loss_types || [];
+      var ar = lt.filter(function (l) { return String(l.loss_category || "").toUpperCase() !== "PR"; });
+      var pr = lt.filter(function (l) { return String(l.loss_category || "").toUpperCase() === "PR"; });
+      function rows(list) {
+        var h = "";
+        list.forEach(function (l) {
+          var cat = String(l.loss_category || "AR").toUpperCase();
+          h += '<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #f0f2f6;">' +
+            '<span style="font-weight:700;width:34px;font-size:12px;">' + sEsc(l.loss_code) + '</span>' +
+            '<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:5px;' +
+            (cat === "PR" ? "background:#fde8e8;color:#991b1b;" : "background:#e0ecff;color:#1e40af;") + '">' + cat + '</span>' +
+            '<span style="flex:1;min-width:0;font-size:12px;color:#5c6778;overflow:hidden;' +
+            'text-overflow:ellipsis;white-space:nowrap;" title="' + sEsc(l.loss_name) + '">' + sEsc(l.loss_name) + '</span>' +
+            '<input type="number" min="0" step="1" value="0" data-code="' + sEsc(l.loss_code) +
+            '" style="width:66px;text-align:right;font:inherit;border:1.5px solid #dce1ea;border-radius:7px;padding:4px 6px;"></div>';
+        });
+        return h;
+      }
+      body.innerHTML =
+        '<div id="ods-remain" style="display:flex;justify-content:space-between;font-weight:700;' +
+        'font-size:12px;background:#f8fafc;border:1px solid #e9edf5;border-radius:9px;padding:8px 11px;margin-bottom:10px;"></div>' +
+        '<div id="ods-msg" style="display:none;margin-bottom:10px;padding:8px 11px;border-radius:8px;font-size:12px;"></div>' +
+        '<div style="font-size:10px;font-weight:700;letter-spacing:.05em;color:#8994a3;text-transform:uppercase;margin:4px 0 2px;">Availability losses (AR)</div>' +
+        rows(ar) +
+        '<div style="font-size:10px;font-weight:700;letter-spacing:.05em;color:#8994a3;text-transform:uppercase;margin:12px 0 2px;">Performance losses (PR)</div>' +
+        rows(pr) +
+        '<div style="display:flex;gap:8px;margin-top:14px;">' +
+        '<button type="button" id="ods-save" style="cursor:pointer;background:#0e8c7d;color:#fff;border:0;border-radius:9px;padding:9px 14px;font-size:13px;font-weight:650;">Save settlement</button>' +
+        '<button type="button" id="ods-clear" style="cursor:pointer;background:#f2f4f9;color:#596679;border:1px solid #e1e6ee;border-radius:9px;padding:9px 14px;font-size:13px;">Clear</button></div>';
+
+      var inputs = body.querySelectorAll('input[data-code]');
+      var remainEl = body.querySelector("#ods-remain");
+      var saveBtn = body.querySelector("#ods-save");
+      var msg = body.querySelector("#ods-msg");
+      var cap = Number(mo.unaccounted) || 0;
+
+      function recalc() {
+        var sum = 0;
+        inputs.forEach(function (inp) { var v = parseInt(inp.value || "0", 10); if (isNaN(v) || v < 0) v = 0; sum += v; });
+        var rem = cap - sum;
+        remainEl.style.color = rem < 0 ? "#c0392b" : "#253044";
+        remainEl.innerHTML = '<span>Assigned ' + sum + ' / ' + cap + ' min</span><span>Remaining ' + rem + ' min</span>';
+        saveBtn.disabled = (sum <= 0 || rem < 0);
+        saveBtn.style.opacity = saveBtn.disabled ? ".5" : "1";
+        saveBtn.style.cursor = saveBtn.disabled ? "not-allowed" : "pointer";
+      }
+      inputs.forEach(function (inp) { inp.oninput = recalc; });
+      recalc();
+
+      body.querySelector("#ods-clear").onclick = function () {
+        inputs.forEach(function (inp) { inp.value = "0"; }); recalc();
+      };
+
+      saveBtn.onclick = function () {
+        var allocs = [];
+        inputs.forEach(function (inp) { var v = parseInt(inp.value || "0", 10); if (v > 0) allocs.push({ loss_code: inp.getAttribute("data-code"), minutes: v }); });
+        if (!allocs.length) { return; }
+        saveBtn.disabled = true; saveBtn.style.opacity = ".5";
+        fetch(API + "/save", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ entry_date: ctx.entry_date, shift: shiftTitle, machine_id: mo.machine_id, allocations: allocs })
+        }).then(function (res) { return res.json().catch(function () { return { success: false, error: "Bad response" }; }); })
+          .then(function (j) {
+            if (!j.success) { msg.style.display = "block"; msg.style.background = "#fde8e8"; msg.style.color = "#991b1b"; msg.textContent = j.error || "Save failed"; saveBtn.disabled = false; saveBtn.style.opacity = "1"; return; }
+            mo.unaccounted = Number(j.unaccounted_now) || 0;
+            setUnaccTile(summary, mo.unaccounted);
+            odsUpdateDonut(r, mo, Number(j.settled_total) || 0);
+            var ue = sec.querySelector("#ods-unacc"); if (ue) { ue.textContent = hm(mo.unaccounted); }
+            showButton();
+          }).catch(function () { msg.style.display = "block"; msg.style.background = "#fde8e8"; msg.style.color = "#991b1b"; msg.textContent = "Request failed."; saveBtn.disabled = false; saveBtn.style.opacity = "1"; });
+      };
+    }
+
+    showButton();
+  }
+})();
+</script>
+
+
+{% endblock %}

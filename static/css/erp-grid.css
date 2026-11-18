@@ -1,0 +1,306 @@
+/* =====================================================================
+   ERP GRID - the standard table for the whole system
+   Lifted from the OEE Summary page. dvv-* names kept as aliases.
+   ===================================================================== */
+
+.erp-grid-scope, .dvv-page {
+  --dvv-surface: #ffffff;
+  --dvv-surface-soft: #f7f9fb;
+  --dvv-surface-hover: #f2f6fa;
+  --dvv-border: #e2e6ea;
+  --dvv-border-strong: #cfd6dd;
+  --dvv-text: #20262d;
+  --dvv-text-2: #4d5964;
+  --dvv-muted: #88939e;
+  --dvv-blue: #0288f7;
+  --dvv-blue-dark: #0967ad;
+  --dvv-blue-soft: #edf7ff;
+  --dvv-red: #c43c3c;
+  --dvv-red-soft: #fff0f0;
+  --dvv-input-bg: #ffffff;
+}
+
+html.jms-dark-theme .erp-grid-scope,
+html.jms-dark-theme .dvv-page {
+  --dvv-surface: #171e25;
+  --dvv-surface-soft: #1d252d;
+  --dvv-surface-hover: #232d36;
+  --dvv-border: #333e48;
+  --dvv-border-strong: #46525e;
+  --dvv-text: #edf1f5;
+  --dvv-text-2: #c7ced5;
+  --dvv-muted: #909aa4;
+  --dvv-blue-soft: #142d40;
+  --dvv-red-soft: #3a2022;
+  --dvv-input-bg: #141b21;
+}
+
+/* card ------------------------------------------------------------- */
+.erp-grid-card, .dvv-table-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--dvv-surface);
+  border: 1px solid var(--dvv-border);
+  border-radius: 8px;
+}
+
+.erp-grid-info, .dvv-table-info {
+  min-height: 47px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--dvv-border);
+}
+.erp-grid-info > div:first-child, .dvv-table-info > div:first-child {
+  display: flex; align-items: baseline; gap: 7px;
+}
+.erp-grid-info strong, .dvv-table-info strong { color: var(--dvv-text); font-size: 16px; }
+.erp-grid-info span, .dvv-table-info span { color: var(--dvv-muted); font-size: 13.5px; }
+.erp-grid-info-right, .dvv-table-info-right { display: flex; align-items: center; gap: 13px; }
+
+.erp-grid-scroll, .dvv-table-scroll {
+  width: 100%;
+  max-height: calc(100vh - 285px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+/* table ------------------------------------------------------------ */
+.erp-grid, .dvv-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  color: var(--dvv-text);
+  font-size: 14.5px;
+}
+
+.erp-grid thead, .dvv-table thead { position: sticky; top: 0; z-index: 12; }
+
+.erp-grid th, .dvv-table th {
+  position: relative;
+  height: 48px;
+  box-sizing: border-box;
+  padding: 0 7px;
+  border-right: 1px solid var(--dvv-border);
+  border-bottom: 1px solid var(--dvv-border-strong);
+  background: var(--dvv-surface-soft);
+  color: var(--dvv-text);
+  text-align: left;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.erp-grid th:last-child, .dvv-table th:last-child { border-right: 0; }
+
+.erp-grid thead th[draggable="true"],
+.dvv-table thead th[draggable="true"] { cursor: grab; user-select: none; }
+.erp-grid thead th[draggable="true"]:active,
+.dvv-table thead th[draggable="true"]:active { cursor: grabbing; }
+.erp-grid thead th.osv-drop-left,
+.dvv-table thead th.osv-drop-left { box-shadow: inset 3px 0 0 0 #2563eb; }
+.erp-grid thead th.osv-drop-right,
+.dvv-table thead th.osv-drop-right { box-shadow: inset -3px 0 0 0 #2563eb; }
+
+.erp-grid-th, .dvv-th-inner { height: 100%; display: flex; align-items: center; gap: 3px; }
+
+.erp-grid-sort, .dvv-th-sort {
+  min-width: 0; flex: 1; height: 100%;
+  display: flex; align-items: center; justify-content: space-between; gap: 5px;
+  padding: 0; border: 0; background: transparent;
+  color: inherit; font-family: inherit; font-size: 15px; font-weight: 700;
+  text-align: left; cursor: pointer;
+}
+.erp-grid-sort span, .dvv-th-sort span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.erp-grid-sort i, .dvv-th-sort i { flex: 0 0 auto; color: var(--dvv-muted); font-size: 13px; }
+.erp-grid-sort.disabled, .dvv-th-sort.disabled { cursor: default; }
+
+.erp-grid-filter, .dvv-th-filter {
+  width: 24px; height: 24px; flex: 0 0 24px;
+  display: grid; place-items: center;
+  padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--dvv-muted); cursor: pointer;
+}
+.erp-grid-filter i, .dvv-th-filter i { font-size: 13px; }
+.erp-grid-filter:hover, .dvv-th-filter:hover { background: var(--dvv-surface-hover); color: var(--dvv-blue); }
+.erp-grid-filter.active, .dvv-th-filter.active { background: var(--dvv-blue-soft); color: var(--dvv-blue); }
+
+.osv-resize {
+  position: absolute; top: 0; right: 0; width: 8px; height: 100%;
+  cursor: col-resize; z-index: 5;
+}
+.osv-resize:hover { background: linear-gradient(to right, rgba(37,99,235,0), rgba(37,99,235,.4)); }
+
+.erp-grid td, .dvv-table td {
+  height: 48px;
+  box-sizing: border-box;
+  padding: 6px 7px;
+  border-right: 1px solid var(--dvv-border);
+  border-bottom: 1px solid var(--dvv-border);
+  background: var(--dvv-surface);
+  color: var(--dvv-text-2);
+  vertical-align: middle;
+  line-height: 1.25;
+  font-size: 14.5px;
+  white-space: nowrap;
+}
+.erp-grid td:last-child, .dvv-table td:last-child { border-right: 0; }
+.erp-grid tbody tr, .dvv-table tbody tr { cursor: pointer; }
+.erp-grid tbody tr:hover td, .dvv-table tbody tr:hover td { background: var(--dvv-surface-hover); }
+
+.erp-grid-center, .dvv-cell-center { text-align: center; }
+.erp-grid-left, .dvv-cell-left, .dvv-th-left { text-align: left !important; }
+.erp-grid-negative, .dvv-cell-negative { color: var(--dvv-red) !important; font-weight: 700; }
+.erp-grid-warning, .dvv-cell-warning { color: #9b6816 !important; font-weight: 600; }
+.erp-grid-ellipsis, .dvv-cell-ellipsis {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* =====================================================================
+   LEGACY TABLE COMPAT - old Jinja tables adopt the library look
+   ===================================================================== */
+
+.table-container {
+  position: relative;
+  background: var(--dvv-surface, #ffffff) !important;
+  border: 1px solid var(--dvv-border, #e2e6ea) !important;
+  border-radius: 8px !important;
+  overflow: auto !important;
+  scrollbar-width: thin;
+}
+
+.resizable-table {
+  width: max-content !important;
+  min-width: 100% !important;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  color: var(--dvv-text, #20262d) !important;
+  font-size: 14.5px !important;
+}
+
+.resizable-table thead { position: sticky; top: 0; z-index: 12; }
+
+.resizable-table th {
+  position: relative;
+  height: 48px !important;
+  box-sizing: border-box;
+  padding: 0 7px !important;
+  border-right: 1px solid var(--dvv-border, #e2e6ea) !important;
+  border-bottom: 1px solid var(--dvv-border-strong, #cfd6dd) !important;
+  background: var(--dvv-surface-soft, #f7f9fb) !important;
+  color: var(--dvv-text, #20262d) !important;
+  text-align: left !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.01em;
+  white-space: nowrap !important;
+  text-transform: none !important;
+}
+.resizable-table th:last-child { border-right: 0 !important; }
+.resizable-table th .th-label { font: inherit; color: inherit; }
+
+.resizable-table th .excel-filter-btn {
+  width: 24px !important; height: 24px !important;
+  display: inline-grid !important; place-items: center;
+  margin-left: 4px;
+  padding: 0 !important;
+  border: 0 !important; border-radius: 4px !important;
+  background: transparent !important;
+  color: var(--dvv-muted, #88939e) !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+.resizable-table th .excel-filter-btn i { font-size: 13px !important; }
+.resizable-table th .excel-filter-btn:hover {
+  background: var(--dvv-surface-hover, #f2f6fa) !important;
+  color: var(--dvv-blue, #0288f7) !important;
+}
+.resizable-table th .excel-filter-btn.active {
+  background: var(--dvv-blue-soft, #edf7ff) !important;
+  color: var(--dvv-blue, #0288f7) !important;
+}
+
+.resizable-table th .col-resize-handle {
+  position: absolute; top: 0; right: 0;
+  width: 8px; height: 100%;
+  background: transparent !important;
+  cursor: col-resize; z-index: 5;
+}
+.resizable-table th .col-resize-handle:hover {
+  background: linear-gradient(to right, rgba(37,99,235,0), rgba(37,99,235,.4)) !important;
+}
+
+.resizable-table td {
+  height: 48px !important;
+  box-sizing: border-box;
+  padding: 6px 7px !important;
+  border-right: 1px solid var(--dvv-border, #e2e6ea) !important;
+  border-bottom: 1px solid var(--dvv-border, #e2e6ea) !important;
+  background: var(--dvv-surface, #ffffff) !important;
+  color: var(--dvv-text-2, #4d5964) !important;
+  vertical-align: middle !important;
+  line-height: 1.25 !important;
+  font-size: 14.5px !important;
+  white-space: nowrap !important;
+}
+.resizable-table td:last-child { border-right: 0 !important; }
+.resizable-table tbody tr { cursor: pointer; }
+.resizable-table tbody tr:hover td {
+  background: var(--dvv-surface-hover, #f2f6fa) !important;
+}
+
+.resizable-table tbody tr.row-priority td {
+  background: var(--dvv-red-soft, #fff0f0) !important;
+  color: var(--dvv-text-2, #4d5964) !important;
+}
+.resizable-table tbody tr.row-priority:hover td {
+  background: #ffe6e6 !important;
+}
+.resizable-table tbody tr.row-priority td:first-child {
+  box-shadow: inset 3px 0 0 var(--dvv-red, #c43c3c);
+}
+
+.resizable-table .jc-link {
+  color: var(--dvv-blue, #0288f7) !important;
+  font-family: "IBM Plex Mono", "IBM Plex Sans", monospace;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  text-decoration: none;
+  cursor: pointer;
+}
+.resizable-table .jc-link:hover { text-decoration: underline; }
+/* LEGACY TABLE COMPAT V2 - header wrapping and link contrast */
+.resizable-table th {
+  height: auto !important;
+  min-height: 48px;
+  padding: 8px 7px !important;
+  white-space: normal !important;
+  vertical-align: middle !important;
+  writing-mode: horizontal-tb !important;
+  text-orientation: mixed !important;
+}
+.resizable-table th .th-label {
+  display: inline-block;
+  writing-mode: horizontal-tb !important;
+  text-orientation: mixed !important;
+  transform: none !important;
+  white-space: normal !important;
+  line-height: 1.2;
+  max-width: 100%;
+}
+.resizable-table th > * { vertical-align: middle; }
+
+.resizable-table .jc-link {
+  color: var(--dvv-blue-dark, #0967ad) !important;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.resizable-table tbody tr.row-priority .jc-link {
+  color: #8a2222 !important;
+  font-weight: 700 !important;
+}
+.resizable-table tbody tr.row-priority td { color: #5b3030 !important; }
+.resizable-table tbody tr.row-priority .fa-pencil { color: #8a2222 !important; }

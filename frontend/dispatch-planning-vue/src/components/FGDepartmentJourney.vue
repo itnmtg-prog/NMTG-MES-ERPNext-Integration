@@ -1,0 +1,5548 @@
+<script setup>
+import { computed, ref, watch } from 'vue';
+import DatePicker from 'primevue/datepicker';
+
+// NMTG_FG_DEPARTMENT_JOURNEY_V1
+// Display-only FG department journey.
+// No API calls, database writes or approval actions.
+
+const props = defineProps({
+  fg: { type: Object, default: () => ({}) },
+  journey: { type: Object, default: () => ({}) },
+  loading: { type: Boolean, default: false }
+});
+
+const emit = defineEmits(['back', 'select-department', 'refresh']);
+const selectedDepartment = ref('ppc');
+
+const departmentDefinitions = [
+  { key: 'ppc', title: 'SFG Production', subtitle: 'Planning Approval' },
+  { key: 'quality', title: 'Quality', subtitle: 'Quality Clearance' },
+  { key: 'assembly', title: 'Assembly', subtitle: 'FG Assembly' },
+  { key: 'assembly_qc', title: 'Quality Check 2', subtitle: 'Post-Assembly Inspection' },
+  { key: 'packaging', title: 'Box Packing', subtitle: 'Packing Operation' },
+  { key: 'wooden_packing', title: 'Wooden Packing', subtitle: 'Clutch Packing Route' },
+  { key: 'store', title: 'Store', subtitle: 'FG Receipt' },
+  { key: 'dispatch', title: 'Dispatch', subtitle: 'Actual Dispatch' }
+];
+
+// NMTG_DEV09G1_DYNAMIC_PRODUCT_TIMELINE_V1
+// Display backend routes; never grant approval permissions.
+const isClutchFg = computed(() =>
+  props.journey.product_flow?.product_family === 'Clutch'
+);
+
+const visibleDepartmentDefinitions = computed(() => {
+  const ordered = props.journey.product_flow?.ordered_stages;
+
+  const fallback = departmentDefinitions.filter(
+    d => !['assembly_qc', 'wooden_packing'].includes(d.key)
+  );
+
+  if (!Array.isArray(ordered) || !ordered.length) {
+    return fallback;
+  }
+
+  const known = Object.fromEntries(
+    departmentDefinitions.map(d => [d.key, d])
+  );
+
+  const seen = new Set();
+  const result = [];
+
+  for (const stage of ordered) {
+    const key = String(stage?.key || '');
+
+    if (!key || !known[key] || seen.has(key)) {
+      continue;
+    }
+
+    seen.add(key);
+
+    result.push({
+      ...known[key],
+      title: String(stage.title || known[key].title)
+    });
+  }
+
+  return result.length ? result : fallback;
+});
+
+
+// NMTG_DEV09H3_ROUTE_CARDS_V1
+// Presentation-only selection. Backend gates remain authoritative.
+const routeChoices = computed(() => isClutchFg.value
+  ? [
+      {
+        value: 'Wooden Packing',
+        label: 'Wooden Packing',
+        description: 'Clutch wooden packing',
+        icon: 'pi pi-box'
+      },
+      {
+        value: 'Store',
+        label: 'Store',
+        description: 'Receive finished goods',
+        icon: 'pi pi-home'
+      }
+    ]
+  : [
+      {
+        value: 'Store',
+        label: 'Store',
+        description: 'Receive finished goods',
+        icon: 'pi pi-home'
+      },
+      {
+        value: 'Direct Dispatch',
+        label: 'Direct Dispatch',
+        description: 'Ship without Store receipt',
+        icon: 'pi pi-send'
+      }
+    ]
+);
+
+const route = computed(() =>
+  String(props.journey.movement_route || 'Undecided')
+);
+
+// NMTG_FGPQ10_LEDGER_DISPLAY_STATUS
+// Visual status only; no approval or operation DB changes.
+function fgPqDisplayStatus(definition) {
+  const pq = props.journey.partial_quantity || {};
+  if (pq.active !== true) return null;
+
+  const name = {
+    assembly: 'Assembly',
+    packaging: 'Packaging'
+  }[definition.key];
+
+  if (!name) return null;
+
+  const stage = (pq.stages || []).find(
+    row => row.department === name
+  );
+  if (!stage) return null;
+
+  const available = Number(stage.available || 0);
+  const moved = Number(stage.moved_out || 0);
+  const held = Number(stage.hold || 0);
+  const rejected = Number(stage.rejected || 0);
+
+  const planned = Number(props.fg.calculated_fg_qty);
+
+  if (
+    ![available, moved, held, rejected].every(
+      n => Number.isSafeInteger(n) && n >= 0
+    )
+  ) return null;
+
+  if (available > 0) {
+    return { state: 'progress', label: 'In Progress' };
+  }
+
+  if (
+    available === 0 &&
+    moved > 0 &&
+    held === 0 &&
+    rejected === 0 &&
+    Number.isSafeInteger(planned) &&
+    planned > 0 &&
+    moved === planned
+  ) {
+    return { state: 'completed', label: 'Completed' };
+  }
+
+  return null;
+}
+
+// Read-only quantity from the FG partial ledger.
+function fgPendingRouteQty(name) {
+  const ledger = props.journey.partial_quantity || {};
+  if (ledger.active !== true) return 0;
+
+  const row = (ledger.stages || []).find(
+    stage => stage.department === name
+  );
+
+  const qty = Number(row?.available ?? 0);
+
+  return Number.isSafeInteger(qty) && qty > 0 ? qty : 0;
+}
+
+const departments = computed(() => {
+  const supplied = props.journey.departments || {};
+  return visibleDepartmentDefinitions.value.map((definition, index) => {
+    const record = supplied[definition.key] || {};
+    const state = ['completed', 'progress', 'pending', 'blocked',
+      'na'].includes(record.state) ? record.state : 'na';
+    const pqDisplay = fgPqDisplayStatus(definition);
+    const displayState = pqDisplay?.state || state;
+
+    const applicable = definition.key !== 'store'
+      || route.value !== 'Direct Dispatch';
+
+    return {
+      ...definition,
+      number: index + 1,
+      state: applicable ? displayState : 'skipped',
+      label: applicable ? (pqDisplay?.label || record.label || (
+        state === 'na' ? 'Not Available' :
+        state === 'progress' ? 'In Progress' :
+        state === 'completed' ? 'Completed' :
+        state === 'blocked' ? 'Blocked' : 'Pending'
+      )) : 'Not Applicable',
+      updated_at: record.updated_at || '',
+      updated_by: record.updated_by || '',
+      note: record.note || '',
+      details: record.details || '',
+      // NMTG_FG_RECORDED_QTY_UI_V1
+      operation_qty: record.operation_qty ?? null,
+      operation_status: record.operation_status || 'Not Started',
+      applicable
+    };
+  });
+});
+
+// NMTG_FG_PLANNED_ACTUAL_DISPLAY_V1
+// NMTG_FGPQ07B_LIVE_QTY_UI
+function stageQuantityText(department) {
+  const partial = props.journey.partial_quantity || {};
+  const names = {
+    assembly: 'Assembly',
+    assembly_qc: 'Assembly QC2',
+    packaging: 'Packaging',
+    wooden_packing: 'Wooden Packing'
+  };
+
+  if (partial.active === true) {
+    const name = names[department.key];
+    const row = (partial.stages || []).find(
+      r => r.department === name
+    );
+
+    if (row) {
+      return 'Available: ' + Number(row.available || 0) + ' Nos.';
+    }
+  }
+
+  const status = String(
+    department.operation_status || 'Not Started'
+  );
+
+  if (
+    status === 'Completed' ||
+    status === 'Approved' ||
+    department.state === 'completed'
+  ) {
+    const qty = department.operation_qty;
+    return qty === null || qty === undefined
+      ? 'Actual Qty: Not Recorded'
+      : 'Actual Qty: ' + qty + ' Nos.';
+  }
+
+  const planned = props.fg.calculated_fg_qty;
+
+  if (
+    props.fg.fg_qty_status === 'OK' &&
+    planned !== null &&
+    planned !== undefined &&
+    planned !== ''
+  ) {
+    return 'Planned Qty: ' + planned + ' Nos.';
+  }
+
+  return 'Planned Qty: Verification Required';
+}
+
+const completedCount = computed(() =>
+  departments.value.filter(d => d.state === 'completed').length
+);
+
+const applicableCount = computed(() =>
+  departments.value.filter(d => d.applicable).length
+);
+
+const progressPercent = computed(() =>
+  applicableCount.value
+    ? Math.round(completedCount.value * 100 / applicableCount.value)
+    : 0
+);
+
+
+// NMTG_FG_CURRENT_STAGE_UI_V1
+const currentFgStage = computed(() => {
+  const stage = props.journey.current_stage || {};
+  return {
+    key: String(stage.key || ''),
+    label: String(stage.label || 'Stage not available'),
+    phase: String(stage.phase || 'waiting')
+  };
+});
+
+const currentFgStageName = computed(() => {
+  const stage = visibleDepartmentDefinitions.value.find(
+    d => d.key === currentFgStage.value.key
+  );
+  return stage ? stage.title : 'Current Stage';
+});
+
+const selectedStage = computed(() =>
+  departments.value.find(d => d.key === selectedDepartment.value)
+  || departments.value[0]
+);
+
+// NMTG_PPC_SFG_TRACEABILITY_V1
+const ppcSfgLoading = ref(false);
+const ppcSfgError = ref('');
+const ppcSfgComponents = ref([]);
+
+// NMTG_PPC_QUANTITY_UI_V1
+function ppcQtyValue(value) {
+  if (value === null || value === undefined || value === '') {
+    return 'Not Recorded';
+  }
+  return value;
+}
+
+
+// NMTG_PPC_SIDE_DRAWER_V2
+const ppcDrawerOpen = ref(false);
+
+// NMTG_PPC_TABBED_MODAL_V2
+const activePpcSfg = ref('');
+
+const ppcSfgGroups = computed(() => {
+  const groups = new Map();
+
+  for (const component of ppcSfgComponents.value) {
+    const code = String(component.child_code || '').trim()
+      || 'Unspecified SFG';
+
+    if (!groups.has(code)) {
+      groups.set(code, {
+        key: code,
+        code,
+        components: []
+      });
+    }
+
+    groups.get(code).components.push(component);
+  }
+
+  return [...groups.values()];
+});
+
+const activePpcSfgComponents = computed(() => {
+  const group = ppcSfgGroups.value.find(
+    sfg => sfg.key === activePpcSfg.value
+  );
+  return group ? group.components : [];
+});
+
+// NMTG_PPC_TAB_AUTO_EXPAND_AND_COMPACT_FG_V1
+function selectPpcSfg(key) {
+  const group = ppcSfgGroups.value.find(
+    item => item.key === key
+  );
+
+  if (!group) return;
+
+  activePpcSfg.value = key;
+
+  const first = group.components[0];
+
+  if (first) {
+    const jcKey = ppcJcKey(first, 0);
+
+    expandedPpcJcs.value = {
+      ...expandedPpcJcs.value,
+      [jcKey]: true
+    };
+  }
+}
+
+// NMTG_FG_PILL_MODAL_V1
+const stageModalOpen = ref(false);
+
+function closeStageModal() {
+  if (stageBusy.value) return;
+  stageModalOpen.value = false;
+}
+
+function selectFgDepartment(key) {
+  selectedDepartment.value = key;
+
+  if (key === 'ppc') {
+    stageModalOpen.value = false;
+    ppcDrawerOpen.value = true;
+  } else {
+    ppcDrawerOpen.value = false;
+    stageModalOpen.value = true;
+  }
+}
+
+function closePpcDrawer() {
+  ppcDrawerOpen.value = false;
+}
+let ppcSfgRequest = 0;
+
+// NMTG_PPC_SFG_COLLAPSIBLE_V2
+const expandedPpcJcs = ref({});
+
+function ppcJcKey(component, index) {
+  return String(
+    component.component_item_id ||
+    component.job_card_no ||
+    index
+  );
+}
+
+function togglePpcJc(key) {
+  expandedPpcJcs.value = {
+    ...expandedPpcJcs.value,
+    [key]: !expandedPpcJcs.value[key]
+  };
+}
+
+function ppcProcessStatus(process) {
+  const status = String(process.status || 'pending').toLowerCase();
+  return ['completed', 'current', 'pending'].includes(status)
+    ? status : 'pending';
+}
+
+function ppcProcessTime(value) {
+  if (!value) return '-';
+  const text = String(value).replace('T', ' ');
+  return text.slice(0, 16);
+}
+
+async function loadPpcSfgTimeline() {
+  const requestId = ++ppcSfgRequest;
+  const itemId = Number(props.fg.item_id);
+
+  ppcSfgComponents.value = [];
+  ppcSfgError.value = '';
+
+  if (selectedDepartment.value !== 'ppc') return;
+  if (!Number.isSafeInteger(itemId) || itemId <= 0) return;
+
+  ppcSfgLoading.value = true;
+
+  try {
+    const response = await fetch(
+      '/api/dispatch-planning/assembly-details/' +
+        encodeURIComponent(itemId),
+      {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(
+        data.error || 'Unable to load Job Card timeline.'
+      );
+    }
+
+    if (requestId !== ppcSfgRequest) return;
+    if (Number(props.fg.item_id) !== itemId) return;
+
+    ppcSfgComponents.value = Array.isArray(data.components)
+      ? data.components
+      : [];
+
+    const firstGroup = ppcSfgGroups.value[0];
+    activePpcSfg.value = firstGroup ? firstGroup.key : '';
+
+    const first = firstGroup?.components?.[0];
+    expandedPpcJcs.value = first
+      ? { [ppcJcKey(first, 0)]: true }
+      : {};
+  } catch (error) {
+    if (requestId === ppcSfgRequest) {
+      ppcSfgError.value = error.message ||
+        'Unable to load Job Card timeline.';
+    }
+  } finally {
+    if (requestId === ppcSfgRequest) {
+      ppcSfgLoading.value = false;
+    }
+  }
+}
+
+watch(
+  [() => props.fg.item_id, selectedDepartment],
+  loadPpcSfgTimeline,
+  { immediate: true }
+);
+
+// NMTG_DEV09L2_CURRENT_STAGE_AUTO_SELECT_V1
+// Select the current unfinished FG stage, not always PPC.
+// Manual selections remain available.
+const preferredFgStage = computed(() => {
+  const applicable = departments.value.filter(
+    d => d.applicable !== false
+  );
+
+  const currentKey = String(
+    props.journey.current_stage?.key || ''
+  );
+
+  const current = applicable.find(
+    d => d.key === currentKey &&
+      !['completed', 'skipped', 'blocked', 'na'].includes(d.state)
+  );
+
+  const nextPending = applicable.find(
+    d => ['pending', 'progress'].includes(d.state)
+  );
+
+  const nextAvailable = applicable.find(
+    d => !['completed', 'skipped'].includes(d.state)
+  );
+
+  return (
+    current?.key ||
+    nextPending?.key ||
+    nextAvailable?.key ||
+    applicable[0]?.key ||
+    'ppc'
+  );
+});
+
+watch(
+  [() => props.fg.item_id, preferredFgStage],
+  ([itemId, target], previous = []) => {
+    const [previousItemId, previousTarget] = previous;
+
+    if (!itemId) return;
+
+    if (
+      itemId !== previousItemId ||
+      target !== previousTarget
+    ) {
+      selectedDepartment.value = target;
+      stageModalOpen.value = false;
+      ppcDrawerOpen.value = false;
+    }
+  },
+  { immediate: true }
+);
+
+
+// NMTG_FG_INLINE_OPERATIONS_V1
+// NMTG_FG_INLINE_MOVEMENT_STORE_V1
+const fgMovementInfo = ref({});
+const fgRouteChoice = ref('');
+const fgMovementRemark = ref('');
+const fgStoreRemark = ref('');
+const fgMovementBusy = ref(false);
+const fgStoreBusy = ref(false);
+const fgFlowError = ref('');
+const fgFlowNotice = ref('');
+
+const fgRoute = computed(() =>
+  String(props.journey.movement_route || 'Undecided')
+);
+
+const fgPackagingComplete = computed(() =>
+  String(
+    props.journey.departments?.packaging?.operation_status || ''
+  ) === 'Completed'
+);
+
+const fgStoreReceived = computed(() =>
+  Boolean(fgMovementInfo.value.store_received_at)
+);
+
+const fgCanSelectMovement = computed(() =>
+  Boolean(
+    !isClutchFg.value &&
+    fgActionAccess.value.movement &&
+    fgPackagingComplete.value &&
+    !fgStoreReceived.value
+  )
+);
+
+const fgCanReceiveStore = computed(() =>
+  Boolean(
+    !isClutchFg.value &&
+    fgActionAccess.value.store &&
+    fgRoute.value === 'Store' &&
+    fgPackagingComplete.value &&
+    !fgStoreReceived.value
+  )
+);
+
+const fgActionAccess = ref({});
+const fgAccessLoading = ref(false);
+const fgActionBusy = ref(false);
+const fgActionError = ref('');
+const fgActionNotice = ref('');
+let fgAccessRequest = 0;
+
+const activeOperationDepartment = computed(() => {
+  const key = selectedDepartment.value;
+  if (key === 'assembly') return 'Assembly';
+  if (key === 'packaging') return 'Packaging';
+  return '';
+});
+
+const activeOperationStatus = computed(() => {
+  const name = activeOperationDepartment.value;
+  if (!name) return '';
+  const key = name.toLowerCase();
+  return String(
+    props.journey.departments?.[key]?.operation_status
+      || 'Not Started'
+  );
+});
+
+const operationCanEdit = computed(() => {
+  const name = activeOperationDepartment.value;
+  return Boolean(name && fgActionAccess.value[name]);
+});
+
+const nextOperationAction = computed(() => {
+  if (!operationCanEdit.value) return '';
+  if (activeOperationStatus.value === 'Not Started') return 'Start';
+  if (activeOperationStatus.value === 'In Progress') return 'Complete';
+  return '';
+});
+
+async function loadFgActionAccess() {
+  const itemId = Number(props.fg.item_id);
+  const requestId = ++fgAccessRequest;
+
+  fgActionAccess.value = {};
+  fgMovementInfo.value = {};
+  fgRouteChoice.value = '';
+  fgMovementRemark.value = '';
+  fgStoreRemark.value = '';
+  fgFlowError.value = '';
+  fgFlowNotice.value = '';
+  fgActionError.value = '';
+  fgActionNotice.value = '';
+
+  if (!Number.isSafeInteger(itemId) || itemId <= 0) return;
+
+  fgAccessLoading.value = true;
+
+  try {
+    const response = await fetch(
+      '/api/dispatch-fg-traceability/' + encodeURIComponent(itemId),
+      {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store'
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Unable to verify access.');
+    }
+
+    if (requestId !== fgAccessRequest) return;
+
+    fgActionAccess.value = result.editable || {};
+    fgMovementInfo.value = result.movement || {};
+    fgRouteChoice.value =
+      ['Store', 'Direct Dispatch'].includes(
+        result.movement?.movement_route
+      )
+        ? result.movement.movement_route
+        : '';
+  } catch (err) {
+    if (requestId === fgAccessRequest) {
+      fgActionError.value =
+        err.message || 'Unable to check department permissions.';
+    }
+  } finally {
+    if (requestId === fgAccessRequest) {
+      fgAccessLoading.value = false;
+    }
+  }
+}
+
+watch(
+  () => props.fg.item_id,
+  () => {
+    fgActionBusy.value = false;
+    loadFgActionAccess();
+  },
+  { immediate: true }
+);
+
+
+
+// NMTG_DEV09L1_DISPATCH_ACCESS_REFRESH_V1
+// Refresh real backend authorization when Dispatch is selected.
+// This does not alter the actual Dispatch safety gates.
+watch(
+  [
+    selectedDepartment,
+    () => props.journey?.current_stage?.key
+  ],
+  ([stage]) => {
+    if (stage === 'dispatch') {
+      loadFgActionAccess();
+    }
+  }
+);
+
+
+// NMTG_FG_SALES_DISPATCH_ACTIONS_V1
+const fgSalesChoice = ref('');
+const fgDispatchDate = ref('');
+
+// NMTG_DEV09L9_UNIFIED_DISPATCH_DATE_V1
+// Convert the PrimeVue Date object to the existing ISO date string.
+
+const fgDispatchCalendarValue = computed({
+  get() {
+    const value = String(fgDispatchDate.value || '');
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+
+    if (!match) return null;
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+
+    const date = new Date(year, month - 1, day);
+
+    if (
+      date.getFullYear() !== year ||
+      date.getMonth() !== month - 1 ||
+      date.getDate() !== day
+    ) {
+      return null;
+    }
+
+    return date;
+  },
+  set(value) {
+    if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+      return;
+    }
+
+    const y = String(value.getFullYear()).padStart(4, '0');
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+
+    fgDispatchDate.value = y + '-' + m + '-' + d;
+  }
+});
+
+const fgDispatchMaxDate = computed(() => {
+  const parts = fgToday().split('-').map(Number);
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+});
+
+
+
+const fgFinalBusy = ref(false);
+const fgFinalError = ref('');
+const fgFinalNotice = ref('');
+
+const fgToday = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + day;
+};
+
+function resetFgFinalActions() {
+  fgSalesChoice.value = '';
+  fgDispatchDate.value = fgToday();
+  fgFinalBusy.value = false;
+  fgFinalError.value = '';
+  fgFinalNotice.value = '';
+}
+
+watch(
+  () => props.fg.item_id,
+  resetFgFinalActions,
+  { immediate: true }
+);
+
+async function sendFgFinalAction(url, payload, successMessage) {
+  const itemId = Number(props.fg.item_id);
+
+  if (
+    fgFinalBusy.value ||
+    !Number.isSafeInteger(itemId) ||
+    itemId <= 0
+  ) return;
+
+  fgFinalBusy.value = true;
+  fgFinalError.value = '';
+  fgFinalNotice.value = '';
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        item_id: itemId,
+        ...payload
+      })
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.error || 'Action could not be saved.'
+      );
+    }
+
+    if (Number(props.fg.item_id) !== itemId) return;
+
+    fgFinalNotice.value = successMessage;
+    emit('refresh');
+
+  } catch (err) {
+    if (Number(props.fg.item_id) === itemId) {
+      fgFinalError.value =
+        err.message || 'Unable to save action.';
+    }
+  } finally {
+    fgFinalBusy.value = false;
+  }
+}
+
+
+// NMTG_FG_FINAL_ACTION_PERMISSIONS_V1
+// NMTG_FG_POST_DISPATCH_UI_LOCK_V1
+// Current journey state is refreshed from the backend.
+const fgAlreadyDispatched = computed(() =>
+  Number(props.fg.is_dispatched || 0) === 1 ||
+  Number(props.journey.actual_dispatch?.is_dispatched || 0) === 1 ||
+  String(props.journey.departments?.dispatch?.label || '')
+    .trim().toLowerCase() === 'actually dispatched'
+);
+
+const fgCanEditSales = computed(() =>
+  !fgAlreadyDispatched.value &&
+  !fgAccessLoading.value &&
+  fgActionAccess.value.sales === true
+);
+
+// NMTG_DEV09L6_DISPATCH_ACCESS_V1
+// Verify backend permission for the selected FG and open drawer.
+// Does not modify Dispatch records or bypass backend validation.
+
+const fgDispatchAccess = ref({
+  loading: false,
+  allowed: false,
+  error: ''
+});
+
+let fgDispatchAccessRequest = 0;
+
+watch(
+  [() => props.fg.item_id, selectedDepartment, stageModalOpen],
+  async ([itemId, stage, opened]) => {
+    const requestId = ++fgDispatchAccessRequest;
+
+    fgDispatchAccess.value = {
+      loading: false,
+      allowed: false,
+      error: ''
+    };
+
+    const id = Number(itemId);
+
+    if (
+      stage !== 'dispatch' ||
+      !opened ||
+      !Number.isSafeInteger(id) ||
+      id <= 0
+    ) return;
+
+    fgDispatchAccess.value = {
+      loading: true,
+      allowed: false,
+      error: ''
+    };
+
+    try {
+      const response = await fetch(
+        '/api/dispatch-fg-traceability/' +
+          encodeURIComponent(id),
+        {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store'
+        }
+      );
+
+      const result = await response.json();
+
+      if (requestId !== fgDispatchAccessRequest) return;
+
+      const allowed = Boolean(
+        response.ok &&
+        result.success === true &&
+        result.editable?.dispatch === true
+      );
+
+      fgDispatchAccess.value = {
+        loading: false,
+        allowed,
+        error: allowed
+          ? ''
+          : (result.error ||
+             'Dispatch permission was not granted.')
+      };
+    } catch (error) {
+      if (requestId === fgDispatchAccessRequest) {
+        fgDispatchAccess.value = {
+          loading: false,
+          allowed: false,
+          error: 'Unable to verify Dispatch permission.'
+        };
+      }
+    }
+  },
+  { immediate: true }
+);
+
+const fgCanEditDispatch = computed(() =>
+  !fgAlreadyDispatched.value &&
+  !fgDispatchAccess.value.loading &&
+  fgDispatchAccess.value.allowed === true
+);
+
+async function submitFgSalesInline() {
+  if (!fgCanEditSales.value) return;
+  const status = fgSalesChoice.value;
+
+  if (!['Done', 'Not Done'].includes(status)) return;
+
+  if (!window.confirm(
+    'Confirm Sales Billing status: ' + status + '?'
+  )) return;
+
+  await sendFgFinalAction(
+    '/api/dispatch-planning/sales',
+    { status },
+    'Sales Billing status saved.'
+  );
+}
+
+async function submitFgDispatchInline() {
+  if (!fgCanEditDispatch.value) return;
+  const actualDate = fgDispatchDate.value;
+  const itemId = Number(props.fg.item_id);
+
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(actualDate) ||
+    actualDate > fgToday()
+  ) {
+    fgFinalError.value =
+      'Enter a valid dispatch date, not in the future.';
+    return;
+  }
+
+  const message =
+    'Confirm ACTUAL DISPATCH for FG ' + itemId +
+    ' on ' + actualDate + '?\n\n' +
+    'This will update the real LOCAL dispatch record. ' +
+    'Backend approval and traceability gates will apply.';
+
+  if (!window.confirm(message)) return;
+
+  await sendFgFinalAction(
+    '/api/dispatch-planning/mark-dispatched',
+    { actual_dispatch_date: actualDate },
+    'Actual dispatch successfully recorded.'
+  );
+}
+
+async function submitFgRouteInline() {
+  const itemId = Number(props.fg.item_id);
+
+  if (
+    !fgCanSelectMovement.value ||
+    !['Store', 'Direct Dispatch'].includes(fgRouteChoice.value) ||
+    fgMovementBusy.value ||
+    fgStoreBusy.value ||
+    fgActionBusy.value
+  ) return;
+
+  if (!window.confirm(
+    'Confirm movement to ' + fgRouteChoice.value +
+    ' for FG ' + itemId + '?'
+  )) return;
+
+  fgMovementBusy.value = true;
+  fgFlowError.value = '';
+  fgFlowNotice.value = '';
+
+  try {
+    const response = await fetch(
+      '/api/dispatch-fg-traceability/movement',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          item_id: itemId,
+          route: fgRouteChoice.value,
+          remark: fgMovementRemark.value.trim()
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.error || 'Movement route could not be saved.'
+      );
+    }
+
+    if (Number(props.fg.item_id) !== itemId) return;
+
+    fgFlowNotice.value = 'Movement route saved.';
+    emit('refresh');
+    await loadFgActionAccess();
+
+  } catch (err) {
+    if (Number(props.fg.item_id) === itemId) {
+      fgFlowError.value =
+        err.message || 'Unable to update movement route.';
+    }
+  } finally {
+    fgMovementBusy.value = false;
+  }
+}
+
+async function submitFgStoreInline() {
+  const itemId = Number(props.fg.item_id);
+
+  if (
+    !fgCanReceiveStore.value ||
+    fgStoreBusy.value ||
+    fgMovementBusy.value ||
+    fgActionBusy.value
+  ) return;
+
+  if (!window.confirm(
+    'Confirm physical FG receipt in Store for FG ' +
+    itemId + '?'
+  )) return;
+
+  fgStoreBusy.value = true;
+  fgFlowError.value = '';
+  fgFlowNotice.value = '';
+
+  try {
+    const response = await fetch(
+      '/api/dispatch-fg-traceability/store-receipt',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          item_id: itemId,
+          remark: fgStoreRemark.value.trim()
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.error || 'Store receipt could not be saved.'
+      );
+    }
+
+    if (Number(props.fg.item_id) !== itemId) return;
+
+    fgFlowNotice.value = 'Store receipt confirmed.';
+    emit('refresh');
+    await loadFgActionAccess();
+
+  } catch (err) {
+    if (Number(props.fg.item_id) === itemId) {
+      fgFlowError.value =
+        err.message || 'Unable to confirm Store receipt.';
+    }
+  } finally {
+    fgStoreBusy.value = false;
+  }
+}
+
+async function submitInlineFgOperation() {
+  const department = activeOperationDepartment.value;
+  const action = nextOperationAction.value;
+  const itemId = Number(props.fg.item_id);
+
+  if (
+    !department ||
+    !action ||
+    fgActionBusy.value ||
+    fgAccessLoading.value ||
+    !operationCanEdit.value ||
+    !Number.isSafeInteger(itemId) ||
+    itemId <= 0
+  ) return;
+
+  const confirmed = window.confirm(
+    action + ' ' + department + ' for FG ' + itemId + '?'
+  );
+  if (!confirmed) return;
+
+  fgActionBusy.value = true;
+  fgActionError.value = '';
+  fgActionNotice.value = '';
+
+  try {
+    const response = await fetch(
+      '/api/dispatch-fg-traceability/operation',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          item_id: itemId,
+          department,
+          action
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Operation could not be saved.');
+    }
+
+    if (Number(props.fg.item_id) !== itemId) return;
+
+    fgActionNotice.value =
+      department + ' operation ' + action + ' successful.';
+
+    emit('refresh');
+
+  } catch (err) {
+    if (Number(props.fg.item_id) === itemId) {
+      fgActionError.value =
+        err.message || 'Unable to save operation.';
+    }
+  } finally {
+    fgActionBusy.value = false;
+  }
+}
+
+// NMTG_FG_STAGE_FLOW_UI_V1
+// One-click Next Stage and one-stage Revert.
+// Calls /api/dispatch-fg-stage/* only. No local stage rules.
+// NMTG_FGPQ13_STORE_RECEIPT_UI
+const pqStoreOpen = ref(false);
+const pqStoreQty = ref('');
+const pqStoreRemark = ref('');
+const pqStoreError = ref('');
+const pqStoreBusy = ref(false);
+
+function openPqStore() {
+  pqStoreQty.value = '';
+  pqStoreRemark.value = '';
+  pqStoreError.value = '';
+  pqStoreOpen.value = true;
+}
+
+function closePqStore() {
+  if (pqStoreBusy.value) return;
+  pqStoreOpen.value = false;
+}
+
+async function submitPqStoreReceipt() {
+  const itemId = Number(props.fg.item_id);
+  const available = fgPendingRouteQty('Store Pending');
+  const raw = String(pqStoreQty.value ?? '').trim();
+  const qty = Number(raw);
+
+  pqStoreError.value = '';
+
+  if (
+    !fgActionAccess.value.store ||
+    fgAlreadyDispatched.value
+  ) {
+    pqStoreError.value = 'Store permission required.';
+    return;
+  }
+
+  if (
+    !Number.isSafeInteger(itemId) ||
+    itemId <= 0 ||
+    !/^[1-9]\d*$/.test(raw) ||
+    !Number.isSafeInteger(qty) ||
+    qty > available
+  ) {
+    pqStoreError.value =
+      'Enter a valid quantity within Store Pending balance.';
+    return;
+  }
+
+  if (!window.confirm(
+    'Confirm Store receipt of ' + qty + ' Nos.?'
+  )) return;
+
+  pqStoreBusy.value = true;
+
+  try {
+    const response = await fetch(
+      '/api/dispatch-fg-stage/partial-store-receipt',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          item_id: itemId,
+          qty: qty,
+          request_id: crypto.randomUUID(),
+          remark: String(pqStoreRemark.value || '').trim()
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Store receipt failed.');
+    }
+
+    pqStoreOpen.value = false;
+    pqStoreQty.value = '';
+    pqStoreRemark.value = '';
+    emit('refresh');
+  } catch (error) {
+    pqStoreError.value =
+      error.message || 'Unable to confirm Store receipt.';
+  } finally {
+    pqStoreBusy.value = false;
+  }
+}
+
+const stageBusy = ref(false);
+const stageError = ref('');
+const stageNotice = ref('');
+const stageRemark = ref('');
+const stageRouteChoice = ref('');
+// NMTG_FG_STAGE_QTY_INPUT_FIX_V1
+const stageQty = ref('');
+// NMTG_DEV09I2_QC2_FRONTEND_V1
+const qc2Decision = ref('');
+const stageRevertMode = ref(false);
+
+const STAGE_PERMISSION_KEY = {
+  ppc: 'ppc',
+  quality: 'quality',
+  assembly: 'Assembly',
+  assembly_qc: 'quality',
+  packaging: 'Packaging',
+  wooden_packing: 'Packaging',
+  store: 'store',
+  sales: 'sales',
+  dispatch: 'dispatch'
+};
+
+const stageKey = computed(() => String(selectedDepartment.value || ''));
+
+const stageLabel = computed(() => {
+  const found = visibleDepartmentDefinitions.value.find(
+    d => d.key === stageKey.value
+  );
+  return found ? found.title : '';
+});
+
+const stageData = computed(() =>
+  props.journey.departments?.[stageKey.value] || {}
+);
+
+const stageStoreSkipped = computed(() =>
+  stageKey.value === 'store' && fgRoute.value === 'Direct Dispatch'
+);
+
+const stageIsDone = computed(() => {
+  const key = stageKey.value;
+  const data = stageData.value;
+
+  if (key === 'ppc' || key === 'quality') {
+    return String(data.approval_status || '') === 'Approved';
+  }
+  if (key === 'assembly_qc') {
+    return ['Approved', 'On Hold', 'Rejected'].includes(
+      String(data.operation_status || '')
+    );
+  }
+  if (key === 'assembly' || key === 'packaging' || key === 'wooden_packing') {
+    return String(data.operation_status || '') === 'Completed';
+  }
+  if (key === 'store') {
+    if (stageStoreSkipped.value) return true;
+    return Boolean(fgMovementInfo.value.store_received_at);
+  }
+  if (key === 'sales') {
+    return String(data.billing_status || '') === 'Done';
+  }
+  if (key === 'dispatch') {
+    const total = Number(props.journey.total_items || 0);
+    const done = Number(props.journey.dispatched_items || 0);
+    return total > 0 && done === total;
+  }
+  return false;
+});
+
+const stageCanAct = computed(() => {
+  const key = STAGE_PERMISSION_KEY[stageKey.value];
+  return Boolean(key && fgActionAccess.value[key] === true);
+});
+
+// NMTG_FGPQ06_ASSEMBLY_UI_V1
+const fgPartial = computed(() =>
+  props.journey.partial_quantity || {}
+);
+const fgPartialActive = computed(() =>
+  fgPartial.value.active === true
+);
+const assemblyAvailable = computed(() => {
+  const row = (fgPartial.value.stages || []).find(
+    r => r.department === 'Assembly'
+  );
+  return row ? Number(row.available) : null;
+});
+const assemblyPartialMode = computed(() =>
+  stageKey.value === 'assembly' && fgPartialActive.value
+);
+
+const stageNeedsRoute = computed(() => stageKey.value === 'packaging');
+const stageNeedsQty = computed(() =>
+  ['assembly', 'assembly_qc', 'packaging', 'wooden_packing'].includes(stageKey.value)
+);
+
+// PPC and Quality are derived from saved SFG/JC progress.
+// Their stage-flow endpoints intentionally reject manual changes.
+const stageIsDerived = computed(() =>
+  stageKey.value === 'ppc' || stageKey.value === 'quality'
+);
+const stageNextLabel = computed(() => ({
+  ppc: 'Quality',
+  quality: 'Assembly',
+  assembly: isClutchFg.value ? 'Quality Check 2' : 'Box Packing',
+  assembly_qc: 'Box Packing',
+  packaging: isClutchFg.value
+    ? 'Wooden Packing / Store'
+    : 'Store / Direct Dispatch',
+  store: 'Sales',
+  sales: 'Actual Dispatch'
+}[stageKey.value] || ''));
+
+const stageIsTerminal = computed(() => stageKey.value === 'dispatch');
+
+// NMTG_DEV09K1_WOODEN_PACKING_UI_V1
+const stageCanNext = computed(() =>
+  !fgAlreadyDispatched.value &&
+  !fgAccessLoading.value &&
+  !stageIsDerived.value &&
+  !stageIsTerminal.value &&
+  !stageStoreSkipped.value &&
+  stageCanAct.value &&
+  !stageIsDone.value
+);
+
+const stageCanRevert = computed(() =>
+  !fgAlreadyDispatched.value &&
+  !fgAccessLoading.value &&
+  !stageIsDerived.value &&
+  !stageIsTerminal.value &&
+  !stageStoreSkipped.value &&
+  stageCanAct.value &&
+  stageIsDone.value
+);
+
+function resetStageAction() {
+  stageBusy.value = false;
+  stageError.value = '';
+  stageNotice.value = '';
+  stageRemark.value = '';
+  stageRouteChoice.value = '';
+  stageQty.value = '';
+  qc2Decision.value = '';
+  stageRevertMode.value = false;
+}
+
+watch(
+  [() => props.fg.item_id, selectedDepartment],
+  resetStageAction
+);
+
+async function submitStageAction(mode) {
+  const itemId = Number(props.fg.item_id);
+  const stage = stageKey.value;
+
+  if (
+    stageBusy.value ||
+    fgAccessLoading.value ||
+    !stage ||
+    !Number.isSafeInteger(itemId) ||
+    itemId <= 0
+  ) return;
+
+  const remark = String(stageRemark.value || '').trim();
+
+  if (mode === 'revert' && !remark) {
+    stageError.value = 'A remark is required to revert a stage.';
+    return;
+  }
+
+  if (mode === 'next' && stageNeedsRoute.value &&
+      !routeChoices.value.some(choice => choice.value === stageRouteChoice.value)) {
+    stageError.value = isClutchFg.value
+      ? 'Select Wooden Packing or Store before completing Box Packing.'
+      : 'Select Store or Direct Dispatch before completing Packaging.';
+    return;
+  }
+
+  if (mode === 'next' && stageNeedsQty.value) {
+    const rawQty = String(stageQty.value ?? '').trim();
+    const qty = Number(rawQty);
+
+    if (
+      !/^[1-9]\d*$/.test(rawQty) ||
+      !Number.isSafeInteger(qty) ||
+      qty > 1000000
+    ) {
+      stageError.value =
+        'Enter a valid Actual Quantity (whole number, 1 to 1000000).';
+      return;
+    }
+  }
+  if (mode === 'next' && stage === 'assembly_qc') {
+    if (!['Approved', 'On Hold', 'Rejected'].includes(qc2Decision.value)) {
+      stageError.value = 'Select the QC2 inspection decision.';
+      return;
+    }
+
+    // NMTG_DEV09I5_QC2_CONDITIONAL_REMARK_V1
+    if (qc2Decision.value !== 'Approved' && !remark) {
+      stageError.value =
+        'Inspection reason is required for On Hold or Rejected.';
+      return;
+    }
+  }
+
+  // FGPQ06: route Assembly partial movement to separate API.
+  const plannedFgQty = Number(props.fg.calculated_fg_qty);
+  const enteredQty = Number(stageQty.value);
+  const useAssemblyPartial =
+    mode === 'next' &&
+    stage === 'assembly' &&
+    (
+      fgPartialActive.value ||
+      (
+        props.fg.fg_qty_status === 'OK' &&
+        Number.isSafeInteger(plannedFgQty) &&
+        plannedFgQty > 0 &&
+        enteredQty < plannedFgQty
+      )
+    );
+
+  // NMTG_FGPQ09_PACKING_UI_V1
+  const usePackingPartial =
+    mode === 'next' &&
+    stage === 'packaging' &&
+    fgPartialActive.value;
+
+  if (usePackingPartial) {
+    const packingRow = (fgPartial.value.stages || []).find(
+      r => r.department === 'Packaging'
+    );
+    const available = Number(packingRow?.available);
+    const entered = Number(stageQty.value);
+
+    if (
+      !Number.isSafeInteger(available) ||
+      available <= 0 ||
+      !Number.isSafeInteger(entered) ||
+      entered <= 0 ||
+      entered > available
+    ) {
+      stageError.value =
+        'Enter a quantity within the available Box Packing balance.';
+      return;
+    }
+  }
+
+  if (mode === 'next' && stage === 'assembly') {
+    if (fgPartialActive.value) {
+      if (
+        !Number.isSafeInteger(assemblyAvailable.value) ||
+        assemblyAvailable.value <= 0 ||
+        enteredQty > assemblyAvailable.value
+      ) {
+        stageError.value =
+          'Actual Qty exceeds the available Assembly balance.';
+        return;
+      }
+    } else if (
+      !Number.isSafeInteger(plannedFgQty) ||
+      plannedFgQty <= 0 ||
+      props.fg.fg_qty_status !== 'OK'
+    ) {
+      stageError.value =
+        'FG quantity must be verified before advancement.';
+      return;
+    }
+  }
+
+  if (
+    mode === 'next' &&
+    fgPartialActive.value &&
+    !['assembly', 'packaging'].includes(stage)
+  ) {
+    stageError.value =
+      'Partial quantities are active. This department requires the quantity-aware workflow.';
+    return;
+  }
+
+  const verb = mode === 'next' ? 'Advance' : 'Revert';
+  const confirmed = window.confirm(
+    verb + ' ' + stageLabel.value + ' for FG ' + itemId + '?'
+  );
+  if (!confirmed) return;
+
+  stageBusy.value = true;
+  stageError.value = '';
+  stageNotice.value = '';
+
+  try {
+    const body = { item_id: itemId, stage: stage, remark: remark };
+
+    if (mode === 'next' && stageNeedsQty.value) {
+      body.qty = Number(stageQty.value);
+    }
+    if (mode === 'next' && stage === 'assembly_qc') {
+      body.decision = qc2Decision.value;
+    }
+    if (mode === 'next' && stageNeedsRoute.value) {
+      body.route = stageRouteChoice.value;
+    }
+
+    if (useAssemblyPartial) {
+      body.confirmed_initial_qty = fgPartialActive.value
+        ? undefined
+        : plannedFgQty;
+      body.request_id = crypto.randomUUID();
+    }
+
+    if (usePackingPartial) {
+      body.request_id = crypto.randomUUID();
+    }
+
+    const response = await fetch(
+      useAssemblyPartial
+        ? '/api/dispatch-fg-stage/partial-assembly-transfer'
+        : usePackingPartial
+          ? '/api/dispatch-fg-stage/partial-packaging-transfer'
+          : '/api/dispatch-fg-stage/' + mode,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Action could not be saved.');
+    }
+
+    if (Number(props.fg.item_id) !== itemId) return;
+
+    stageNotice.value = usePackingPartial
+      ? (
+          'Moved ' + result.moved_qty + ' Nos. to ' +
+          result.route + '. Box Packing remaining: ' +
+          result.source_remaining + ' Nos.'
+        )
+      : useAssemblyPartial
+      ? (
+          'Moved ' + result.moved_qty + ' Nos. to ' +
+          result.next_department + '. Assembly remaining: ' +
+          result.source_remaining + ' Nos.'
+        )
+      : (
+          String(result.stage_label || stageLabel.value) +
+          ': ' + String(result.status || 'Updated')
+        );
+
+    stageRemark.value = '';
+    stageRouteChoice.value = '';
+    stageQty.value = '';
+    qc2Decision.value = '';
+    stageRevertMode.value = false;
+
+    emit('refresh');
+
+  } catch (err) {
+    if (Number(props.fg.item_id) === itemId) {
+      stageError.value =
+        err.message || 'Unable to save stage action.';
+    }
+  } finally {
+    stageBusy.value = false;
+  }
+}
+const events = computed(() =>
+  Array.isArray(props.journey.events) ? props.journey.events : []
+);
+
+function statusIcon(state) {
+  return state === 'completed' ? 'pi pi-check-circle'
+    : state === 'progress' ? 'pi pi-circle-fill'
+    : state === 'blocked' ? 'pi pi-exclamation-circle'
+    : state === 'skipped' ? 'pi pi-minus-circle'
+    : state === 'pending' ? 'pi pi-clock'
+    : 'pi pi-circle';
+}
+
+function valueOrDash(value) {
+  return value === null || value === undefined || value === ''
+    ? '-' : String(value);
+}
+</script>
+
+<template>
+  <div class="nmtg-fgj">
+    <!-- Main page owns the Traceability header -->
+
+    <div v-if="loading" class="nmtg-fgj-panel">
+      Loading FG journey...
+    </div>
+
+    <template v-else>
+      
+        <section class="nmtg-fgj-current-banner"
+                 aria-label="Current finished goods stage">
+          <div class="nmtg-fgj-current-banner-icon">
+            <i class="pi pi-map-marker"></i>
+          </div>
+
+          <div class="nmtg-fgj-current-banner-info">
+            <span>CURRENT FG STAGE</span>
+            <strong>{{ currentFgStage.label }}</strong>
+            <small>
+              {{ currentFgStageName }} - Automatically calculated
+              from saved progress
+            </small>
+          </div>
+
+          <span class="nmtg-fgj-current-phase">
+            {{
+              currentFgStage.phase === 'completed'
+                ? 'Completed'
+                : currentFgStage.phase === 'progress'
+                  ? 'In Progress'
+                  : currentFgStage.phase === 'action'
+                    ? 'Action Required'
+                    : 'Waiting'
+            }}
+          </span>
+        </section>
+
+        <!-- FG PRODUCT INFORMATION -->
+      <section class="nmtg-fgj-panel">
+        <div class="nmtg-fgj-section-head">
+          <div>
+            <span class="nmtg-fgj-eyebrow">SELECTED FINISHED GOODS</span>
+            <h2>{{ valueOrDash(fg.assembly_name) }}</h2>
+          </div>
+          
+        
+<!-- NMTG_FG_QTY_INSIDE_PRODUCT_CARD_V1 -->
+        <div class="nmtg-fgj-inline-qty">
+          <div class="nmtg-fgj-inline-qty-heading">
+            <i class="pi pi-box" aria-hidden="true"></i>
+            <span>PLANNED FG QTY</span>
+          </div>
+
+          <strong
+            v-if="fg.calculated_fg_qty !== null
+              && fg.calculated_fg_qty !== undefined
+              && fg.fg_qty_status === 'OK'"
+            class="nmtg-fgj-inline-qty-value"
+          >
+            {{ fg.calculated_fg_qty }} Nos.
+          </strong>
+
+          <strong
+            v-else
+            class="nmtg-fgj-inline-qty-unverified"
+          >
+            Verification Required
+          </strong>
+
+          <div
+            v-if="(fg.fg_qty_warnings || []).length"
+            class="nmtg-fgj-inline-qty-warnings"
+          >
+            <div
+              v-for="(warning, index) in fg.fg_qty_warnings"
+              :key="index"
+            >
+              <i
+                class="pi pi-exclamation-triangle"
+                aria-hidden="true"
+              ></i>
+              {{ warning }}
+            </div>
+          </div>
+        </div>
+</div>
+
+        <div class="nmtg-fgj-info-grid">
+
+
+          <div>
+            <span>Sales Order</span>
+            <strong>{{ valueOrDash(fg.so_no) }}</strong>
+          </div>
+          <div>
+            <span>Work Order</span>
+            <strong>{{ valueOrDash(fg.work_order_no) }}</strong>
+          </div>
+          <div>
+            <span>Customer</span>
+            <strong>{{ valueOrDash(fg.customer_name) }}</strong>
+          </div>
+          <div>
+            <span>Parent Code</span>
+            <strong>{{ valueOrDash(fg.parent_code) }}</strong>
+          </div>
+          <div>
+            <span>Delivery Date</span>
+            <strong>{{ valueOrDash(fg.delivery_date) }}</strong>
+          </div>
+          <div>
+            <span>Movement Route</span>
+            <strong>{{ route }}</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- DEPARTMENT JOURNEY -->
+      <section class="nmtg-fgj-panel">
+        <div class="nmtg-fgj-section-head">
+          <div>
+            <span class="nmtg-fgj-eyebrow">DEPARTMENT ROUTE</span>
+            <h2>FG Department Timeline</h2>
+            
+          </div>
+          <div class="nmtg-fgj-progress-summary">
+            <strong>{{ progressPercent }}%</strong>
+            <span>{{ completedCount }} of {{ applicableCount }} completed</span>
+          </div>
+        </div>
+
+        <div class="nmtg-fgj-progress">
+          <span :style="{ width: progressPercent + '%' }"></span>
+        </div>
+
+        <div class="nmtg-fgj-legend">
+          <span><i class="completed"></i> Completed</span>
+          <span><i class="progress"></i> In Progress</span>
+          <span><i class="pending"></i> Pending</span>
+          
+          
+        </div>
+
+        <div class="nmtg-fgj-route-scroll">
+          <div class="nmtg-fgj-route">
+            <template v-for="(department, index) in departments"
+                      :key="department.key">
+              <!-- NMTG_FGPQ11B_SINGLE_DISPATCH_PILL -->
+              <button
+                v-if="department.key === 'dispatch' && (fgPendingRouteQty('Store Pending') > 0 || fgPendingRouteQty('Store Received') > 0)"
+                type="button"
+                class="nmtg-fgj-stage"
+                style="display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:7px;min-width:175px;padding:14px;border:1px solid #93c5fd;border-radius:10px;background:#eff6ff;text-align:left;cursor:pointer"
+                aria-label="Open Store receipt"
+                @click="openPqStore"
+              >
+                <span style="font-size:11px;font-weight:700;color:#64748b">
+                  STORE
+                </span>
+                <strong style="font-size:15px;color:#1e40af">
+                  Pending Receipt
+                </strong>
+                <span style="font-size:12px;color:#475569">
+                  Awaiting Store confirmation
+                </span>
+                <strong style="font-size:17px;color:#1d4ed8">
+                  {{ fgPendingRouteQty('Store Pending') }} Nos.
+                </strong>
+                <span
+                  v-if="fgPendingRouteQty('Store Received') > 0"
+                  style="font-size:12px;font-weight:700;color:#15803d"
+                >
+                  Received: {{ fgPendingRouteQty('Store Received') }} Nos.
+                </span>
+              </button>
+              <button
+                type="button"
+                class="nmtg-fgj-stage"
+                :class="[
+                  'state-' + department.state,
+                  {
+                     selected: selectedDepartment === department.key,
+                     'is-current': (
+                         journey.partial_quantity?.active
+                           ? department.state === 'progress'
+                           : currentFgStage.key === department.key
+                       )
+                       && department.state !== 'blocked'
+                       && department.state !== 'completed'
+                   }
+                ]"
+                @click="selectFgDepartment(department.key)"
+              >
+                <div class="nmtg-fgj-stage-top">
+                  <span>D{{ department.number }}</span>
+                  <i :class="statusIcon(department.state)"></i>
+                </div>
+                <strong>{{ department.title }}</strong>
+                <small>{{ department.subtitle }}</small>
+                <span class="nmtg-fgj-stage-status">
+                  {{ department.label }}
+                </span>
+                <span
+                  v-if="['assembly', 'assembly_qc', 'packaging', 'wooden_packing'].includes(department.key)"
+                  class="nmtg-fgj-recorded-qty"
+                  :style="journey.partial_quantity?.active
+                    ? {
+                        fontSize: '13px',
+                        fontWeight: '800',
+                        lineHeight: '1.3',
+                        padding: '7px 9px'
+                      }
+                    : {}"
+                >
+                  {{ stageQuantityText(department) }}
+                </span>
+                <span
+                  v-if="department.key === 'dispatch' && fgPendingRouteQty('Direct Dispatch Pending') > 0"
+                  style="display:block;margin-top:6px;padding:6px 8px;border-radius:7px;background:#eff6ff;color:#1d4ed8;font-size:13px;font-weight:800"
+                >
+                  Pending Dispatch:
+                  {{ fgPendingRouteQty('Direct Dispatch Pending') }} Nos.
+                </span>
+              </button>
+              <span v-if="index < departments.length - 1"
+                    class="nmtg-fgj-connector">
+                <i class="pi pi-angle-right"></i>
+              </span>
+            </template>
+
+
+          </div>
+        </div>
+      </section>
+
+      <!-- FGPQ13 quantity-aware Store receipt drawer -->
+      <Teleport to="body">
+        <div
+          v-if="pqStoreOpen"
+          class="nmtg-ppc-modal-overlay nmtg-fgj-right-drawer-overlay"
+          @click.self="closePqStore"
+        >
+          <section
+            class="nmtg-ppc-modal nmtg-fgj-stage-modal nmtg-fgj-right-stage-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Store Partial Receipt"
+          >
+            <div class="nmtg-ppc-modal-header">
+              <div>
+                <h2>Store Receipt</h2>
+                <span class="nmtg-fgj-right-status">
+                  Quantity-wise FG Receipt
+                </span>
+              </div>
+              <button
+                type="button"
+                class="nmtg-ppc-modal-close"
+                :disabled="pqStoreBusy"
+                @click="closePqStore"
+                aria-label="Close Store receipt"
+              >
+                <i class="pi pi-times"></i>
+              </button>
+            </div>
+
+            <div class="nmtg-fgj-right-meta">
+              <div>
+                <span>Sales Order</span>
+                <strong>{{ valueOrDash(fg.so_no) }}</strong>
+              </div>
+              <div>
+                <span>Work Order</span>
+                <strong>{{ valueOrDash(fg.work_order_no) }}</strong>
+              </div>
+            </div>
+
+            <div
+              class="nmtg-fgj-stage-modal-body"
+              style="padding:20px;display:grid;gap:15px"
+            >
+              <div
+                style="padding:16px;border:1px solid #bfdbfe;border-radius:12px;background:#eff6ff"
+              >
+                <div style="font-size:12px;font-weight:700;color:#475569">
+                  PENDING STORE RECEIPT
+                </div>
+                <strong style="font-size:27px;font-weight:800;color:#1d4ed8">
+                  {{ fgPendingRouteQty('Store Pending') }} Nos.
+                </strong>
+                <div
+                  v-if="fgPendingRouteQty('Store Received') > 0"
+                  style="margin-top:6px;font-size:13px;color:#15803d"
+                >
+                  Already Received:
+                  {{ fgPendingRouteQty('Store Received') }} Nos.
+                </div>
+              </div>
+
+              <template v-if="fgPendingRouteQty('Store Pending') > 0">
+                <label
+                  for="fgpq-store-qty"
+                  style="font-weight:700;font-size:13px"
+                >
+                  Actual Received Qty
+                </label>
+                <input
+                  id="fgpq-store-qty"
+                  v-model="pqStoreQty"
+                  type="number"
+                  min="1"
+                  :max="fgPendingRouteQty('Store Pending')"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="Enter received quantity"
+                  :disabled="pqStoreBusy"
+                  style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px"
+                />
+
+                <label for="fgpq-store-remark" style="font-size:13px;font-weight:700">
+                  Remarks (optional)
+                </label>
+                <textarea
+                  id="fgpq-store-remark"
+                  v-model="pqStoreRemark"
+                  rows="2"
+                  maxlength="1000"
+                  placeholder="Store receipt remark"
+                  :disabled="pqStoreBusy"
+                  style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px"
+                ></textarea>
+              </template>
+
+              <p v-else>
+                No quantity is pending for Store receipt.
+              </p>
+
+              <p
+                v-if="pqStoreError"
+                role="alert"
+                style="color:#b91c1c;font-size:13px"
+              >
+                {{ pqStoreError }}
+              </p>
+
+              <div class="nmtg-fgj-modal-actions">
+                <button
+                  type="button"
+                  class="nmtg-fgj-modal-cancel"
+                  :disabled="pqStoreBusy"
+                  @click="closePqStore"
+                >
+                  Cancel
+                </button>
+                <button
+                  v-if="fgPendingRouteQty('Store Pending') > 0"
+                  type="button"
+                  class="nmtg-fgj-operation-button"
+                  :disabled="pqStoreBusy || !fgActionAccess.store"
+                  @click="submitPqStoreReceipt"
+                >
+                  <i class="pi pi-check"></i>
+                  {{ pqStoreBusy ? 'Saving...' : 'Confirm Store Receipt' }}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </Teleport>
+
+      <!-- NMTG_FG_PILL_MODAL_V1 -->
+<Teleport to="body">
+  <div
+    v-if="stageModalOpen"
+    class="nmtg-ppc-modal-overlay nmtg-fgj-right-drawer-overlay"
+    @click.self="closeStageModal"
+  >
+    <section
+      class="nmtg-ppc-modal nmtg-fgj-stage-modal nmtg-fgj-right-stage-drawer"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="selectedStage.title + ' Stage Control'"
+    >
+      <div class="nmtg-ppc-modal-header">
+        <div>
+          <h2>{{ selectedStage.title }}</h2>
+          <span class="nmtg-fgj-right-status" :class="'state-' + selectedStage.state"><i :class="statusIcon(selectedStage.state)" aria-hidden="true"></i>{{ selectedStage.label }}</span>
+          <p
+            v-if="['assembly', 'assembly_qc', 'packaging', 'wooden_packing'].includes(stageKey) && stageIsDone"
+            class="nmtg-fgj-modal-recorded-qty"
+          >
+            {{ stageQuantityText(selectedStage) }}
+          </p>
+        </div>
+        <button
+          type="button"
+          class="nmtg-ppc-modal-close"
+          :disabled="stageBusy"
+          @click="closeStageModal"
+          aria-label="Close department modal"
+        >
+          <i class="pi pi-times"></i>
+        </button>
+      </div>
+      <div class="nmtg-fgj-right-meta" aria-label="Sales order and work order">
+        <div><span>Sales Order</span><strong>{{ valueOrDash(fg.so_no) }}</strong></div>
+        <div><span>Work Order</span><strong>{{ valueOrDash(fg.work_order_no) }}</strong></div>
+      </div>
+      <div class="nmtg-fgj-stage-modal-body" :class="{ 'nmtg-fgj-stage-is-assembly': stageKey === 'assembly' && stageIsDone }">
+          <!-- NMTG_FG_PAGE3_STAGE_MODAL_V2 -->
+          <div class="nmtg-fgj-transition" v-if="stageNextLabel">
+            <div>
+              <span>Current Department</span>
+              <strong>{{ stageLabel }}</strong>
+            </div>
+            <i class="pi pi-arrow-right" aria-hidden="true"></i>
+            <div>
+              <span>Next Department</span>
+              <strong>{{ stageNextLabel }}</strong>
+            </div>
+          </div>
+
+      <details v-if="stageKey === 'assembly' && stageIsDone" open class="nmtg-fgj-activity-details">
+  <summary>Previous activity</summary>
+  <div class="nmtg-fgj-activity-content">
+    <div><span>Updated By</span><strong>{{ valueOrDash(selectedStage.updated_by) }}</strong></div>
+    <div><span>Updated At</span><strong>{{ valueOrDash(selectedStage.updated_at) }}</strong></div>
+    <div><span>Previous Remarks</span><strong>{{ valueOrDash(selectedStage.note) }}</strong></div>
+  </div>
+</details>
+<!-- NMTG_FG_STAGE_FLOW_UI_V1 -->
+          <div class="nmtg-fgj-operation-panel nmtg-fgj-stage-panel">
+            <div v-if="stageIsDerived" class="nmtg-fgj-operation-hint">
+              This status is derived automatically from SFG Job Card progress.
+              Manual advance and revert are not available.
+            </div>
+
+            <div v-else-if="fgAccessLoading" class="nmtg-fgj-operation-hint">
+              Checking department access...
+            </div>
+
+            <div v-else-if="stageIsTerminal" class="nmtg-fgj-operation-hint">
+              Actual Dispatch is recorded from the Dispatch action.
+              It is physical and final, and cannot be reverted.
+            </div>
+
+            <div v-else-if="stageStoreSkipped" class="nmtg-fgj-operation-hint">
+              Store is skipped on the Direct Dispatch route.
+            </div>
+
+            <div v-else-if="!stageCanAct" class="nmtg-fgj-operation-hint">
+              <template v-if="stageKey === 'wooden_packing'">
+                Wooden Packing action is not yet enabled.
+              </template>
+              <template v-else>
+                View only. {{ stageLabel }} department access required.
+              </template>
+            </div>
+
+            <template v-else>
+              <template v-if="stageCanNext">
+                <template v-if="stageNeedsQty">
+                  <div class="nmtg-fgj-modal-qty-grid">
+                    <div class="nmtg-fgj-modal-qty-cell">
+                      <span>Planned FG Qty</span>
+                      <strong>
+                        {{ fg.fg_qty_status === 'OK'
+                          && fg.calculated_fg_qty != null
+                            ? fg.calculated_fg_qty + ' Nos.'
+                            : 'Verification Required' }}
+                      </strong>
+                    </div>
+                    <div class="nmtg-fgj-modal-qty-cell">
+                      <label for="fg-stage-actual-qty">
+                        Actual Qty (required)
+                      </label>
+                      <input
+                        id="fg-stage-actual-qty"
+                        v-model="stageQty"
+                        type="number"
+                        min="1"
+                        :max="stageKey === 'assembly' && fgPartialActive
+                          ? (assemblyAvailable ?? 0)
+                          : 1000000"
+                        step="1"
+                        inputmode="numeric"
+                        placeholder="Enter quantity"
+                        :disabled="stageBusy"
+                      />
+                    </div>
+                  </div>
+                  <div
+                    v-if="stageKey === 'assembly' && fgPartialActive"
+                    class="nmtg-fgj-operation-hint"
+                    style="margin-bottom:12px;padding:14px 16px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;color:#1e3a8a"
+                  >
+                    <strong style="display:block;font-size:23px;font-weight:800;line-height:1.35;color:#1d4ed8;margin-bottom:4px">
+                      Available at Assembly: {{ assemblyAvailable ?? 0 }} Nos.
+                    </strong>
+                    <div>
+                      Enter the quantity to advance.
+                      Remaining quantity stays at Assembly.
+                    </div>
+                  </div>
+                </template>
+                <!-- NMTG_FGPQ08_PACKING_BALANCE_UI -->
+                <div
+                  v-if="stageKey === 'packaging' && journey.partial_quantity?.active"
+                  style="padding:14px 16px;margin:0 0 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px"
+                >
+                  <div style="font-size:12px;font-weight:700;color:#64748b;margin-bottom:5px">
+                    AVAILABLE AT BOX PACKING
+                  </div>
+                  <strong style="display:block;font-size:26px;font-weight:800;line-height:1.3;color:#1d4ed8">
+                    {{ journey.partial_quantity.stages.find(
+                      row => row.department === 'Packaging'
+                    )?.available ?? 0 }} Nos.
+                  </strong>
+                  <div style="font-size:12px;color:#475569;margin-top:5px">
+                    Live quantity received from Assembly.
+                  </div>
+                </div>
+                <template v-if="stageKey === 'assembly_qc'">
+                  <div class="nmtg-fgj-qc2-label">
+                    QC2 Inspection Decision (required)
+                  </div>
+                  <div class="nmtg-fgj-qc2-options"
+                       role="radiogroup"
+                       aria-label="QC2 Inspection Decision">
+                    <label
+                      v-for="decision in ['Approved', 'On Hold', 'Rejected']"
+                      :key="decision"
+                      class="nmtg-fgj-qc2-option"
+                      :class="{ 'is-selected': qc2Decision === decision }"
+                    >
+                      <input
+                        v-model="qc2Decision"
+                        type="radio"
+                        name="qc2-inspection-decision"
+                        :value="decision"
+                        :disabled="stageBusy"
+                      />
+                      <span class="nmtg-fgj-qc2-dot"
+                            aria-hidden="true"></span>
+                      <span>{{ decision }}</span>
+                    </label>
+                  </div>
+                </template>
+                <template v-if="stageNeedsRoute">
+                  <label for="fg-stage-route">Move FG To</label>
+                  <div class="nmtg-fgj-destinations"
+     role="radiogroup"
+     aria-label="Move FG To">
+  <label
+    v-for="choice in routeChoices"
+    :key="choice.value"
+    class="nmtg-fgj-destination-card"
+    :class="{ 'is-selected': stageRouteChoice === choice.value }"
+  >
+    <input
+      type="radio"
+      name="fg-stage-route"
+      :value="choice.value"
+      v-model="stageRouteChoice"
+      class="nmtg-fgj-destination-input"
+    />
+    <span class="nmtg-fgj-destination-mark"
+          aria-hidden="true"></span>
+    <i :class="choice.icon"
+       class="nmtg-fgj-destination-icon"
+       aria-hidden="true"></i>
+    <span class="nmtg-fgj-destination-copy">
+      <strong>{{ choice.label }}</strong>
+      <small>{{ choice.description }}</small>
+    </span>
+  </label>
+</div>
+                </template>
+
+                <label for="fg-stage-remark">
+                  {{ stageKey === 'assembly_qc'
+                    ? (qc2Decision === 'Approved'
+                        ? 'QC2 Inspection Remark (optional)'
+                        : 'QC2 Inspection Reason (required)')
+                    : 'Remarks (optional)' }}
+                </label>
+                <textarea
+                  id="fg-stage-remark"
+                  v-model="stageRemark"
+                  rows="2"
+                  maxlength="1000"
+                  :placeholder="stageKey === 'assembly_qc' && qc2Decision !== 'Approved' ? 'Enter inspection reason' : 'Optional remark for this stage'"
+                ></textarea>
+
+                <div class="nmtg-fgj-modal-actions">
+                  <button type="button" class="nmtg-fgj-modal-cancel"
+                          :disabled="stageBusy" @click="closeStageModal">
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    class="nmtg-fgj-operation-button"
+                    :disabled="stageBusy"
+                    @click="submitStageAction('next')"
+                  >
+                    <i class="pi pi-arrow-right"></i>
+                    {{ stageBusy
+                      ? 'Saving...'
+                      : (stageKey === 'assembly_qc'
+                          ? 'Record QC2 Decision'
+                          : 'Advance to ' + stageNextLabel) }}
+                  </button>
+                </div>
+              </template>
+
+              <template v-if="stageCanRevert">
+                <button
+                  v-if="!stageRevertMode"
+                  type="button"
+                  class="nmtg-fgj-operation-button nmtg-fgj-revert-button"
+                  :disabled="stageBusy"
+                  @click="stageRevertMode = true"
+                >
+                  <i class="pi pi-undo"></i>
+                  Revert This Stage
+                </button>
+
+                <template v-else>
+                  <label for="fg-revert-remark">
+                    Revert Reason (required)
+                  </label>
+                  <textarea
+                    id="fg-revert-remark"
+                    v-model="stageRemark"
+                    rows="2"
+                    maxlength="1000"
+                    placeholder="State why this stage is being reverted"
+                  ></textarea>
+
+                  <div class="nmtg-fgj-stage-actions">
+                    <button
+                      type="button"
+                      class="nmtg-fgj-operation-button nmtg-fgj-revert-button"
+                      :disabled="stageBusy || !stageRemark.trim()"
+                      @click="submitStageAction('revert')"
+                    >
+                      {{ stageBusy ? 'Saving...' : 'Confirm Revert' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="nmtg-fgj-operation-button nmtg-fgj-cancel-button"
+                      :disabled="stageBusy"
+                      @click="stageRevertMode = false; stageRemark = ''"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </template>
+              </template>
+
+              <div
+                v-if="!stageCanNext && !stageCanRevert"
+                class="nmtg-fgj-operation-hint"
+              >
+                No stage action is available at present.
+              </div>
+            </template>
+
+            <div
+              v-if="stageError"
+              class="nmtg-fgj-operation-error"
+              role="alert"
+            >
+              {{ stageError }}
+            </div>
+
+            <div
+              v-if="stageNotice"
+              class="nmtg-fgj-operation-success"
+              role="status"
+            >
+              {{ stageNotice }}
+            </div>
+          </div>
+          <div
+            v-if="false && activeOperationDepartment"
+            class="nmtg-fgj-operation-panel"
+          >
+            <div class="nmtg-fgj-operation-heading">
+              <i class="pi pi-cog"></i>
+              Department Operation
+            </div>
+
+            <div class="nmtg-fgj-operation-row">
+              <span>Operation Status</span>
+              <strong>{{ activeOperationStatus }}</strong>
+            </div>
+
+            <div v-if="fgAccessLoading" class="nmtg-fgj-operation-hint">
+              Checking department access...
+            </div>
+
+            <div
+              v-else-if="!operationCanEdit"
+              class="nmtg-fgj-operation-hint"
+            >
+              View only. Department operation access required.
+            </div>
+
+            <button
+              v-if="false"
+              type="button"
+              class="nmtg-fgj-operation-button"
+              :disabled="fgActionBusy || fgAccessLoading"
+              @click="submitInlineFgOperation"
+            >
+              <i
+                :class="nextOperationAction === 'Start'
+                  ? 'pi pi-play'
+                  : 'pi pi-check-circle'"
+              ></i>
+              {{ fgActionBusy ? 'Saving...' :
+                 nextOperationAction + ' ' + activeOperationDepartment }}
+            </button>
+
+            <div
+              v-if="fgActionError"
+              class="nmtg-fgj-operation-error"
+              role="alert"
+            >
+              {{ fgActionError }}
+            </div>
+
+            <div
+              v-if="fgActionNotice"
+              class="nmtg-fgj-operation-success"
+              role="status"
+            >
+              {{ fgActionNotice }}
+            </div>
+          </div>
+
+          <div
+            v-if="selectedDepartment === 'packaging'"
+            class="nmtg-fgj-flow-panel"
+          >
+            <h3>FG Movement</h3>
+            <div class="nmtg-fgj-flow-info">
+              Current Route: <strong>{{ fgRoute }}</strong>
+            </div>
+
+            <template v-if="fgCanSelectMovement">
+              <label for="fg-route-choice">Move FG To</label>
+              <div class="nmtg-fgj-destinations"
+     role="radiogroup"
+     aria-label="Move FG To">
+  <label
+    v-for="choice in routeChoices"
+    :key="choice.value"
+    class="nmtg-fgj-destination-card"
+    :class="{ 'is-selected': fgRouteChoice === choice.value }"
+  >
+    <input
+      type="radio"
+      name="fg-route-choice"
+      :value="choice.value"
+      v-model="fgRouteChoice"
+      class="nmtg-fgj-destination-input"
+    />
+    <span class="nmtg-fgj-destination-mark"
+          aria-hidden="true"></span>
+    <i :class="choice.icon"
+       class="nmtg-fgj-destination-icon"
+       aria-hidden="true"></i>
+    <span class="nmtg-fgj-destination-copy">
+      <strong>{{ choice.label }}</strong>
+      <small>{{ choice.description }}</small>
+    </span>
+  </label>
+</div>
+
+              <label for="fg-route-remark">Movement Remarks</label>
+              <textarea
+                id="fg-route-remark"
+                v-model="fgMovementRemark"
+                rows="2"
+                maxlength="1000"
+                placeholder="Enter movement remarks"
+              ></textarea>
+
+              <button
+                type="button"
+                class="nmtg-fgj-operation-button"
+                :disabled="fgMovementBusy || !fgRouteChoice ||
+                  fgActionBusy || fgStoreBusy"
+                @click="submitFgRouteInline"
+              >
+                {{ fgMovementBusy ? 'Saving...' : 'Confirm Movement' }}
+              </button>
+            </template>
+
+            <p v-else class="nmtg-fgj-operation-hint">
+              Movement is available after Packaging completion,
+              subject to department permission and Store receipt.
+            </p>
+          </div>
+
+          <div
+            v-if="selectedDepartment === 'store'"
+            class="nmtg-fgj-flow-panel"
+          >
+            <h3>FG Store Receipt</h3>
+
+            <div class="nmtg-fgj-flow-info">
+              Movement Route: <strong>{{ fgRoute }}</strong>
+            </div>
+
+            <template v-if="fgCanReceiveStore">
+              <label for="fg-store-remark">Receipt Remarks</label>
+              <textarea
+                id="fg-store-remark"
+                v-model="fgStoreRemark"
+                rows="2"
+                maxlength="1000"
+                placeholder="Enter receipt remarks"
+              ></textarea>
+
+              <button
+                type="button"
+                class="nmtg-fgj-operation-button"
+                :disabled="fgStoreBusy || fgMovementBusy ||
+                  fgActionBusy"
+                @click="submitFgStoreInline"
+              >
+                {{ fgStoreBusy ? 'Saving...' : 'Confirm Store Receipt' }}
+              </button>
+            </template>
+
+            <p v-else class="nmtg-fgj-operation-hint">
+              Store receipt requires the Store movement route,
+              completed Packaging and Store authorization.
+            </p>
+          </div>
+
+          <div
+            v-if="(selectedDepartment === 'packaging' ||
+              selectedDepartment === 'store') && fgFlowError"
+            class="nmtg-fgj-operation-error"
+            role="alert"
+          >
+            {{ fgFlowError }}
+          </div>
+
+          <div
+            v-if="(selectedDepartment === 'packaging' ||
+              selectedDepartment === 'store') && fgFlowNotice"
+            class="nmtg-fgj-operation-success"
+            role="status"
+          >
+            {{ fgFlowNotice }}
+          </div>
+
+          <div
+            v-if="selectedDepartment === 'dispatch'"
+            class="nmtg-fgj-final-panel"
+          >
+            <h3>Actual Dispatch</h3>
+
+            <div
+              v-if="fgAlreadyDispatched"
+              class="nmtg-fgj-final-hint"
+              style="padding:12px;margin-bottom:12px"
+            >
+              <strong>Actual Dispatch Completed</strong>
+              <p>This FG is already dispatched. Further changes are locked.</p>
+              <p v-if="props.journey.actual_dispatch?.actual_dispatch_date || props.fg.actual_dispatch_date">
+                Actual Dispatch Date:
+                {{ props.journey.actual_dispatch?.actual_dispatch_date || props.fg.actual_dispatch_date }}
+              </p>
+            </div>
+
+            <template v-if="fgCanEditDispatch">
+              <label for="fg-actual-dispatch-date">
+                Actual Dispatch Date
+              </label>
+
+            <DatePicker
+              inputId="fg-actual-dispatch-date"
+              v-model="fgDispatchCalendarValue"
+              dateFormat="dd-mm-yy"
+              :manualInput="false"
+              :showOnFocus="true"
+              :maxDate="fgDispatchMaxDate"
+              :disabled="fgFinalBusy"
+              showIcon
+              iconDisplay="input"
+              appendTo="body"
+              panelClass="nmtg-fgj-dispatch-date-panel"
+              class="nmtg-fgj-dispatch-date"
+            />
+
+
+            <button
+              type="button"
+              class="nmtg-fgj-operation-button"
+              :disabled="fgFinalBusy || fgDispatchAccess.loading || !fgDispatchDate"
+              @click="submitFgDispatchInline"
+            >
+              <i class="pi pi-send"></i>
+              {{
+                fgFinalBusy
+                  ? 'Processing...'
+                  : 'Confirm Actual Dispatch'
+              }}
+            </button>
+
+            <p class="nmtg-fgj-final-hint">
+              Actual Dispatch requires all applicable approvals
+              and FG traceability clearance.
+              Backend safety gates prevent invalid dispatch.
+            </p>
+            </template>
+
+            <p
+              v-if="!fgCanEditDispatch && !fgAlreadyDispatched"
+              class="nmtg-fgj-operation-hint"
+            >
+              {{ fgAccessLoading
+                ? 'Checking Dispatch authorization...'
+                : (fgActionError ||
+                   'View only. Dispatch authorization required.') }}
+            </p>
+          </div>
+
+          <div
+            v-if="selectedDepartment === 'dispatch' && fgFinalError"
+            class="nmtg-fgj-operation-error"
+            role="alert"
+          >
+            {{ fgFinalError }}
+          </div>
+
+          <div
+            v-if="selectedDepartment === 'dispatch' && fgFinalNotice"
+            class="nmtg-fgj-operation-success"
+            role="status"
+          >
+            {{ fgFinalNotice }}
+          </div>
+
+
+      <details v-if="!(stageKey === 'assembly' && stageIsDone)" class="nmtg-fgj-activity-details">
+  <summary>Previous activity</summary>
+  <div class="nmtg-fgj-activity-content">
+    <div><span>Updated By</span><strong>{{ valueOrDash(selectedStage.updated_by) }}</strong></div>
+    <div><span>Updated At</span><strong>{{ valueOrDash(selectedStage.updated_at) }}</strong></div>
+    <div><span>Previous Remarks</span><strong>{{ valueOrDash(selectedStage.note) }}</strong></div>
+  </div>
+</details>
+      </div>
+    </section>
+  </div>
+</Teleport><!-- NMTG_PPC_SIDE_DRAWER_V2 -->
+      <Teleport to="body">
+        <div
+          v-if="ppcDrawerOpen"
+          class="nmtg-ppc-modal-overlay nmtg-fgj-right-drawer-overlay"
+          @click.self="closePpcDrawer"
+        >
+          <aside
+            class="nmtg-ppc-modal nmtg-fgj-right-ppc-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="SFG Job Card Traceability"
+          >
+            <div class="nmtg-ppc-modal-header">
+              <div>
+                <span>Production SFG Status</span>
+                <h2>SFG / Job Card Traceability</h2>
+                <p>{{ valueOrDash(fg.assembly_name) }}</p>
+              </div>
+
+              <button
+                type="button"
+                class="nmtg-ppc-modal-close"
+                aria-label="Close drawer"
+                @click="closePpcDrawer"
+              >
+                <i class="fa fa-times" aria-hidden="true"></i>
+              </button>
+            </div>
+
+            <div class="nmtg-ppc-modal-summary">
+              <span>SO: {{ valueOrDash(fg.so_no) }}</span>
+              <span>WO: {{ valueOrDash(fg.work_order_no) }}</span>
+              <span>Linked JCs: {{ ppcSfgComponents.length }}</span>
+            </div>
+
+            <div
+              v-if="ppcSfgGroups.length"
+              class="nmtg-ppc-modal-tabs"
+              role="tablist"
+              aria-label="SFG selection"
+            >
+              <button
+                v-for="(sfg, index) in ppcSfgGroups"
+                :key="sfg.key"
+                type="button"
+                role="tab"
+                class="nmtg-ppc-modal-tab"
+                :class="{ active: activePpcSfg === sfg.key }"
+                :aria-selected="activePpcSfg === sfg.key"
+                @click="selectPpcSfg(sfg.key)"
+              >
+                <strong>SFG {{ index + 1 }}</strong>
+                <small>{{ sfg.code }}</small>
+                <span>{{ sfg.components.length }} JC</span>
+              </button>
+            </div>
+
+            <div class="nmtg-ppc-modal-body">
+<!-- NMTG_PPC_SFG_COLLAPSIBLE_V2 -->
+          <div
+            v-if="ppcDrawerOpen"
+            class="nmtg-ppc-sfg-container"
+          >
+            <div class="nmtg-ppc-sfg-title">
+              <i class="fa fa-sitemap" aria-hidden="true"></i>
+              SFG / Job Card Traceability
+            </div>
+
+            <div v-if="ppcSfgLoading" class="nmtg-ppc-sfg-message">
+              Loading linked Job Cards...
+            </div>
+
+            <div
+              v-else-if="ppcSfgError"
+              class="nmtg-ppc-sfg-message"
+              role="alert"
+            >
+              {{ ppcSfgError }}
+            </div>
+
+            <div
+              v-else-if="!ppcSfgComponents.length"
+              class="nmtg-ppc-sfg-message"
+            >
+              No linked Job Cards available.
+            </div>
+
+            <div
+              v-for="(component, jcIndex) in activePpcSfgComponents"
+              :key="ppcJcKey(component, jcIndex)"
+              class="nmtg-ppc-jc-card"
+            >
+              <button
+                type="button"
+                class="nmtg-ppc-jc-heading"
+                :aria-expanded="Boolean(expandedPpcJcs[ppcJcKey(component, jcIndex)])"
+                @click="togglePpcJc(ppcJcKey(component, jcIndex))"
+              >
+                <span class="nmtg-ppc-jc-heading-text">
+                  <strong>JC {{ component.job_card_no }}</strong>
+                  <small>
+                    {{ component.item_name || component.child_code || '-' }}
+                  </small>
+                </span>
+                <i
+                  class="fa"
+                  :class="expandedPpcJcs[ppcJcKey(component, jcIndex)]
+                    ? 'fa-chevron-up' : 'fa-chevron-down'"
+                  aria-hidden="true"
+                ></i>
+              </button>
+
+              <!-- NMTG_PPC_QUANTITY_UI_V1 -->
+              <div class="nmtg-ppc-jc-qty-summary">
+                <div>
+                  <span>JC Planned</span>
+                  <strong>{{ ppcQtyValue(component.jc_planned_qty) }}</strong>
+                </div>
+                <div>
+                  <span>Actual</span>
+                  <strong>{{ ppcQtyValue(component.actual_qty) }}</strong>
+                </div>
+                <div>
+                  <span>Pending</span>
+                  <strong>{{ ppcQtyValue(component.jc_pending_qty) }}</strong>
+                </div>
+                <div>
+                  <span>Hold</span>
+                  <strong>{{ ppcQtyValue(component.jc_hold_qty) }}</strong>
+                </div>
+                <div>
+                  <span>Rejected</span>
+                  <strong>{{ ppcQtyValue(component.jc_rejected_qty) }}</strong>
+                </div>
+              </div>
+
+
+              <div
+                v-if="!component.has_stage_qty_records"
+                class="nmtg-ppc-jc-qty-notice"
+              >
+                <i
+                  class="pi pi-info-circle"
+                  aria-hidden="true"
+                ></i>
+                Process quantity records are not available.
+                JC-level quantities are shown above.
+              </div>
+              <div
+                v-if="component.has_stage_qty_records
+                  && (component.process_timeline || []).filter(
+                       p => p.quantity_recorded).length
+                     < (component.process_timeline || []).length"
+                class="nmtg-ppc-jc-qty-notice"
+              >
+                <i
+                  class="pi pi-info-circle"
+                  aria-hidden="true"
+                ></i>
+                Stage quantities recorded for
+                {{ (component.process_timeline || []).filter(
+                     p => p.quantity_recorded).length }}
+                of {{ (component.process_timeline || []).length }}
+                processes. The others have no record.
+              </div>
+
+              <div
+                v-if="expandedPpcJcs[ppcJcKey(component, jcIndex)]"
+                class="nmtg-ppc-jc-processes"
+              >
+                <div
+                  v-for="(process, processIndex) in (component.process_timeline || [])"
+                  :key="processIndex"
+                  class="nmtg-ppc-process"
+                >
+                  <div
+                    class="nmtg-ppc-process-indicator"
+                    :class="'nmtg-ppc-process-' + ppcProcessStatus(process)"
+                  >
+                    <i
+                      class="fa"
+                      :class="ppcProcessStatus(process) === 'completed'
+                        ? 'fa-check' :
+                        ppcProcessStatus(process) === 'current'
+                          ? 'fa-circle' : 'fa-clock-o'"
+                      aria-hidden="true"
+                    ></i>
+                  </div>
+
+                  <div class="nmtg-ppc-process-content">
+                    <div class="nmtg-ppc-process-top">
+                      <strong>
+                        {{ processIndex + 1 }}. {{ process.process_name }}
+                      </strong>
+                      <span
+                        class="nmtg-ppc-process-status"
+                        :class="'nmtg-ppc-status-' + ppcProcessStatus(process)"
+                      >
+                        {{ ppcProcessStatus(process) }}
+                      </span>
+                    </div>
+
+                    <div class="nmtg-ppc-process-times">
+                      <span>In: {{ ppcProcessTime(process.in_time) }}</span>
+                      <span>Out: {{ ppcProcessTime(process.out_time) }}</span>
+                    </div>
+
+                    <div v-if="component.has_stage_qty_records && process.quantity_recorded"
+                      class="nmtg-ppc-stage-qty">
+                      <template
+                        v-if="process.quantity_recorded && process.stage_quantity"
+                      >
+                        <div>
+                          <span>Available</span>
+                          <strong>{{ ppcQtyValue(process.stage_quantity.qty_available) }}</strong>
+                        </div>
+                        <div>
+                          <span>Hold</span>
+                          <strong>{{ ppcQtyValue(process.stage_quantity.qty_hold) }}</strong>
+                        </div>
+                        <div>
+                          <span>Rejected</span>
+                          <strong>{{ ppcQtyValue(process.stage_quantity.qty_rejected) }}</strong>
+                        </div>
+                        <div>
+                          <span>Moved Out</span>
+                          <strong>{{ ppcQtyValue(process.stage_quantity.qty_moved_out) }}</strong>
+                        </div>
+                      </template>
+
+                      <div
+                        v-else-if="process.quantity_recorded"
+                        class="nmtg-ppc-qty-empty"
+                      >
+                        Multiple stage records - review required
+                      </div>
+
+                      <div
+                        v-else
+                        class="nmtg-ppc-qty-empty"
+                      >
+                        Quantity: Not Recorded
+                      </div>
+                    </div>
+
+
+                    <div
+                      v-if="process.is_subcontract && process.vendor_name"
+                      class="nmtg-ppc-process-vendor"
+                    >
+                      Vendor: {{ process.vendor_name }}
+                    </div>
+                  </div>
+                </div>
+
+                <p
+                  v-if="!(component.process_timeline || []).length"
+                  class="nmtg-ppc-sfg-message"
+                >
+                  No saved process timeline.
+                </p>
+              </div>
+            </div>
+          </div>
+
+
+            </div>
+          </aside>
+        </div>
+      </Teleport>
+
+
+    </template>
+  </div>
+</template>
+
+<style scoped>
+/* NMTG_FG_DEPARTMENT_JOURNEY_STYLE_V1 */
+.nmtg-fgj {
+  width: 100%;
+  min-width: 0;
+  color: var(--dvv-text, #203348);
+  font-family: inherit;
+}
+.nmtg-fgj-panel {
+  min-width: 0;
+  margin-bottom: 11px;
+  padding: 15px;
+  border: 1px solid var(--dvv-border, #dfe5ea);
+  border-radius: 9px;
+  background: var(--dvv-surface, #fff);
+}
+.nmtg-fgj-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 15px;
+  margin-bottom: 14px;
+}
+.nmtg-fgj-section-head h2, .nmtg-fgj-current h2 {
+  margin: 3px 0 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+.nmtg-fgj-section-head p {
+  margin: 4px 0 0;
+  color: var(--dvv-muted, #7b8794);
+  font-size: 12px;
+}
+.nmtg-fgj-eyebrow {
+  display: block;
+  color: var(--dvv-muted, #7b8794);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .035em;
+}
+.nmtg-fgj-muted {
+  color: var(--dvv-muted, #7b8794);
+  font-size: 11px;
+}
+.nmtg-fgj-info-grid {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 15px;
+}
+.nmtg-fgj-info-grid span, .nmtg-fgj-detail span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--dvv-muted, #7b8794);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.nmtg-fgj-info-grid strong, .nmtg-fgj-detail strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 600;
+}
+.nmtg-fgj-progress-summary {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  white-space: nowrap;
+}
+.nmtg-fgj-progress-summary strong {
+  color: var(--dvv-blue, #0288f7);
+  font-size: 20px;
+}
+.nmtg-fgj-progress-summary span {
+  color: var(--dvv-muted, #7b8794);
+  font-size: 10px;
+}
+.nmtg-fgj-progress {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--dvv-surface-soft, #eef1f5);
+}
+.nmtg-fgj-progress > span {
+  display: block;
+  height: 100%;
+  background: #188d50;
+}
+.nmtg-fgj-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 13px;
+  margin: 12px 0;
+  font-size: 10px;
+  color: var(--dvv-text-2, #526171);
+}
+.nmtg-fgj-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.nmtg-fgj-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #cbd4dc;
+}
+.nmtg-fgj-legend i.completed { background: #188d50; }
+.nmtg-fgj-legend i.progress { background: #0288f7; }
+.nmtg-fgj-legend i.blocked { background: #cf4444; }
+.nmtg-fgj-route-scroll { overflow-x: auto; padding: 4px 0 12px; }
+.nmtg-fgj-route {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  min-width: 100%;
+}
+.nmtg-fgj-stage {
+  width: 160px;
+  min-height: 146px;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--dvv-border, #dfe5ea);
+  border-radius: 9px;
+  background: var(--dvv-surface-soft, #f7f9fb);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nmtg-fgj-stage.selected { outline: 2px solid #0288f7; }
+.nmtg-fgj-stage.state-completed {
+  background: #eef9f2;
+  border-color: #92d7ad;
+}
+.nmtg-fgj-stage.state-progress {
+  background: #edf7ff;
+  border-color: #82c6f3;
+}
+.nmtg-fgj-stage.state-blocked {
+  background: #fff0f0;
+  border-color: #eba9a9;
+}
+.nmtg-fgj-stage.state-skipped { opacity: .65; }
+.nmtg-fgj-stage-top {
+  display: flex;
+  justify-content: space-between;
+  color: var(--dvv-muted, #7b8794);
+  font-size: 11px;
+}
+.nmtg-fgj-stage > strong { font-size: 13px; }
+.nmtg-fgj-stage > small {
+  color: var(--dvv-muted, #7b8794);
+  font-size: 10px;
+}
+.nmtg-fgj-stage-status {
+  margin-top: auto;
+  font-size: 11px;
+  font-weight: 650;
+}
+.nmtg-fgj-connector {
+  display: flex;
+  width: 28px;
+  justify-content: center;
+  color: #abb7c3;
+}
+.nmtg-fgj-lower {
+  display: grid;
+  grid-template-columns: minmax(0,1.7fr) minmax(290px,.7fr);
+  gap: 11px;
+  align-items: start;
+}
+.nmtg-fgj-table-scroll { overflow-x: auto; }
+.nmtg-fgj-table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.nmtg-fgj-table-scroll th, .nmtg-fgj-table-scroll td {
+  padding: 10px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--dvv-border, #dfe5ea);
+  white-space: nowrap;
+}
+.nmtg-fgj-table-scroll th {
+  background: var(--dvv-surface-soft, #f7f9fb);
+  color: var(--dvv-muted, #7b8794);
+  font-size: 10px;
+}
+.nmtg-fgj-table-scroll tbody tr { cursor: pointer; }
+.nmtg-fgj-table-scroll tbody tr:hover,
+.nmtg-fgj-table-scroll tbody tr.active {
+  background: var(--dvv-surface-soft, #f7f9fb);
+}
+.nmtg-fgj-state {
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #eef1f5;
+}
+.nmtg-fgj-state.state-completed { background: #eef9f2; color: #188d50; }
+.nmtg-fgj-state.state-progress { background: #edf7ff; color: #0288f7; }
+.nmtg-fgj-state.state-blocked { background: #fff0f0; color: #cf4444; }
+.nmtg-fgj-selected-state {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 7px;
+  background: var(--dvv-surface-soft, #f7f9fb);
+  color: var(--dvv-blue, #0288f7);
+  font-size: 13px;
+  font-weight: 650;
+}
+.nmtg-fgj-detail {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--dvv-border, #dfe5ea);
+}
+.nmtg-fgj-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 11px;
+  padding: 9px 12px;
+  border: 1px solid var(--dvv-border, #dfe5ea);
+  border-radius: 6px;
+  background: var(--dvv-surface, #fff);
+  color: var(--dvv-text, #203348);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.nmtg-fgj-empty {
+  padding: 20px 0;
+  text-align: center;
+  color: var(--dvv-muted, #7b8794);
+  font-size: 12px;
+}
+.nmtg-fgj-event {
+  display: grid;
+  grid-template-columns: 20px minmax(0,1fr) auto;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--dvv-border, #dfe5ea);
+  font-size: 12px;
+}
+.nmtg-fgj-event > i { color: #0288f7; }
+.nmtg-fgj-event p {
+  margin: 3px 0 0;
+  color: var(--dvv-muted, #7b8794);
+}
+.nmtg-fgj-event-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  color: var(--dvv-muted, #7b8794);
+  font-size: 10px;
+}
+@media (max-width: 1000px) {
+  .nmtg-fgj-lower { grid-template-columns: 1fr; }
+}
+@media (max-width: 650px) {
+  .nmtg-fgj-info-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .nmtg-fgj-section-head { flex-wrap: wrap; }
+  .nmtg-fgj-event { grid-template-columns: 20px minmax(0,1fr); }
+  .nmtg-fgj-event-meta { grid-column: 2; align-items: flex-start; }
+}
+
+/* NMTG_FG_COMPACT_STATUS_V1 */
+
+/* Smaller legend labels and color indicators */
+.nmtg-fgj-legend {
+  gap: 12px !important;
+  font-size: 10px !important;
+}
+
+.nmtg-fgj-legend span {
+  font-size: 10px !important;
+  gap: 4px !important;
+}
+
+.nmtg-fgj-legend i,
+.nmtg-fgj-legend .dot {
+  width: 6px !important;
+  height: 6px !important;
+  min-width: 6px !important;
+  font-size: 6px !important;
+}
+
+/* Compact status pills in department timeline */
+.nmtg-fgj-state {
+  display: inline-flex !important;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 6px !important;
+  border-radius: 4px !important;
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  line-height: 1.25 !important;
+}
+
+/* Smaller status text on department cards */
+.nmtg-fgj-stage-status {
+  font-size: 10px !important;
+  line-height: 1.25 !important;
+}
+
+/* Compact selected department status */
+.nmtg-fgj-selected-state {
+  padding: 7px 9px !important;
+  font-size: 11px !important;
+}
+
+
+/* NMTG_FG_COMPACT_STEPPER_V1 */
+/* Visual-only compact seven-department stepper. */
+
+.nmtg-fgj-stage {
+    flex: 0 0 122px !important;
+    width: 122px !important;
+    min-width: 122px !important;
+    max-width: 122px !important;
+    min-height: 86px !important;
+    height: 86px !important;
+    padding: 9px 10px !important;
+    border: 1px solid #e0e7ef !important;
+    border-radius: 7px !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    transform: none !important;
+    overflow: hidden;
+}
+
+.nmtg-fgj-stage:hover {
+    transform: none !important;
+    background: #f5f9ff !important;
+    border-color: #9ac6eb !important;
+    box-shadow: none !important;
+}
+
+.nmtg-fgj-stage.selected {
+    border: 1px solid #83b7e6 !important;
+    border-bottom: 3px solid #0877cd !important;
+    background: #f1f7ff !important;
+    box-shadow: none !important;
+}
+
+.nmtg-fgj-stage.state-completed {
+    background: #f2faf5 !important;
+    border-color: #b7ddc8 !important;
+    box-shadow: none !important;
+}
+
+.nmtg-fgj-stage.state-progress {
+    background: #f1f7ff !important;
+    border-color: #b2d5f2 !important;
+    box-shadow: none !important;
+}
+
+.nmtg-fgj-stage.state-pending {
+    background: #ffffff !important;
+    box-shadow: none !important;
+}
+
+.nmtg-fgj-stage.state-blocked {
+    background: #fff7f6 !important;
+    box-shadow: none !important;
+}
+
+.nmtg-fgj-stage.selected {
+    border-bottom: 3px solid #0877cd !important;
+}
+
+.nmtg-fgj-stage-top {
+    margin: 0 !important;
+    padding: 0 !important;
+    font-size: 9px !important;
+    line-height: 1 !important;
+}
+
+.nmtg-fgj-stage-top i {
+    font-size: 12px !important;
+}
+
+.nmtg-fgj-stage strong {
+    display: block;
+    font-size: 12px !important;
+    line-height: 1.15 !important;
+    margin: 2px 0 0 !important;
+}
+
+.nmtg-fgj-stage small {
+    display: none !important;
+}
+
+.nmtg-fgj-stage-status {
+    font-size: 9px !important;
+    line-height: 1.15 !important;
+    font-weight: 600 !important;
+    padding: 0 !important;
+    margin-top: 3px !important;
+}
+
+@media (max-width: 700px) {
+    .nmtg-fgj-stage {
+        flex-basis: 110px !important;
+        width: 110px !important;
+        min-width: 110px !important;
+        max-width: 110px !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nmtg-fgj-stage {
+        transition: none !important;
+    }
+}
+
+
+/* Inline FG department operations */
+
+.nmtg-fgj-operation-panel {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e3eaf2;
+}
+
+.nmtg-fgj-operation-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 13px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #254565;
+}
+
+.nmtg-fgj-operation-heading i {
+  color: #0877cd;
+}
+
+.nmtg-fgj-operation-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  font-size: 11px;
+  padding: 8px 0 13px;
+}
+
+.nmtg-fgj-operation-row span {
+  color: #64748b;
+}
+
+.nmtg-fgj-operation-row strong {
+  color: #223750;
+}
+
+.nmtg-fgj-operation-button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 39px;
+  border: 1px solid #0877cd;
+  border-radius: 8px;
+  background: #0877cd;
+  color: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.nmtg-fgj-operation-button:hover:not(:disabled) {
+  background: #0565ae;
+}
+
+.nmtg-fgj-operation-button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.nmtg-fgj-operation-hint {
+  padding: 10px;
+  background: #f4f7fb;
+  border-radius: 7px;
+  font-size: 11px;
+  color: #66788c;
+}
+
+.nmtg-fgj-operation-error,
+.nmtg-fgj-operation-success {
+  margin-top: 10px;
+  padding: 9px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.nmtg-fgj-operation-error {
+  background: #fff1f1;
+  color: #b42318;
+}
+
+.nmtg-fgj-operation-success {
+  background: #effaf3;
+  color: #15734b;
+}
+
+
+/* FG movement and Store receipt panel */
+
+.nmtg-fgj-flow-panel {
+  margin-top: 16px;
+  padding-top: 15px;
+  border-top: 1px solid #e3eaf2;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.nmtg-fgj-flow-panel h3 {
+  color: #233e5b;
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 3px;
+}
+
+.nmtg-fgj-flow-info {
+  font-size: 11px;
+  color: #65758a;
+  margin-bottom: 5px;
+}
+
+.nmtg-fgj-flow-info strong {
+  color: #223750;
+}
+
+.nmtg-fgj-flow-panel label {
+  font-size: 11px;
+  font-weight: 650;
+  color: #53677e;
+}
+
+.nmtg-fgj-flow-panel select,
+.nmtg-fgj-flow-panel textarea {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid #cbd8e6;
+  border-radius: 7px;
+  background: #fff;
+  color: #233750;
+  font: inherit;
+  font-size: 12px;
+}
+
+.nmtg-fgj-flow-panel select:focus,
+.nmtg-fgj-flow-panel textarea:focus {
+  outline: 2px solid #a9d5f6;
+  outline-offset: 1px;
+}
+
+
+/* Sales and Dispatch inline actions */
+
+.nmtg-fgj-final-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 15px;
+  margin-top: 16px;
+  border-top: 1px solid #e3eaf2;
+}
+
+.nmtg-fgj-final-panel h3 {
+  margin: 0 0 4px;
+  color: #233e5b;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.nmtg-fgj-final-panel label {
+  color: #53677e;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.nmtg-fgj-final-panel select,
+.nmtg-fgj-final-panel input[type="date"] {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid #cbd8e6;
+  border-radius: 7px;
+  background: #fff;
+  color: #233750;
+  font: inherit;
+  font-size: 12px;
+}
+
+.nmtg-fgj-final-hint {
+  margin: 2px 0 0;
+  color: #718399;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+
+/* NMTG_FG_CURRENT_INDICATOR_POLISH_V1 */
+/* System-derived current stage UI */
+
+.nmtg-fgj-current-banner {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 16px;
+  margin-bottom: 13px;
+  border: 1px solid #c9def5;
+  background: #f1f7ff;
+  border-radius: 10px;
+}
+
+.nmtg-fgj-current-banner-icon {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: #dcecff;
+  color: #0877cd;
+}
+
+.nmtg-fgj-current-banner-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nmtg-fgj-current-banner-info span {
+  font-size: 9px;
+  color: #52789c;
+  font-weight: 750;
+  letter-spacing: .06em;
+}
+
+.nmtg-fgj-current-banner-info strong {
+  color: #193d61;
+  font-size: 14px;
+}
+
+.nmtg-fgj-current-banner-info small {
+  font-size: 10px;
+  color: #6c83a0;
+}
+
+.nmtg-fgj-current-phase {
+  white-space: nowrap;
+  border: 1px solid #c5dcf4;
+  border-radius: 6px;
+  background: #fff;
+  color: #236caa;
+  padding: 5px 8px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.nmtg-fgj-stage.is-current {
+  position: relative;
+}
+
+.nmtg-fgj-stage.is-current::before {
+  content: "CURRENT";
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  left: auto;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #0877cd;
+  font-family: Arial, sans-serif;
+  font-size: 8px;
+  line-height: 1;
+  font-weight: 750;
+  letter-spacing: .03em;
+}
+
+@media (max-width: 600px) {
+  .nmtg-fgj-current-banner {
+    flex-wrap: wrap;
+  }
+}
+
+
+.nmtg-fgj-stage.is-current .nmtg-fgj-stage-top {
+  padding-right: 47px !important;
+}
+
+.nmtg-fgj-stage.is-current {
+  border-top-color: #8fc3ee !important;
+}
+
+
+/* NMTG_PPC_SFG_COLLAPSIBLE_V2 */
+.nmtg-ppc-sfg-container {
+  margin: 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.nmtg-ppc-sfg-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: #233c5a;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nmtg-ppc-sfg-message {
+  font-size: 12px;
+  color: #687991;
+  padding: 12px;
+}
+.nmtg-ppc-jc-card {
+  border: 1px solid #dce5ef;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  min-width: 0;
+}
+.nmtg-ppc-jc-heading {
+  width: 100%;
+  border: 0;
+  background: #f6f9fd;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  text-align: left;
+  cursor: pointer;
+  color: #233c5a;
+}
+.nmtg-ppc-jc-heading-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.nmtg-ppc-jc-heading-text strong {
+  font-size: 12px;
+}
+.nmtg-ppc-jc-heading-text small {
+  font-size: 11px;
+  color: #61758e;
+  overflow-wrap: anywhere;
+}
+.nmtg-ppc-jc-processes {
+  padding: 14px 12px;
+}
+.nmtg-ppc-process {
+  display: flex;
+  gap: 10px;
+  position: relative;
+  padding-bottom: 17px;
+}
+.nmtg-ppc-process:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 23px;
+  bottom: 0;
+  width: 2px;
+  background: #e2e8f0;
+}
+.nmtg-ppc-process-indicator {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 10px;
+  background: #eef1f5;
+  color: #77869a;
+}
+.nmtg-ppc-process-completed {
+  background: #e7f6eb;
+  color: #238449;
+}
+.nmtg-ppc-process-current {
+  background: #e7f1ff;
+  color: #256dc1;
+}
+.nmtg-ppc-process-content {
+  flex: 1;
+  min-width: 0;
+}
+.nmtg-ppc-process-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 7px;
+}
+.nmtg-ppc-process-top strong {
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.nmtg-ppc-process-status {
+  font-size: 10px;
+  text-transform: capitalize;
+  border-radius: 12px;
+  padding: 3px 6px;
+  white-space: nowrap;
+  background: #f1f3f6;
+  color: #64748b;
+}
+.nmtg-ppc-status-completed {
+  background: #e8f7ee;
+  color: #21814b;
+}
+.nmtg-ppc-status-current {
+  background: #e8f1ff;
+  color: #2364ad;
+}
+.nmtg-ppc-process-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  margin-top: 6px;
+  font-size: 10px;
+  color: #687991;
+}
+.nmtg-ppc-process-vendor {
+  font-size: 10px;
+  color: #8a6121;
+  margin-top: 5px;
+}
+
+
+
+
+/* NMTG_PPC_TABBED_MODAL_V2 */
+.nmtg-ppc-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+  background: rgba(15,23,42,.55);
+}
+
+.nmtg-ppc-modal {
+  width: min(1200px, 96vw);
+  height: min(850px, 92vh);
+  min-width: 0;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 25px 80px rgba(0,0,0,.25);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.nmtg-ppc-modal-header {
+  padding: 18px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  border-bottom: 1px solid #e4eaf2;
+}
+
+.nmtg-ppc-modal-header h2 {
+  margin: 5px 0;
+  font-size: 21px;
+  color: #173452;
+}
+
+.nmtg-ppc-modal-header p {
+  margin: 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.nmtg-ppc-modal-header span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.nmtg-ppc-modal-close {
+  width: 36px;
+  height: 36px;
+  border: 1px solid #dce5ef;
+  background: #f8fafc;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.nmtg-ppc-modal-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 12px 24px;
+  background: #f6f9fc;
+  border-bottom: 1px solid #e4eaf2;
+  font-size: 12px;
+}
+
+.nmtg-ppc-modal-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 14px 24px;
+  overflow-x: auto;
+  border-bottom: 1px solid #e4eaf2;
+  flex-shrink: 0;
+}
+
+.nmtg-ppc-modal-tab {
+  min-width: 150px;
+  padding: 10px 14px;
+  border: 1px solid #dce5ef;
+  border-radius: 9px;
+  background: #f8fafc;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  gap: 4px;
+  color: #34506b;
+}
+
+.nmtg-ppc-modal-tab.active {
+  background: #edf5ff;
+  border-color: #2d75bd;
+  color: #175b9d;
+}
+
+.nmtg-ppc-modal-tab strong {
+  font-size: 12px;
+}
+
+.nmtg-ppc-modal-tab small {
+  font-size: 11px;
+}
+
+.nmtg-ppc-modal-tab span {
+  font-size: 10px;
+  color: #64748b;
+}
+
+.nmtg-ppc-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+}
+
+.nmtg-ppc-modal-body .nmtg-ppc-sfg-container {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.nmtg-ppc-modal-body .nmtg-ppc-sfg-title {
+  display: none;
+}
+
+.nmtg-ppc-modal-body .nmtg-ppc-jc-processes {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 10px 18px;
+  padding: 16px;
+}
+
+.nmtg-ppc-modal-body .nmtg-ppc-process {
+  padding: 12px;
+  border: 1px solid #e5ebf2;
+  border-radius: 9px;
+}
+
+.nmtg-ppc-modal-body .nmtg-ppc-process::before {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .nmtg-ppc-modal-overlay {
+    padding: 8px;
+  }
+
+  .nmtg-ppc-modal {
+    width: 100%;
+    height: 96vh;
+  }
+
+  .nmtg-ppc-modal-header,
+  .nmtg-ppc-modal-body {
+    padding: 14px;
+  }
+
+  .nmtg-ppc-modal-tabs {
+    padding: 10px 14px;
+  }
+
+  .nmtg-ppc-modal-body .nmtg-ppc-jc-processes {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* NMTG_PPC_QUANTITY_UI_V1 */
+
+.nmtg-ppc-jc-qty-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid #e4eaf2;
+  background: #f8fafc;
+}
+
+.nmtg-ppc-jc-qty-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 9px;
+  background: #fff;
+  border: 1px solid #e5ebf2;
+  border-radius: 8px;
+}
+
+.nmtg-ppc-jc-qty-summary span,
+.nmtg-ppc-stage-qty span {
+  color: #697b91;
+  font-size: 10px;
+}
+
+.nmtg-ppc-jc-qty-summary strong {
+  font-size: 15px;
+  color: #23415f;
+  overflow-wrap: anywhere;
+}
+
+.nmtg-ppc-stage-qty {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.nmtg-ppc-stage-qty > div:not(.nmtg-ppc-qty-empty) {
+  background: #f6f9fd;
+  border: 1px solid #e7edf5;
+  border-radius: 6px;
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nmtg-ppc-stage-qty strong {
+  font-size: 12px;
+  color: #244563;
+}
+
+.nmtg-ppc-qty-empty {
+  grid-column: 1 / -1;
+  padding: 8px 10px;
+  background: #f8fafc;
+  color: #77869a;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+@media (max-width: 700px) {
+  .nmtg-ppc-jc-qty-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .nmtg-ppc-stage-qty {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+
+/* NMTG_FG_TOP_QTY_KPI_V1 */
+
+.nmtg-fgj-qty-kpi-panel {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px 24px;
+  margin-bottom: 14px;
+  background: linear-gradient(110deg, #edf5ff, #ffffff);
+  border: 1px solid #c9dcf2;
+  border-radius: 13px;
+  min-width: 0;
+}
+
+.nmtg-fgj-qty-kpi-icon {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #dcecff;
+  border-radius: 12px;
+  color: #1766ae;
+  font-size: 23px;
+}
+
+.nmtg-fgj-qty-kpi-content {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.nmtg-fgj-qty-kpi-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  color: #52708c;
+}
+
+.nmtg-fgj-qty-kpi-value {
+  color: #15548d;
+  font-size: 30px;
+  line-height: 1.2;
+  font-weight: 800;
+}
+
+.nmtg-fgj-qty-kpi-unverified {
+  font-size: 19px;
+  font-weight: 700;
+  color: #99631c;
+}
+
+.nmtg-fgj-qty-kpi-content small {
+  font-size: 11px;
+  color: #72859a;
+}
+
+.nmtg-fgj-qty-kpi-warnings {
+  font-size: 11px;
+  color: #97621c;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
+.nmtg-fgj-qty-kpi-warnings > div {
+  margin-bottom: 4px;
+}
+
+@media (max-width: 650px) {
+  .nmtg-fgj-qty-kpi-panel {
+    padding: 15px;
+    gap: 11px;
+  }
+
+  .nmtg-fgj-qty-kpi-value {
+    font-size: 24px;
+  }
+}
+
+
+/* NMTG_FG_QTY_INSIDE_PRODUCT_CARD_V1 */
+
+/* Hide obsolete current-stage banner without changing stage logic. */
+.nmtg-fgj-current-banner {
+  display: none !important;
+}
+
+/* Keep planned FG quantity within the selected FG card. */
+.nmtg-fgj-info-grid .nmtg-fgj-inline-qty {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 14px 18px;
+  background: linear-gradient(110deg, #edf5ff, #f8fbff);
+  border: 1px solid #d6e6f7;
+  border-radius: 10px;
+  min-width: 0;
+}
+
+.nmtg-fgj-inline-qty-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #52708c;
+}
+
+.nmtg-fgj-inline-qty-heading span {
+  font-size: 11px;
+  letter-spacing: .05em;
+  font-weight: 700;
+}
+
+.nmtg-fgj-inline-qty-value {
+  font-size: 28px;
+  color: #15548d;
+  line-height: 1.2;
+  font-weight: 800;
+}
+
+.nmtg-fgj-inline-qty-unverified {
+  font-size: 17px;
+  color: #99631c;
+}
+
+.nmtg-fgj-inline-qty-warnings {
+  font-size: 11px;
+  color: #97621c;
+  overflow-wrap: anywhere;
+}
+
+.nmtg-fgj-inline-qty-warnings > div {
+  margin-top: 4px;
+}
+
+@media (max-width: 650px) {
+  .nmtg-fgj-info-grid .nmtg-fgj-inline-qty {
+    padding: 12px;
+  }
+
+  .nmtg-fgj-inline-qty-value {
+    font-size: 24px;
+  }
+}
+
+
+/* NMTG_FG_QTY_RIGHT_HEADER_V2 */
+
+.nmtg-fgj-section-head > .nmtg-fgj-inline-qty {
+  box-sizing: border-box;
+  width: 220px;
+  flex: 0 0 220px;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 15px;
+  background: #edf5ff;
+  border: 1px solid #cfdef1;
+  border-radius: 11px;
+  text-align: left;
+}
+
+.nmtg-fgj-section-head .nmtg-fgj-inline-qty-value {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #15548d;
+}
+
+.nmtg-fgj-section-head .nmtg-fgj-inline-qty-heading span {
+  font-size: 10px;
+}
+
+.nmtg-fgj-section-head .nmtg-fgj-inline-qty-warnings {
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 650px) {
+  .nmtg-fgj-section-head > .nmtg-fgj-inline-qty {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}
+
+
+/* NMTG_PPC_TAB_AUTO_EXPAND_AND_COMPACT_FG_V1 */
+
+.nmtg-fgj-section-head > .nmtg-fgj-inline-qty {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 156px;
+  max-width: 210px;
+  min-height: 0;
+  padding: 9px 13px;
+  gap: 2px;
+  align-self: flex-start;
+  background: #f4f8fd;
+  border: 1px solid #d9e5f2;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.nmtg-fgj-section-head .nmtg-fgj-inline-qty-heading {
+  gap: 6px;
+  line-height: 1.3;
+}
+
+.nmtg-fgj-section-head .nmtg-fgj-inline-qty-heading span {
+  font-size: 10px;
+  font-weight: 700;
+  color: #56718d;
+}
+
+.nmtg-fgj-section-head .nmtg-fgj-inline-qty-value {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #175b9b;
+}
+
+.nmtg-fgj-section-head .nmtg-fgj-inline-qty-unverified {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.nmtg-ppc-jc-qty-notice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 9px 14px;
+  border-top: 1px solid #edf1f6;
+  font-size: 11px;
+  color: #708199;
+  background: #fbfcfe;
+}
+
+.nmtg-ppc-jc-qty-notice .pi {
+  color: #5685b9;
+  flex-shrink: 0;
+}
+
+@media (max-width: 650px) {
+  .nmtg-fgj-section-head > .nmtg-fgj-inline-qty {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: 100%;
+    min-width: 145px;
+  }
+}
+
+
+/* NMTG_FG_STAGE_FLOW_UI_V1 */
+.nmtg-fgj-stage-panel label {
+  display: block;
+  margin: 9px 0 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: #66788c;
+}
+
+.nmtg-fgj-stage-panel select,
+.nmtg-fgj-stage-panel textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid #d5dde7;
+  border-radius: 7px;
+  background: #fff;
+  color: #243344;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.nmtg-fgj-stage-panel textarea {
+  resize: vertical;
+}
+
+.nmtg-fgj-stage-panel .nmtg-fgj-operation-button {
+  margin-top: 10px;
+}
+
+.nmtg-fgj-stage-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nmtg-fgj-stage-actions .nmtg-fgj-operation-button {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.nmtg-fgj-revert-button {
+  background: #b4232a;
+  border-color: #b4232a;
+}
+
+.nmtg-fgj-revert-button:hover:not(:disabled) {
+  background: #991c22;
+  border-color: #991c22;
+}
+
+.nmtg-fgj-cancel-button {
+  background: #78889a;
+  border-color: #78889a;
+}
+
+.nmtg-fgj-cancel-button:hover:not(:disabled) {
+  background: #5d6b7b;
+  border-color: #5d6b7b;
+}
+
+/* NMTG_FG_PILL_MODAL_V1 */
+.nmtg-fgj-stage-modal {
+  width: min(650px, 96vw);
+  height: auto;
+  max-height: 90vh;
+}
+
+.nmtg-fgj-stage-modal-body {
+  padding: 20px 24px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.nmtg-fgj-stage-modal .nmtg-fgj-detail {
+  margin-bottom: 12px;
+}
+
+.nmtg-fgj-stage-modal .nmtg-fgj-operation-panel {
+  margin-top: 16px;
+}
+
+.nmtg-fgj-stage-modal input,
+.nmtg-fgj-stage-modal select,
+.nmtg-fgj-stage-modal textarea {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+@media (max-width: 600px) {
+  .nmtg-fgj-stage-modal-body {
+    padding: 16px;
+  }
+}
+
+/* NMTG_FG_COMPACT_MODAL_V1 */
+.nmtg-fgj-stage-modal {
+  width: min(600px, 95vw);
+  max-height: 88vh;
+}
+
+.nmtg-fgj-stage-modal .nmtg-ppc-modal-header {
+  padding: 16px 22px;
+  align-items: center;
+}
+
+.nmtg-fgj-stage-modal .nmtg-ppc-modal-header h2 {
+  margin: 0;
+  font-size: 23px;
+}
+
+.nmtg-fgj-stage-modal .nmtg-fgj-stage-modal-body {
+  padding: 18px 22px;
+}
+
+.nmtg-fgj-next-stage-hint {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #244c76;
+  margin-bottom: 12px;
+}
+
+.nmtg-fgj-activity-details {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.nmtg-fgj-activity-details summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: #475569;
+}
+
+.nmtg-fgj-activity-content {
+  padding-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.nmtg-fgj-activity-content > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  font-size: 13px;
+}
+
+.nmtg-fgj-activity-content span {
+  color: #64748b;
+}
+
+.nmtg-fgj-activity-content strong {
+  color: #1e293b;
+  text-align: right;
+}
+
+/* NMTG_FG_QTY_INPUT_STYLE_V1 */
+.nmtg-fgj-stage-modal #fg-stage-actual-qty {
+  display: block;
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  margin: 6px 0 14px;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  background: #fff;
+  color: #1e293b;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: normal;
+  outline: none;
+  box-shadow: none;
+  transition: border-color .2s, box-shadow .2s;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.nmtg-fgj-stage-modal #fg-stage-actual-qty::placeholder {
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+.nmtg-fgj-stage-modal #fg-stage-actual-qty:focus {
+  border-color: #1684f5;
+  box-shadow: 0 0 0 3px rgba(22,132,245,.12);
+}
+
+.nmtg-fgj-stage-modal #fg-stage-actual-qty::-webkit-inner-spin-button,
+.nmtg-fgj-stage-modal #fg-stage-actual-qty::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* NMTG_FG_RECORDED_QTY_UI_V1 */
+.nmtg-fgj-recorded-qty {
+  display: block;
+  margin-top: 7px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #0759a4;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.nmtg-fgj-stage-modal .nmtg-fgj-modal-recorded-qty {
+  margin: 6px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.nmtg-fgj-modal-recorded-qty strong {
+  color: #0969b5;
+  font-size: 13px;
+}
+
+/* NMTG_FG_PLANNED_ACTUAL_DISPLAY_V1 */
+.nmtg-fgj-stage .nmtg-fgj-recorded-qty {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.nmtg-fgj-stage-modal .nmtg-fgj-modal-recorded-qty {
+  color: #0969b5;
+  font-weight: 700;
+}
+
+/* NMTG_FG_QTY_PILL_LAYOUT_V1 */
+.nmtg-fgj-route .nmtg-fgj-stage {
+  height: 124px !important;
+  min-height: 124px !important;
+  box-sizing: border-box !important;
+  padding: 10px !important;
+  gap: 5px !important;
+}
+
+.nmtg-fgj-stage .nmtg-fgj-stage-status {
+  margin-top: 4px !important;
+}
+
+.nmtg-fgj-stage .nmtg-fgj-recorded-qty {
+  display: block;
+  width: 100%;
+  margin-top: auto;
+  padding: 5px 6px;
+  box-sizing: border-box;
+  font-size: 10px;
+  line-height: 1.3;
+  border-radius: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* NMTG_FG_PRODUCTION_SFG_RENAME_V1 */
+.nmtg-fgj-stage > strong {
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.nmtg-fgj-stage {
+  min-width: 122px;
+}
+
+/* NMTG_FG_PAGE3_PILL_REFERENCE_V1 */
+/* Visual adaptation of Page 3 process pills. */
+
+.nmtg-fgj-route-scroll {
+  overflow-x: auto;
+  padding: 8px 3px 14px;
+}
+
+.nmtg-fgj-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.nmtg-fgj-connector {
+  display: none !important;
+}
+
+.nmtg-fgj-route .nmtg-fgj-stage {
+  position: relative;
+  display: flex;
+  flex: 0 0 156px !important;
+  flex-direction: column;
+  width: 156px !important;
+  min-width: 156px !important;
+  max-width: 156px !important;
+  height: auto !important;
+  min-height: 120px !important;
+  padding: 11px 12px !important;
+  gap: 7px !important;
+  box-sizing: border-box;
+  border-radius: 9px !important;
+  overflow: visible;
+  text-align: left;
+  transition:
+    transform .15s ease,
+    box-shadow .15s ease,
+    border-color .15s ease;
+}
+
+.nmtg-fgj-route .nmtg-fgj-stage:hover {
+  transform: translateY(-2px) !important;
+  box-shadow: 0 4px 14px rgba(15,23,42,.12) !important;
+}
+
+.nmtg-fgj-route .nmtg-fgj-stage:focus-visible {
+  outline: 3px solid #60a5fa !important;
+  outline-offset: 3px;
+}
+
+.nmtg-fgj-stage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nmtg-fgj-stage > strong {
+  font-size: 13px !important;
+  line-height: 1.3 !important;
+  white-space: normal !important;
+  overflow-wrap: normal;
+}
+
+.nmtg-fgj-stage .nmtg-fgj-stage-status {
+  margin-top: 3px !important;
+  font-size: 11px !important;
+  line-height: 1.35 !important;
+}
+
+.nmtg-fgj-stage .nmtg-fgj-recorded-qty {
+  margin-top: auto;
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: 6px;
+  box-sizing: border-box;
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Completed: Page 3 green process state. */
+.nmtg-fgj-route .nmtg-fgj-stage.state-completed {
+  background: #f0fdf4 !important;
+  border: 1px solid #86efac !important;
+  color: #166534;
+}
+
+.nmtg-fgj-stage.state-completed .nmtg-fgj-stage-status {
+  color: #15803d;
+}
+
+/* Current: Page 3 blue active process state. */
+.nmtg-fgj-route .nmtg-fgj-stage.is-current {
+  background: #1d4ed8 !important;
+  border: 2px solid #1d4ed8 !important;
+  color: #fff !important;
+  animation: nmtg-fg-current-pulse 2s ease-in-out infinite;
+}
+
+.nmtg-fgj-stage.is-current > strong,
+.nmtg-fgj-stage.is-current > small,
+.nmtg-fgj-stage.is-current .nmtg-fgj-stage-top,
+.nmtg-fgj-stage.is-current .nmtg-fgj-stage-status {
+  color: #fff !important;
+}
+
+.nmtg-fgj-stage.is-current .nmtg-fgj-recorded-qty {
+  background: rgba(255,255,255,.94);
+  color: #1d4ed8;
+}
+
+/* Pending: neutral and readable. */
+.nmtg-fgj-route .nmtg-fgj-stage.state-pending {
+  background: #fff !important;
+  border: 1px solid #d9e2ec !important;
+  color: #334155;
+}
+
+/* In progress: light blue. */
+.nmtg-fgj-route .nmtg-fgj-stage.state-progress {
+  background: #eff6ff !important;
+  border: 1px solid #93c5fd !important;
+}
+
+/* Blocked: subtle warning styling. */
+.nmtg-fgj-route .nmtg-fgj-stage.state-blocked {
+  background: #fff5f5 !important;
+  border: 1px solid #fca5a5 !important;
+}
+
+/* Selected remains distinct from current. */
+.nmtg-fgj-route .nmtg-fgj-stage.selected:not(.is-current) {
+  outline: 2px solid #2563eb !important;
+  outline-offset: 2px;
+}
+
+@keyframes nmtg-fg-current-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(37,99,235,.18);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(37,99,235,.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nmtg-fgj-route .nmtg-fgj-stage {
+    transition: none;
+    animation: none !important;
+  }
+}
+
+/* NMTG_FG_PAGE3_STAGE_MODAL_V2: Page 3 structure, FG-specific controls. */
+.nmtg-fgj-route .nmtg-fgj-stage {
+  flex: 0 0 160px !important;
+  width: 160px !important;
+  min-width: 160px !important;
+  max-width: 160px !important;
+  min-height: 126px !important;
+  padding: 12px !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+.nmtg-fgj-route .nmtg-fgj-stage.state-blocked {
+  background: #fff1f2 !important;
+  color: #9f1239 !important;
+  border-color: #fda4af !important;
+  animation: none !important;
+}
+.nmtg-fgj-stage.state-blocked > strong,
+.nmtg-fgj-stage.state-blocked > small,
+.nmtg-fgj-stage.state-blocked .nmtg-fgj-stage-top,
+.nmtg-fgj-stage.state-blocked .nmtg-fgj-stage-status {
+  color: #9f1239 !important;
+}
+.nmtg-fgj-route .nmtg-fgj-stage.selected:not(.is-current) {
+  outline: 2px solid #1d4ed8 !important;
+  outline-offset: 2px;
+}
+.nmtg-fgj-route .nmtg-fgj-stage.state-completed.selected {
+  outline-color: #16a34a !important;
+}
+.nmtg-fgj-route .nmtg-fgj-stage.is-current:not(.state-blocked) {
+  background: #1d4ed8 !important;
+  border-color: #1d4ed8 !important;
+}
+
+.nmtg-fgj-stage-modal {
+  width: min(560px, 95vw);
+  max-height: min(88vh, 780px);
+  height: auto;
+  border-radius: 10px;
+}
+.nmtg-fgj-stage-modal .nmtg-ppc-modal-header {
+  padding: 20px 24px 16px;
+}
+.nmtg-fgj-stage-modal .nmtg-ppc-modal-header h2 {
+  font-size: 21px;
+  line-height: 1.25;
+}
+.nmtg-fgj-stage-modal .nmtg-fgj-stage-modal-body {
+  padding: 18px 24px 24px;
+}
+.nmtg-fgj-transition {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+}
+.nmtg-fgj-transition > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 5px;
+}
+.nmtg-fgj-transition span,
+.nmtg-fgj-modal-qty-cell span,
+.nmtg-fgj-modal-qty-cell label {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+}
+.nmtg-fgj-transition strong {
+  color: #1e3a5f;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.nmtg-fgj-transition > i {
+  color: #2563eb;
+  text-align: center;
+}
+.nmtg-fgj-stage-modal .nmtg-fgj-stage-panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.nmtg-fgj-modal-qty-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.nmtg-fgj-modal-qty-cell {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid #dbe3ef;
+  border-radius: 7px;
+  background: #f8fafc;
+}
+.nmtg-fgj-modal-qty-cell strong {
+  display: block;
+  margin-top: 9px;
+  font-size: 18px;
+  color: #1d4ed8;
+}
+.nmtg-fgj-modal-qty-cell label {
+  margin: 0 0 6px;
+}
+.nmtg-fgj-stage-modal #fg-stage-actual-qty {
+  height: 40px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 5px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.nmtg-fgj-modal-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.nmtg-fgj-modal-actions .nmtg-fgj-operation-button {
+  width: auto;
+  margin: 0;
+  padding: 10px 16px;
+}
+.nmtg-fgj-modal-cancel {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #475569;
+  border-radius: 6px;
+  padding: 10px 16px;
+  cursor: pointer;
+}
+.nmtg-fgj-modal-cancel:disabled { opacity: .6; cursor: not-allowed; }
+@media (max-width: 500px) {
+  .nmtg-fgj-modal-qty-grid { grid-template-columns: 1fr; }
+  .nmtg-fgj-modal-actions { flex-direction: column-reverse; }
+  .nmtg-fgj-modal-actions .nmtg-fgj-operation-button,
+  .nmtg-fgj-modal-cancel { width: 100%; }
+}
+
+/* NMTG_FG_RIGHT_DRAWER_REBASE_DEV08D_V1 */
+/* UI layout only. Uses the original DEV-08B action template and handlers. */
+.nmtg-ppc-modal-overlay.nmtg-fgj-right-drawer-overlay {
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+}
+.nmtg-fgj-right-stage-drawer,
+.nmtg-fgj-right-ppc-drawer {
+  flex-shrink: 0;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  border-radius: 0;
+  box-shadow: -14px 0 44px rgba(15, 23, 42, .24);
+  animation: nmtg-fgj-right-drawer-enter .18s ease-out;
+}
+.nmtg-ppc-modal.nmtg-fgj-right-stage-drawer {
+  width: min(560px, 100vw);
+  max-width: 100vw;
+  min-width: 0;
+}
+.nmtg-ppc-modal.nmtg-fgj-right-ppc-drawer {
+  width: min(860px, 100vw);
+  max-width: 100vw;
+  min-width: 0;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-ppc-modal-header {
+  padding: 22px 24px 16px;
+  align-items: flex-start;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-ppc-modal-header h2 {
+  font-size: 26px;
+  line-height: 1.18;
+  margin: 0 0 10px;
+}
+.nmtg-fgj-right-status {
+  display: inline-flex;
+  padding: 7px 12px;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 700;
+  border: 1px solid #d9e2ec;
+  background: #f8fafc;
+  color: #52657d;
+  border-radius: 8px;
+}
+.nmtg-fgj-right-status.state-completed {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #166534;
+}
+.nmtg-fgj-right-status.state-blocked {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #9f1239;
+}
+.nmtg-fgj-right-status.state-progress {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+.nmtg-fgj-right-meta {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid #e5ebf2;
+}
+.nmtg-fgj-right-meta div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.nmtg-fgj-right-meta span {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 600;
+}
+.nmtg-fgj-right-meta strong {
+  font-size: 14px;
+  color: #173452;
+  overflow-wrap: anywhere;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-stage-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 28px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-transition {
+  margin: 0 0 20px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-modal-qty-grid {
+  gap: 14px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-modal-qty-cell {
+  padding: 12px;
+}
+.nmtg-fgj-right-stage-drawer #fg-stage-actual-qty {
+  min-height: 44px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-modal-actions {
+  gap: 12px;
+  margin-top: 24px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-modal-actions .nmtg-fgj-operation-button {
+  min-height: 44px;
+  width: auto;
+  flex: 1 1 auto;
+  white-space: normal;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-modal-cancel {
+  min-height: 44px;
+  flex: 0 0 auto;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-activity-details {
+  margin-top: 22px;
+}
+.nmtg-fgj-right-ppc-drawer .nmtg-ppc-modal-header,
+.nmtg-fgj-right-ppc-drawer .nmtg-ppc-modal-summary,
+.nmtg-fgj-right-ppc-drawer .nmtg-ppc-modal-tabs {
+  flex-shrink: 0;
+}
+.nmtg-fgj-right-ppc-drawer .nmtg-ppc-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+@keyframes nmtg-fgj-right-drawer-enter {
+  from { opacity: .82; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@media (max-width: 600px) {
+  .nmtg-ppc-modal.nmtg-fgj-right-stage-drawer,
+  .nmtg-ppc-modal.nmtg-fgj-right-ppc-drawer {
+    width: 100vw;
+  }
+  .nmtg-fgj-right-stage-drawer .nmtg-ppc-modal-header,
+  .nmtg-fgj-right-stage-drawer .nmtg-fgj-stage-modal-body,
+  .nmtg-fgj-right-ppc-drawer .nmtg-ppc-modal-body {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .nmtg-fgj-right-meta {
+    padding: 14px 16px;
+  }
+  .nmtg-fgj-right-stage-drawer .nmtg-fgj-modal-actions .nmtg-fgj-operation-button,
+  .nmtg-fgj-right-stage-drawer .nmtg-fgj-modal-actions .nmtg-fgj-modal-cancel {
+    flex: 1 1 auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nmtg-fgj-right-stage-drawer,
+  .nmtg-fgj-right-ppc-drawer { animation: none; }
+}
+
+
+/* NMTG_FG_DRAWER_AUTO_HEIGHT_DEV08E_V1 */
+
+/* Keep the drawer aligned to the right, starting at the top. */
+.nmtg-ppc-modal-overlay.nmtg-fgj-right-drawer-overlay {
+    align-items: flex-start;
+}
+
+/* Compact department drawer - use only required height. */
+.nmtg-ppc-modal.nmtg-fgj-right-stage-drawer {
+    height: auto;
+    max-height: calc(100dvh - 24px);
+    margin-top: 12px;
+    border-radius: 12px 0 0 12px;
+}
+
+/* Allow content to shrink and scroll when taller than the screen. */
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-stage-modal-body {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* SFG/JC drawer deliberately remains full-height. */
+.nmtg-ppc-modal.nmtg-fgj-right-ppc-drawer {
+    height: 100dvh;
+    max-height: 100dvh;
+    margin-top: 0;
+    border-radius: 0;
+}
+
+
+/* NMTG_FG_DOCKED_DRAWER_DEV08F_V1 */
+/* Full-height right-side workspace: stage history and actions remain inside. */
+.nmtg-ppc-modal-overlay.nmtg-fgj-right-drawer-overlay {
+  display: flex !important;
+  align-items: stretch !important;
+  justify-content: flex-end !important;
+  padding: 0 !important;
+  background: rgba(15, 23, 42, .48);
+}
+.nmtg-ppc-modal.nmtg-fgj-right-stage-drawer {
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-height: 100vh !important;
+  max-height: 100dvh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  border-left: 1px solid #dce5f0;
+  background: #f7f9fc;
+  box-shadow: -16px 0 40px rgba(15, 23, 42, .14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-ppc-modal-header {
+  flex: 0 0 auto;
+  padding: 24px 26px 19px;
+  background: #fff;
+  border-bottom: 1px solid #e7edf5;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-ppc-modal-header h2 {
+  font-size: 27px;
+  font-weight: 750;
+  color: #153553;
+  letter-spacing: -.35px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-right-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-modal-recorded-qty {
+  margin: 9px 0 0;
+  font-size: 12px;
+  font-weight: 750;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-right-meta {
+  flex: 0 0 auto;
+  padding: 16px 26px;
+  background: #fff;
+  border-bottom: 1px solid #e7edf5;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-stage-modal-body {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  height: auto !important;
+  max-height: none !important;
+  overflow-y: auto !important;
+  padding: 22px 26px 26px;
+  background: #f7f9fc;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-transition {
+  flex: 0 0 auto;
+  background: #fff;
+  border: 1px solid #dce5f0;
+  border-radius: 13px;
+  box-shadow: 0 2px 7px rgba(31, 50, 77, .025);
+  padding: 17px 18px;
+  margin: 0 0 18px;
+  min-height: 68px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-transition strong {
+  font-size: 15px;
+  color: #173a5d;
+  line-height: 1.35;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-transition > i {
+  font-size: 18px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-activity-details {
+  margin: 0 0 18px;
+  padding: 0;
+  border: 1px solid #dce5f0;
+  border-radius: 13px;
+  background: #fff;
+  overflow: hidden;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-activity-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 15px 18px;
+  color: #173a5d;
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-activity-details[open] > summary {
+  border-bottom: 1px solid #edf1f6;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-activity-content {
+  padding: 14px 18px 17px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-stage-panel {
+  flex: 0 0 auto;
+  border: 1px solid #dce5f0;
+  border-radius: 13px;
+  background: #fff;
+  padding: 16px !important;
+  margin: 0 0 14px !important;
+}
+/* Completed Assembly: keep the guarded Revert action at the bottom. */
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-stage-is-assembly > .nmtg-fgj-stage-panel {
+  margin-top: auto !important;
+  margin-bottom: 0 !important;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-stage-is-assembly .nmtg-fgj-revert-button {
+  background: #fff5f5 !important;
+  color: #b42318 !important;
+  border: 1px solid #e8b2b2 !important;
+  border-radius: 10px !important;
+  min-height: 46px;
+  width: 100%;
+  box-shadow: none !important;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-stage-is-assembly .nmtg-fgj-revert-button:hover:not(:disabled) {
+  background: #feecec !important;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-modal-qty-cell {
+  background: #f8fafc;
+  border-radius: 10px;
+}
+.nmtg-fgj-right-stage-drawer input,
+.nmtg-fgj-right-stage-drawer select,
+.nmtg-fgj-right-stage-drawer textarea {
+  border-radius: 10px;
+}
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-operation-error,
+.nmtg-fgj-right-stage-drawer .nmtg-fgj-operation-success {
+  border-radius: 10px;
+  line-height: 1.5;
+}
+@media (max-width: 600px) {
+  .nmtg-ppc-modal.nmtg-fgj-right-stage-drawer { width: 100vw !important; }
+  .nmtg-fgj-right-stage-drawer .nmtg-ppc-modal-header,
+  .nmtg-fgj-right-stage-drawer .nmtg-fgj-stage-modal-body { padding-left: 17px; padding-right: 17px; }
+  .nmtg-fgj-right-stage-drawer .nmtg-fgj-right-meta { padding-left: 17px; padding-right: 17px; }
+}
+
+/* NMTG DEV-09H3 - Destination radio cards */
+
+.nmtg-fgj-destinations {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 6px 0 12px;
+}
+
+.nmtg-fgj-destination-card {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 10px;
+  min-height: 67px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, box-shadow .15s;
+}
+
+.nmtg-fgj-destination-card:hover {
+  border-color: #2563eb;
+  background: #f8fbff;
+}
+
+.nmtg-fgj-destination-card.is-selected {
+  background: #eff6ff;
+  border-color: #2563eb;
+  box-shadow: inset 0 0 0 1px #2563eb;
+}
+
+.nmtg-fgj-destination-card:focus-within {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.nmtg-fgj-destination-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.nmtg-fgj-destination-mark {
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  flex: 0 0 18px;
+  border-radius: 50%;
+  border: 2px solid #94a3b8;
+  background: #fff;
+}
+
+.nmtg-fgj-destination-card.is-selected .nmtg-fgj-destination-mark {
+  border-color: #2563eb;
+}
+
+.nmtg-fgj-destination-card.is-selected
+.nmtg-fgj-destination-mark::after {
+  content: '';
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin: 3px;
+  border-radius: 50%;
+  background: #2563eb;
+}
+
+.nmtg-fgj-destination-icon {
+  color: #64748b;
+  font-size: 18px;
+}
+
+.nmtg-fgj-destination-card.is-selected .nmtg-fgj-destination-icon {
+  color: #2563eb;
+}
+
+.nmtg-fgj-destination-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.nmtg-fgj-destination-copy strong {
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.nmtg-fgj-destination-copy small {
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+@media (max-width: 680px) {
+  .nmtg-fgj-destinations {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+/* NMTG_DEV09H4_RADIO_LAYOUT_FIX_V1 */
+
+.nmtg-fgj-destinations {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: stretch;
+}
+
+.nmtg-fgj-destinations > label.nmtg-fgj-destination-card {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-width: 0;
+  min-height: 77px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px;
+  gap: 10px;
+  border: 1px solid #ccd8e8;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: normal;
+  text-transform: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nmtg-fgj-destinations > label.nmtg-fgj-destination-card:hover {
+  background: #f7faff;
+  border-color: #6aa1ef;
+}
+
+.nmtg-fgj-destinations > label.nmtg-fgj-destination-card.is-selected {
+  padding: 11px;
+  border: 2px solid #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 2px 7px rgba(37, 99, 235, 0.08);
+}
+
+/* Remove the extra focus ring shown after mouse selection. */
+.nmtg-fgj-destinations > label.nmtg-fgj-destination-card:focus-within {
+  outline: none;
+  outline-offset: 0;
+}
+
+/* Retain visible focus for keyboard navigation. */
+.nmtg-fgj-destinations > label.nmtg-fgj-destination-card:has(
+  .nmtg-fgj-destination-input:focus-visible
+) {
+  outline: 2px solid #60a5fa;
+  outline-offset: 3px;
+}
+
+/* Prevent the modal's generic input styles from stretching radio inputs. */
+.nmtg-fgj-destinations input.nmtg-fgj-destination-input,
+.nmtg-fgj-stage-modal .nmtg-fgj-destinations input.nmtg-fgj-destination-input {
+  position: absolute;
+  display: block;
+  width: 1px;
+  min-width: 0;
+  max-width: 1px;
+  height: 1px;
+  min-height: 0;
+  max-height: 1px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+.nmtg-fgj-destinations .nmtg-fgj-destination-mark {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  box-sizing: border-box;
+  margin: 0;
+  border: 2px solid #9aaec7;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.nmtg-fgj-destinations > .is-selected .nmtg-fgj-destination-mark {
+  border-color: #2563eb;
+}
+
+.nmtg-fgj-destinations > .is-selected
+.nmtg-fgj-destination-mark::after {
+  content: '';
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin: 3px;
+  border-radius: 50%;
+  background: #2563eb;
+}
+
+.nmtg-fgj-destinations .nmtg-fgj-destination-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #f0f5fb;
+  color: #527293;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.nmtg-fgj-destinations > .is-selected .nmtg-fgj-destination-icon {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.nmtg-fgj-destinations .nmtg-fgj-destination-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+  margin: 0;
+  gap: 4px;
+  text-align: left;
+  text-transform: none;
+}
+
+.nmtg-fgj-destinations .nmtg-fgj-destination-copy strong {
+  display: block;
+  width: 100%;
+  font-size: 12px;
+  font-weight: 750;
+  color: #17324f;
+  line-height: 1.3;
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: break-word;
+}
+
+.nmtg-fgj-destinations .nmtg-fgj-destination-copy small {
+  display: block;
+  width: 100%;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: #60758d;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 680px) {
+  .nmtg-fgj-destinations {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+/* NMTG_DEV09I2_QC2_FRONTEND_V1 */
+
+.nmtg-fgj-qc2-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #244568;
+  margin: 12px 0 8px;
+}
+
+.nmtg-fgj-qc2-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.nmtg-fgj-stage-modal .nmtg-fgj-qc2-options label.nmtg-fgj-qc2-option {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 11px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #fff;
+  color: #253e59;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.nmtg-fgj-stage-modal .nmtg-fgj-qc2-options label.nmtg-fgj-qc2-option.is-selected {
+  padding: 10px 7px;
+  border: 2px solid #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.nmtg-fgj-qc2-options input[type="radio"] {
+  position: absolute;
+  display: block;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  opacity: 0;
+  clip-path: inset(50%);
+}
+
+.nmtg-fgj-qc2-dot {
+  display: block;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  box-sizing: border-box;
+  border: 2px solid #9aaec7;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.nmtg-fgj-qc2-option.is-selected .nmtg-fgj-qc2-dot {
+  border-color: #2563eb;
+  box-shadow: inset 0 0 0 3px #fff;
+  background: #2563eb;
+}
+
+.nmtg-fgj-qc2-option:has(input:focus-visible) {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+@media (max-width: 500px) {
+  .nmtg-fgj-qc2-options {
+    grid-template-columns: 1fr;
+  }
+}
+
+</style>
+
+
+<style>
+/* NMTG DEV-09L9: Unified Dispatch DatePicker */
+
+.nmtg-fgj-dispatch-date {
+  display: block;
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.nmtg-fgj-dispatch-date .p-datepicker-input,
+.nmtg-fgj-dispatch-date .p-inputtext {
+  width: 100%;
+  min-height: 45px;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  padding: 10px 42px 10px 13px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nmtg-fgj-dispatch-date-panel {
+  z-index: 100200 !important;
+  font-family: inherit;
+}
+</style>

@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+{% block title %}Page Rights | JMS{% endblock %}
+
+{% block content %}
+<!-- NMTG_PAGE_RIGHTS_UI_V1 -->
+<div class="pr-wrap">
+
+  <div class="pr-head">
+    <div>
+      <h1>Page Rights</h1>
+      <p>Decide which roles and users can reach which pages. Changes apply immediately.</p>
+    </div>
+    <div class="pr-head-actions">
+      <span id="pr-status" class="pr-status"></span>
+    </div>
+  </div>
+
+  <div class="pr-tabs">
+    <button type="button" class="pr-tab is-active" data-tab="roles">By Role</button>
+    <button type="button" class="pr-tab" data-tab="users">By User</button>
+  </div>
+
+  <section id="pr-panel-roles" class="pr-panel">
+    <p class="pr-note">
+      A role grant applies to every user with that role, unless that user has
+      an override on the By User tab.
+    </p>
+    <div class="pr-scroll">
+      <table class="pr-table" id="pr-role-table">
+        <thead><tr id="pr-role-head"></tr></thead>
+        <tbody id="pr-role-body"></tbody>
+      </table>
+    </div>
+    <div class="pr-actions">
+      <button type="button" class="pr-btn pr-btn-primary" id="pr-save-roles">
+        Save Role Rights
+      </button>
+    </div>
+  </section>
+
+  <section id="pr-panel-users" class="pr-panel" hidden>
+    <div class="pr-user-pick">
+      <label for="pr-user">User</label>
+      <select id="pr-user"></select>
+      <span id="pr-user-role" class="pr-chip"></span>
+    </div>
+    <p class="pr-note">
+      A tick that matches the role is inherited and stores nothing. A tick that
+      differs is saved as an override for this user only.
+    </p>
+    <div class="pr-scroll">
+      <table class="pr-table" id="pr-user-table">
+        <thead>
+          <tr><th>Page</th><th>Role default</th><th>Allowed</th><th>State</th></tr>
+        </thead>
+        <tbody id="pr-user-body"></tbody>
+      </table>
+    </div>
+    <div class="pr-actions">
+      <button type="button" class="pr-btn pr-btn-primary" id="pr-save-user">
+        Save User Rights
+      </button>
+    </div>
+  </section>
+
+</div>
+
+<style>
+.pr-wrap{padding:18px 22px;max-width:1200px;}
+.pr-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:14px;}
+.pr-head h1{font-size:20px;font-weight:700;color:#0f2a4d;margin:0 0 4px;}
+.pr-head p{font-size:12.5px;color:#64748b;margin:0;}
+.pr-status{font-size:12px;font-weight:600;}
+.pr-status.ok{color:#15803d;} .pr-status.err{color:#b4232a;}
+.pr-tabs{display:flex;gap:6px;border-bottom:1px solid #e3eaf2;margin-bottom:14px;}
+.pr-tab{background:none;border:0;padding:9px 16px;font-size:13px;font-weight:600;
+ color:#64788c;cursor:pointer;border-bottom:2px solid transparent;}
+.pr-tab.is-active{color:#0877cd;border-bottom-color:#0877cd;}
+.pr-note{font-size:12px;color:#66788c;background:#f4f7fb;padding:9px 11px;
+ border-radius:7px;margin:0 0 12px;}
+.pr-scroll{overflow:auto;border:1px solid #e3eaf2;border-radius:8px;max-height:60vh;}
+.pr-table{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff;}
+.pr-table th,.pr-table td{padding:7px 11px;border-bottom:1px solid #eef2f7;text-align:left;
+ white-space:nowrap;}
+.pr-table thead th{position:sticky;top:0;background:#f7f9fc;font-size:11px;
+ text-transform:uppercase;letter-spacing:.04em;color:#64788c;z-index:1;}
+.pr-table tr.pr-group td{background:#eef4fb;font-weight:700;color:#0f2a4d;
+ text-transform:uppercase;font-size:10.5px;letter-spacing:.05em;}
+.pr-table td.pr-check{text-align:center;}
+.pr-actions{margin-top:14px;}
+.pr-btn{border-radius:8px;padding:9px 18px;font-size:12.5px;font-weight:700;cursor:pointer;
+ border:1px solid #0877cd;background:#0877cd;color:#fff;}
+.pr-btn:disabled{opacity:.55;cursor:not-allowed;}
+.pr-user-pick{display:flex;align-items:center;gap:10px;margin-bottom:12px;}
+.pr-user-pick label{font-size:11px;font-weight:700;text-transform:uppercase;color:#66788c;}
+.pr-user-pick select{padding:7px 10px;border:1px solid #d5dde7;border-radius:7px;
+ font-size:12.5px;min-width:260px;}
+.pr-chip{font-size:11px;font-weight:700;background:#eef4fb;color:#0f2a4d;
+ padding:4px 9px;border-radius:999px;}
+.pr-state{font-size:11px;font-weight:700;}
+.pr-state.inherit{color:#78889a;} .pr-state.override{color:#b4232a;}
+</style>
+
+<script>
+(function () {
+  var CATALOG = null, ROLES = [], MATRIX = {}, USERS = [];
+
+  function status(msg, kind) {
+    var el = document.getElementById('pr-status');
+    el.textContent = msg || '';
+    el.className = 'pr-status' + (kind ? ' ' + kind : '');
+  }
+
+  function api(url, opts) {
+    return fetch(url, Object.assign({ credentials: 'same-origin' }, opts || {}))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !d.success) { throw new Error((d && d.error) || 'Request failed'); }
+        return d;
+      });
+  }
+
+  function buildRoleTable() {
+    var head = document.getElementById('pr-role-head');
+    var body = document.getElementById('pr-role-body');
+    head.innerHTML = '<th>Page</th>' + ROLES.map(function (r) {
+      return '<th>' + r.role + '<br><small>' + r.users + ' users</small></th>';
+    }).join('');
+
+    var html = '';
+    CATALOG.groups.forEach(function (g) {
+      html += '<tr class="pr-group"><td colspan="' + (ROLES.length + 1) + '">' +
+              g.group + '</td></tr>';
+      g.pages.forEach(function (p) {
+        html += '<tr><td>' + p.label + '</td>';
+        ROLES.forEach(function (r) {
+          var on = (MATRIX[r.role] || []).indexOf(p.page_key) !== -1;
+          html += '<td class="pr-check"><input type="checkbox" data-role="' +
+                  r.role + '" data-key="' + p.page_key + '"' +
+                  (on ? ' checked' : '') + '></td>';
+        });
+        html += '</tr>';
+      });
+    });
+    body.innerHTML = html;
+  }
+
+  function saveRoles() {
+    var btn = document.getElementById('pr-save-roles');
+    btn.disabled = true;
+    status('Saving...');
+    var jobs = ROLES.map(function (r) {
+      var keys = [];
+      document.querySelectorAll('input[data-role="' + r.role + '"]:checked')
+        .forEach(function (cb) { keys.push(cb.getAttribute('data-key')); });
+      return api('/api/page-rights/roles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: r.role, page_keys: keys })
+      });
+    });
+    Promise.all(jobs)
+      .then(function () {
+        status('Role rights saved. Reload to see your own sidebar change.', 'ok');
+        return api('/api/page-rights/roles');
+      })
+      .then(function (d) { MATRIX = d.matrix || {}; })
+      .catch(function (e) { status(e.message, 'err'); })
+      .then(function () { btn.disabled = false; });
+  }
+
+  function buildUserTable(state) {
+    var body = document.getElementById('pr-user-body');
+    var html = '';
+    CATALOG.groups.forEach(function (g) {
+      html += '<tr class="pr-group"><td colspan="4">' + g.group + '</td></tr>';
+      g.pages.forEach(function (p) {
+        var s = state[p.page_key] || { role_default: 0, allowed: 0, overridden: false };
+        html += '<tr><td>' + p.label + '</td>' +
+                '<td>' + (s.role_default ? 'Yes' : 'No') + '</td>' +
+                '<td class="pr-check"><input type="checkbox" data-ukey="' +
+                p.page_key + '"' + (s.allowed ? ' checked' : '') + '></td>' +
+                '<td><span class="pr-state ' + (s.overridden ? 'override' : 'inherit') +
+                '">' + (s.overridden ? 'Override' : 'Inherited') + '</span></td></tr>';
+      });
+    });
+    body.innerHTML = html;
+  }
+
+  function loadUser() {
+    var id = document.getElementById('pr-user').value;
+    if (!id) return;
+    status('Loading...');
+    api('/api/page-rights/user/' + id)
+      .then(function (d) {
+        document.getElementById('pr-user-role').textContent = d.user.role || '';
+        buildUserTable(d.state || {});
+        status('');
+      })
+      .catch(function (e) { status(e.message, 'err'); });
+  }
+
+  function saveUser() {
+    var id = document.getElementById('pr-user').value;
+    if (!id) return;
+    var btn = document.getElementById('pr-save-user');
+    btn.disabled = true;
+    status('Saving...');
+    var allowed = [];
+    document.querySelectorAll('input[data-ukey]:checked')
+      .forEach(function (cb) { allowed.push(cb.getAttribute('data-ukey')); });
+    api('/api/page-rights/user/' + id, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allowed: allowed })
+    })
+      .then(function (d) {
+        status('Saved. ' + d.overrides + ' overrides, ' + d.inherited +
+               ' inheriting from role.', 'ok');
+        loadUser();
+      })
+      .catch(function (e) { status(e.message, 'err'); })
+      .then(function () { btn.disabled = false; });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.pr-tab').forEach(function (t) {
+      t.addEventListener('click', function () {
+        document.querySelectorAll('.pr-tab').forEach(function (x) {
+          x.classList.remove('is-active');
+        });
+        t.classList.add('is-active');
+        var tab = t.getAttribute('data-tab');
+        document.getElementById('pr-panel-roles').hidden = (tab !== 'roles');
+        document.getElementById('pr-panel-users').hidden = (tab !== 'users');
+      });
+    });
+
+    document.getElementById('pr-save-roles').addEventListener('click', saveRoles);
+    document.getElementById('pr-save-user').addEventListener('click', saveUser);
+    document.getElementById('pr-user').addEventListener('change', loadUser);
+
+    status('Loading...');
+    api('/api/page-rights/catalog')
+      .then(function (d) {
+        CATALOG = d; ROLES = d.roles || [];
+        return api('/api/page-rights/roles');
+      })
+      .then(function (d) {
+        MATRIX = d.matrix || {};
+        buildRoleTable();
+        return api('/api/page-rights/users');
+      })
+      .then(function (d) {
+        USERS = d.users || [];
+        var sel = document.getElementById('pr-user');
+        sel.innerHTML = '<option value="">Select a user</option>' +
+          USERS.map(function (u) {
+            return '<option value="' + u.id + '">' +
+                   (u.full_name || u.username) + '  (' + u.role + ')</option>';
+          }).join('');
+        status('');
+      })
+      .catch(function (e) { status(e.message, 'err'); });
+  });
+})();
+</script>
+{% endblock %}

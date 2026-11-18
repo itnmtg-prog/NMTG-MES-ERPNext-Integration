@@ -1,0 +1,90 @@
+# ============================================================
+# NMTG JMS
+# ============================================================
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- Virtual environments ----
+.venv/
+venv/
+env/
+ENV/
+
+# ---- Secrets: never commit ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ---- Editor / tooling ----
+.vscode/
+.idea/
+.claude/
+.agents/
+.archify/
+*.code-workspace
+
+# ---- Node / Vue tooling ----
+node_modules/
+.vite/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---- Build output ----
+build/
+dist/
+*.manifest
+
+# ---- Backups and snapshots ----
+_backup*/
+_patch_backups/
+backup_*/
+backups/
+deployment_backups/
+*.bak
+*.bak_*
+*.bak-*
+*.staged
+*.orig
+*_BACKUP_*
+*.before_restore*
+*.BROKEN*
+
+# ---- Generated output ----
+exports/
+deployment_exports/
+performance_report.md
+
+# ---- Logs ----
+*.log
+logs/*
+!logs/.gitkeep
+
+# ---- Archives ----
+*.zip
+*.7z
+*.rar
+*.tar.gz
+
+# ---- Unused assets ----
+static/img/nmtg_logo_color_back.jpg
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+desktop.ini
+bom_rm_audit/
+ui_ux_audit/
+Claude outputs/
+bom_rm_audit/
+ui_ux_audit/
+Claude outputs/

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block title %}Advance Plan SO Allocation | NMTG JMS{% endblock %}
+
+{% block extra_head %}
+{{ super() }}
+{% if vue_css %}<link rel="stylesheet" href="{{ vue_css }}">{% endif %}
+<style>
+#app { width: 100%; max-width: 100%; min-width: 0; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="app"></div>
+{% endblock %}
+
+{% block extra_scripts %}
+{{ super() }}
+<script type="module" src="{{ vue_js }}"></script>
+{% endblock %}
