@@ -35,6 +35,7 @@ from routes.quality_check import quality_check_bp
 from routes.oee import oee_bp
 from routes.system_backup import system_backup_bp
 from routes.users import users_bp
+from routes.attendance import bp as attendance_bp
 
 from routes.dispatch_planning import bp as dispatch_planning_bp
 from routes.dispatch_fg_traceability import bp as dispatch_fg_traceability_bp
@@ -216,6 +217,7 @@ register_page_access(app)
 # NMTG_PAGE_RIGHTS_API_V1
 from routes.page_rights import bp as page_rights_bp
 app.register_blueprint(page_rights_bp)
+app.register_blueprint(attendance_bp)
 # NMTG_ADV_SO_ALLOC_V1
 from routes.advance_so_allocation import bp as advance_so_alloc_bp
 app.register_blueprint(advance_so_alloc_bp)

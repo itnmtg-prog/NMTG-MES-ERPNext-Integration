@@ -33,7 +33,7 @@ ENV/
 *.code-workspace
 
 # ---- Node / Vue tooling ----
-node_modules/
+node_modules
 .vite/
 npm-debug.log*
 yarn-error.log*
@@ -85,6 +85,14 @@ desktop.ini
 bom_rm_audit/
 ui_ux_audit/
 Claude outputs/
+# ---- Private attendance input and runtime data ----
+private_attendance/
+var/attendance/
+attendance-backup*.json
+attendance-roster*.json
+*.db
+*.db-wal
+*.db-shm
 bom_rm_audit/
 ui_ux_audit/
 Claude outputs/

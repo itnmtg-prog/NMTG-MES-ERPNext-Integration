@@ -23,7 +23,8 @@
   <section id="pr-panel-roles" class="pr-panel">
     <p class="pr-note">
       A role grant applies to every user with that role, unless that user has
-      an override on the By User tab.
+      an override on the By User tab. Attendance must be selected for each
+      person on the By User tab.
     </p>
     <div class="pr-scroll">
       <table class="pr-table" id="pr-role-table">
@@ -46,7 +47,8 @@
     </div>
     <p class="pr-note">
       A tick that matches the role is inherited and stores nothing. A tick that
-      differs is saved as an override for this user only.
+      differs is saved as an override for this user only. Attendance always
+      requires an explicit tick for an active user, including administrators.
     </p>
     <div class="pr-scroll">
       <table class="pr-table" id="pr-user-table">
@@ -99,11 +101,20 @@
  padding:4px 9px;border-radius:999px;}
 .pr-state{font-size:11px;font-weight:700;}
 .pr-state.inherit{color:#78889a;} .pr-state.override{color:#b4232a;}
+.pr-user-only{display:inline-flex;align-items:center;gap:6px;color:#66788c;font-size:12px;}
+.pr-user-only input{cursor:not-allowed;}
 </style>
 
 <script>
 (function () {
   var CATALOG = null, ROLES = [], MATRIX = {}, USERS = [];
+  var CSRF_TOKEN = '', loadedUserId = '', userLoadSequence = 0;
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
 
   function status(msg, kind) {
     var el = document.getElementById('pr-status');
@@ -112,7 +123,11 @@
   }
 
   function api(url, opts) {
-    return fetch(url, Object.assign({ credentials: 'same-origin' }, opts || {}))
+    var options = Object.assign({ credentials: 'same-origin' }, opts || {});
+    if (options.method && !/^(GET|HEAD|OPTIONS)$/i.test(options.method)) {
+      options.headers = Object.assign({}, options.headers || {}, { 'X-CSRF-Token': CSRF_TOKEN });
+    }
+    return fetch(url, options)
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d || !d.success) { throw new Error((d && d.error) || 'Request failed'); }
@@ -124,19 +139,25 @@
     var head = document.getElementById('pr-role-head');
     var body = document.getElementById('pr-role-body');
     head.innerHTML = '<th>Page</th>' + ROLES.map(function (r) {
-      return '<th>' + r.role + '<br><small>' + r.users + ' users</small></th>';
+      return '<th>' + escapeHtml(r.role) + '<br><small>' + escapeHtml(r.users) + ' users</small></th>';
     }).join('');
 
     var html = '';
     CATALOG.groups.forEach(function (g) {
       html += '<tr class="pr-group"><td colspan="' + (ROLES.length + 1) + '">' +
-              g.group + '</td></tr>';
+              escapeHtml(g.group) + '</td></tr>';
       g.pages.forEach(function (p) {
-        html += '<tr><td>' + p.label + '</td>';
+        html += '<tr><td>' + escapeHtml(p.label) + '</td>';
         ROLES.forEach(function (r) {
+          if (p.user_only) {
+            html += '<td class="pr-check"><label class="pr-user-only"><input type="checkbox" disabled' +
+                    ' aria-label="' + escapeHtml(p.label + ': select by user') + '"><span>Select by user</span></label></td>';
+            return;
+          }
           var on = (MATRIX[r.role] || []).indexOf(p.page_key) !== -1;
           html += '<td class="pr-check"><input type="checkbox" data-role="' +
-                  r.role + '" data-key="' + p.page_key + '"' +
+                  escapeHtml(r.role) + '" data-key="' + escapeHtml(p.page_key) + '"' +
+                  ' aria-label="' + escapeHtml(p.label + ' for ' + r.role) + '"' +
                   (on ? ' checked' : '') + '></td>';
         });
         html += '</tr>';
@@ -151,8 +172,10 @@
     status('Saving...');
     var jobs = ROLES.map(function (r) {
       var keys = [];
-      document.querySelectorAll('input[data-role="' + r.role + '"]:checked')
-        .forEach(function (cb) { keys.push(cb.getAttribute('data-key')); });
+      document.querySelectorAll('input[data-role]:checked:not(:disabled)')
+        .forEach(function (cb) {
+          if (cb.getAttribute('data-role') === r.role) keys.push(cb.getAttribute('data-key'));
+        });
       return api('/api/page-rights/roles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -169,19 +192,23 @@
       .then(function () { btn.disabled = false; });
   }
 
-  function buildUserTable(state) {
+  function buildUserTable(state, user) {
     var body = document.getElementById('pr-user-body');
     var html = '';
     CATALOG.groups.forEach(function (g) {
-      html += '<tr class="pr-group"><td colspan="4">' + g.group + '</td></tr>';
+      html += '<tr class="pr-group"><td colspan="4">' + escapeHtml(g.group) + '</td></tr>';
       g.pages.forEach(function (p) {
         var s = state[p.page_key] || { role_default: 0, allowed: 0, overridden: false };
-        html += '<tr><td>' + p.label + '</td>' +
-                '<td>' + (s.role_default ? 'Yes' : 'No') + '</td>' +
+        var disabled = p.user_only && Number(user.is_active) !== 1;
+        var stateText = p.user_only ? (disabled ? 'Account inactive' : (s.allowed ? 'Selected user' : 'Not selected')) :
+                        (s.overridden ? 'Override' : 'Inherited');
+        html += '<tr><td>' + escapeHtml(p.label) + '</td>' +
+                '<td>' + (p.user_only ? 'Select by user' : (s.role_default ? 'Yes' : 'No')) + '</td>' +
                 '<td class="pr-check"><input type="checkbox" data-ukey="' +
-                p.page_key + '"' + (s.allowed ? ' checked' : '') + '></td>' +
+                escapeHtml(p.page_key) + '" aria-label="Allow ' + escapeHtml(p.label) + ' for this user"' +
+                (s.allowed ? ' checked' : '') + (disabled ? ' disabled' : '') + '></td>' +
                 '<td><span class="pr-state ' + (s.overridden ? 'override' : 'inherit') +
-                '">' + (s.overridden ? 'Override' : 'Inherited') + '</span></td></tr>';
+                '">' + stateText + '</span></td></tr>';
       });
     });
     body.innerHTML = html;
@@ -189,27 +216,41 @@
 
   function loadUser() {
     var id = document.getElementById('pr-user').value;
-    if (!id) return;
+    var sequence = ++userLoadSequence;
+    loadedUserId = '';
+    document.getElementById('pr-save-user').disabled = true;
+    document.getElementById('pr-user-body').innerHTML = '';
+    document.getElementById('pr-user-role').textContent = '';
+    if (!id) { status(''); return; }
     status('Loading...');
-    api('/api/page-rights/user/' + id)
+    return api('/api/page-rights/user/' + encodeURIComponent(id))
       .then(function (d) {
-        document.getElementById('pr-user-role').textContent = d.user.role || '';
-        buildUserTable(d.state || {});
+        if (sequence !== userLoadSequence || document.getElementById('pr-user').value !== id) return;
+        document.getElementById('pr-user-role').textContent = (d.user.role || '') +
+          (Number(d.user.is_active) !== 1 ? ' · Inactive account' : '');
+        buildUserTable(d.state || {}, d.user);
+        loadedUserId = id;
+        document.getElementById('pr-save-user').disabled = false;
         status('');
       })
-      .catch(function (e) { status(e.message, 'err'); });
+      .catch(function (e) { if (sequence === userLoadSequence) status(e.message, 'err'); });
   }
 
   function saveUser() {
     var id = document.getElementById('pr-user').value;
-    if (!id) return;
+    if (!id || loadedUserId !== id) {
+      status('Wait for the selected user to finish loading.', 'err');
+      return;
+    }
     var btn = document.getElementById('pr-save-user');
+    var picker = document.getElementById('pr-user');
     btn.disabled = true;
+    picker.disabled = true;
     status('Saving...');
     var allowed = [];
-    document.querySelectorAll('input[data-ukey]:checked')
+    document.querySelectorAll('input[data-ukey]:checked:not(:disabled)')
       .forEach(function (cb) { allowed.push(cb.getAttribute('data-ukey')); });
-    api('/api/page-rights/user/' + id, {
+    api('/api/page-rights/user/' + encodeURIComponent(id), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ allowed: allowed })
@@ -217,10 +258,10 @@
       .then(function (d) {
         status('Saved. ' + d.overrides + ' overrides, ' + d.inherited +
                ' inheriting from role.', 'ok');
-        loadUser();
+        return loadUser();
       })
       .catch(function (e) { status(e.message, 'err'); })
-      .then(function () { btn.disabled = false; });
+      .then(function () { picker.disabled = false; btn.disabled = !loadedUserId; });
   }
 
   document.addEventListener('DOMContentLoaded', function () {
@@ -238,12 +279,13 @@
 
     document.getElementById('pr-save-roles').addEventListener('click', saveRoles);
     document.getElementById('pr-save-user').addEventListener('click', saveUser);
+    document.getElementById('pr-save-user').disabled = true;
     document.getElementById('pr-user').addEventListener('change', loadUser);
 
     status('Loading...');
     api('/api/page-rights/catalog')
       .then(function (d) {
-        CATALOG = d; ROLES = d.roles || [];
+        CATALOG = d; ROLES = d.roles || []; CSRF_TOKEN = d.csrf_token || '';
         return api('/api/page-rights/roles');
       })
       .then(function (d) {
@@ -256,8 +298,9 @@
         var sel = document.getElementById('pr-user');
         sel.innerHTML = '<option value="">Select a user</option>' +
           USERS.map(function (u) {
-            return '<option value="' + u.id + '">' +
-                   (u.full_name || u.username) + '  (' + u.role + ')</option>';
+            return '<option value="' + escapeHtml(u.id) + '">' +
+                   escapeHtml(u.full_name || u.username) + '  (' + escapeHtml(u.role) + ')' +
+                   (Number(u.is_active) !== 1 ? ' · Inactive' : '') + '</option>';
           }).join('');
         status('');
       })
