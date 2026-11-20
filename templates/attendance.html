@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% set active_page = "attendance" %}
+
+{% block title %}Attendance | NMTG JMS{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='vue/attendance/attendance.css') }}?v={{ version }}">
+{% endblock %}
+
+{% block content %}
+<div id="jms-attendance-root">
+  <noscript>JavaScript is required to open the attendance register.</noscript>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script type="module" src="{{ url_for('static', filename='vue/attendance/attendance.js') }}?v={{ version }}"></script>
+{% endblock %}

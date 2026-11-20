@@ -7,6 +7,9 @@ Resolution order, highest wins:
     2. role_page_permissions.can_access (per role default)
     3. denied
 
+Attendance is user-only. It requires an explicit allowed override and an
+active user account; role defaults and special identities never grant it.
+
 Runtime gates that already exist, oee_sidebar_access and
 can_tool_uid, are deliberately NOT applied here. They stay where
 they are today so this phase changes no behaviour. They get folded
@@ -54,7 +57,16 @@ def resolve_pages(cur, user_id, role):
         LEFT JOIN user_page_overrides uo
           ON uo.user_id = %s AND uo.page_key = sp.page_key
         WHERE sp.is_active = 1
-          AND COALESCE(uo.can_access, rp.can_access, 0) = 1
+          AND (
+            (sp.page_key = 'attendance' AND uo.can_access = 1
+             AND EXISTS (
+               SELECT 1 FROM users u
+               WHERE u.id = uo.user_id AND u.is_active = 1
+             ))
+            OR
+            (sp.page_key <> 'attendance'
+             AND COALESCE(uo.can_access, rp.can_access, 0) = 1)
+          )
         ORDER BY sp.group_order, sp.sort_order, sp.label
     """, (role, user_id))
 
