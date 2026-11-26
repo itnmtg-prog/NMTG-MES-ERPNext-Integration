@@ -262,6 +262,7 @@ function machineOeeProcessCategoryV1(
 
 
     if (
+        name === "finish operation" ||
         name.startsWith(
             "cnc machining"
         )
@@ -2648,7 +2649,7 @@ async function machineOeeAutoJcSubmitV1() {
 const MACHINE_OEE_MANUAL_PROCESS_SUGGESTIONS_V1 = [
     "Cutting",
     "Rough Turning",
-    "CNC Machining",
+    "Finish Operation",
     "VMC Machining",
     "Grinding",
     "Inspection",
@@ -5017,7 +5018,7 @@ async function machineOeeStartRunV1() {
      * the actual person before starting.
      */
     if (
-        context.is_zone_login
+        (context.is_zone_login || window.NMTG_OEE_ADMIN_ENTRY_V3 === true)
         &&
         !machineOeeActualOperatorIdV1()
     ) {
@@ -6495,6 +6496,7 @@ machineOeeRenderRunningRunV1 =
 
 /* OEE_OPERATOR_TEXTBOX_AND_LIVE_KPI_V25 */
 
+/* OEE_ADMIN_SHARED_OPERATOR_UI_V3 */
 /* ACTUAL_OPERATOR_SELECTION_V25_START */
 
 /* OEE_SINGLE_OPERATOR_SEARCH_V130 */
@@ -6538,7 +6540,7 @@ function machineOeeActualOperatorIdV1() {
     if (
         !context
         ||
-        !context.is_zone_login
+        !(context.is_zone_login || window.NMTG_OEE_ADMIN_ENTRY_V3 === true)
     ) {
 
         return null;
@@ -7163,7 +7165,7 @@ async function machineOeeInitActualOperatorV1() {
     if (
         !host
         ||
-        !context?.is_zone_login
+        !(context?.is_zone_login || window.NMTG_OEE_ADMIN_ENTRY_V3 === true)
     ) {
 
         if (host) {
@@ -7176,6 +7178,8 @@ async function machineOeeInitActualOperatorV1() {
         return;
     }
 
+
+    host.style.display = "";
 
     host.innerHTML = `
 
@@ -7724,7 +7728,7 @@ async function machineOeeCompleteOperationV1() {
 
 
     if (
-        context.is_zone_login
+        (context.is_zone_login || window.NMTG_OEE_ADMIN_ENTRY_V3 === true)
         &&
         !actualOperator?.id
     ) {
@@ -23564,7 +23568,7 @@ window.setTimeout(
         const text = cleanV58(currentProcess) || "";
 
         const _opts = [
-            "CNC Machining",
+            "Finish Operation",
             "CNC Machining 1st Side",
             "CNC Machining 2nd Side",
             "CNC Machining 3rd Side",
@@ -38534,8 +38538,11 @@ window.machineOeeSelectedRunProcessV1 = function () {
         });
 
 
+        html += '<div style="padding:10px 12px;border-top:1px solid #e2e8f0;"><button type="button" id="oee-autofill-btn-v1" style="width:100%;padding:9px;border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer;">Auto-fill previous stages (excl. 1st Side)</button></div>';
         panel.innerHTML = html;
         panel.setAttribute("data-sig", sig);
+
+        (function(){var _afb=panel.querySelector("#oee-autofill-btn-v1");if(!_afb){return;}var _lbl="Auto-fill previous stages (excl. 1st Side)";_afb.addEventListener("click",function(){var jc=String(data.job_card_no||"").trim();var item=String(data.item_name||"").trim();var tgt="";var _tgs=document.querySelectorAll("#machine-oee-process-change-v1 .pc-tag-v1");if(_tgs.length){var _tg=_tgs[_tgs.length-1];var _tx=(_tg.firstChild&&_tg.firstChild.nodeValue)?_tg.firstChild.nodeValue:_tg.textContent;tgt=String(_tx||"").replace(/[\u00d7x]\s*$/i,"").trim();}if(!tgt){tgt=String((window.machineOeeSelectedRunProcessV1?window.machineOeeSelectedRunProcessV1():"")||"").trim();}var mid=new URLSearchParams(location.search).get("machine_id")||"";if(!jc||!tgt){alert("Select the process you want to run first.");return;}_afb.disabled=true;_afb.textContent="Working...";fetch("/api/oee-machine/auto-advance-previous",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({job_card_no:jc,item_name:item,target_process:tgt,machine_id:mid})}).then(function(r){return r.json();}).then(function(d){if(d&&d.success){try{cacheV1.jc=null;cacheV1.data=null;}catch(e){}Promise.resolve(window.machineOeeFetchJcV1?window.machineOeeFetchJcV1():null).then(function(){if(window.ERP&&ERP.toast){ERP.toast("Auto-filled "+((d.filled||[]).join(", ")||"previous stages")+". Starting "+tgt+"...","success");}setTimeout(function(){if(window.machineOeeStartRunV1){window.machineOeeStartRunV1();}},200);}).catch(function(){location.reload();});}else{_afb.disabled=false;_afb.textContent=_lbl;alert("Auto-fill failed: "+((d&&d.error)||"error"));}}).catch(function(){_afb.disabled=false;_afb.textContent=_lbl;alert("Auto-fill request failed.");});});})();
 
 
         panel.__batches = batches;

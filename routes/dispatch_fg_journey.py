@@ -96,10 +96,21 @@ def _operation(approval, operations, key):
 
 # NMTG_DEV09K2_WOODEN_JOURNEY_STATUS_V1
 # Read only: reflect the saved Wooden Packing operation.
-def _wooden_packing_projection(operations, route):
+def _wooden_packing_projection(operations, route, partial=None):
     data = operations.get("Wooden Packing") or {}
     status = str(data.get("operation_status") or "Not Started")
-    is_route = str(route) == "Wooden Packing"
+    # NMTG_WOODEN_FROM_LEDGER_V1
+    is_route = str(route) in ("Wooden Packing", "Store")
+    if not is_route and partial:
+        for _row in (partial.get("stages") or []):
+            if str(_row.get("department") or "").strip() != "Wooden Packing":
+                continue
+            _held = (int(_row.get("available") or 0)
+                     + int(_row.get("hold") or 0)
+                     + int(_row.get("moved_out") or 0))
+            if _held > 0:
+                is_route = True
+            break
 
     if not is_route:
         state, label = "skipped", "Not Applicable"
@@ -309,7 +320,12 @@ def fg_journey(item_id):
 
         movement = cur.fetchone() or {}
         route = movement.get("movement_route") or "Undecided"
-        product_flow = resolve_fg_product_flow(fg["assembly_name"], route)
+        # NMTG_FG_TRACE_MISSING_ASSEMBLY_V1
+        if str(fg.get("assembly_name") or "").strip():
+            product_flow = resolve_fg_product_flow(fg["assembly_name"], route)
+        else:
+            from routes.dispatch_fg_product_flow import build_product_flow
+            product_flow = build_product_flow("Other", route)
 
         # NMTG_DEV09D_CLUTCH_QC2_JOURNEY_V2
         is_clutch = product_flow.get("product_family") == "Clutch"
@@ -411,7 +427,7 @@ def fg_journey(item_id):
                 )
 
         departments["store"] = store
-        departments["wooden_packing"] = _wooden_packing_projection(operations, route)
+        departments["wooden_packing"] = _wooden_packing_projection(operations, route, fg_partial_quantity)
 
         sales = str(
             approval.get("sales_status") or "Not Done"

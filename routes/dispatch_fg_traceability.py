@@ -101,12 +101,19 @@ def _fg_identity(cur, item_id, lock=False):
     if not group:
         raise ValueError("Active FG record not found")
 
-    for key in ("so_no", "work_order_no", "parent_code", "assembly_name"):
+    # NMTG_FG_TRACE_MISSING_ASSEMBLY_V1
+    # Allow read-only traceability for missing assembly names.
+    for key in ("work_order_no", "parent_code"):
         if not str(group.get(key) or "").strip():
             raise ValueError("Incomplete FG identity: " + key)
 
-    if (group["assembly_name"].startswith("BOM No.:")
-            or group["assembly_name"].strip() == "WItem Desc"):
+    assembly_name = str(group.get("assembly_name") or "").strip()
+
+    if not assembly_name and lock:
+        raise ValueError("Assembly name missing; traceability is read-only")
+
+    if (assembly_name.startswith("BOM No.:")
+            or assembly_name == "WItem Desc"):
         raise ValueError("Not an eligible FG assembly")
 
     cur.execute("""

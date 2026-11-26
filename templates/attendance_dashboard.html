@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% set active_page = "attendance_dashboard" %}
+
+{% block title %}Attendance Dashboard | NMTG JMS{% endblock %}
+
+{% block extra_head %}
+{{ super() }}
+<link rel="stylesheet"
+ href="{{ url_for('static', filename='vue/attendance-dashboard/attendance-dashboard.css') }}?v=dashboard-v1">
+{% endblock %}
+
+{% block content %}
+<div id="attendance-dashboard-vue" role="main">
+  <p style="padding:20px;color:#667b8f">
+    Loading Attendance Dashboard...
+  </p>
+</div>
+<noscript>JavaScript is required for Attendance Dashboard.</noscript>
+{% endblock %}
+
+{% block extra_scripts %}
+{{ super() }}
+<script type="module"
+ src="{{ url_for('static', filename='vue/attendance-dashboard/attendance-dashboard.js') }}?v=dashboard-v1"></script>
+{% endblock %}

@@ -875,7 +875,7 @@ async function updateItem(itemCode) {
     });
     const data = await res.json();
     if (data.success) {
-      showToast("Item updated.", "success");
+      showToast(data.message || "Item updated.", "success");
       closeEditItemModal();
       loadItemDetail(itemCode, {});
       resetAndLoad();

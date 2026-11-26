@@ -164,7 +164,13 @@ def enforce_plant_head_global_read_only():
 
     if role != "plant_head":
         return None
+    # NMTG_AI_REPORTS_CHATBOT_V1
+    if request.path == "/api/ai-reports/generate":
+        return None
 
+    # NMTG_JMS_AI_FLOATING_V2 - read-only chatbot
+    if request.path == "/api/jms-ai/ask":
+        return None
     if request.method in {"GET", "HEAD", "OPTIONS"}:
         return None
 
@@ -180,6 +186,11 @@ CORS(app)
 app.config["TEMPLATES_AUTO_RELOAD"]  = True
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 
+# CNC_INTAKE_SCREEN1_V1
+from routes.cnc_intake_api import bp as cnc_intake_bp
+app.register_blueprint(cnc_intake_bp)
+# END_CNC_INTAKE_SCREEN1_V1
+
 app.register_blueprint(pages_bp)
 app.register_blueprint(oee_dashboard_bp)
 app.register_blueprint(oee_machine_summary_bp)
@@ -191,9 +202,22 @@ app.register_blueprint(cutting_plan_bp)
 app.register_blueprint(raw_material_shortage_bp)
 app.register_blueprint(subcontracting_planning_bp)
 app.register_blueprint(analytics_bp)
+# NMTG_AI_REPORTS_CHATBOT_V1
+from routes.ai_reports_chat import bp as ai_reports_bp
+app.register_blueprint(ai_reports_bp)
+# NMTG_JMS_AI_FLOATING_V2
+from routes.jms_ai_assistant import bp as jms_ai_assistant_bp, register_widget_injection
+app.register_blueprint(jms_ai_assistant_bp)
+register_widget_injection(app)
 app.register_blueprint(data_view_bp)
 
 app.register_blueprint(dispatch_planning_bp)
+# NMTG_TWO_FILE_SO_IMPORT_V1
+from routes.dispatch_so_two_file_import import bp as dispatch_so_import_bp
+app.register_blueprint(dispatch_so_import_bp)
+# NMTG_SO_SOURCE_MATCH_V1
+from routes.so_source_lookup import bp as dispatch_so_source_bp
+app.register_blueprint(dispatch_so_source_bp)
 app.register_blueprint(dispatch_fg_traceability_bp)
 app.register_blueprint(dispatch_department_queue_bp)
 
@@ -216,6 +240,15 @@ register_page_access(app)
 # NMTG_PAGE_RIGHTS_API_V1
 from routes.page_rights import bp as page_rights_bp
 app.register_blueprint(page_rights_bp)
+# NMTG_ATTENDANCE_BACKEND_V1
+from routes.attendance import bp as attendance_bp
+app.register_blueprint(attendance_bp)
+# NMTG_ATTENDANCE_DRAWER_API_V1
+from routes.attendance_drawer import bp as attendance_drawer_bp
+app.register_blueprint(attendance_drawer_bp)
+# NMTG_ATTENDANCE_DASHBOARD_API_V1
+from routes.attendance_dashboard import bp as attendance_dashboard_bp
+app.register_blueprint(attendance_dashboard_bp)
 # NMTG_ADV_SO_ALLOC_V1
 from routes.advance_so_allocation import bp as advance_so_alloc_bp
 app.register_blueprint(advance_so_alloc_bp)

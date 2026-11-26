@@ -1,6 +1,7 @@
 # NMTG_DISPATCH_JC_MESSAGE_V1
 """Independent Dispatch Planning module. LOCAL draft V1."""
 from datetime import date, timedelta
+from time import perf_counter  # NMTG_DP_ROWS_TIMING_V4
 from flask import Blueprint, jsonify, request, session, send_from_directory, render_template
 from db import get_connection
 from routes.dispatch_fg_gate import fg_dispatch_blocking_reasons
@@ -226,7 +227,7 @@ def _dispatch_fg_stage_qty_batch(cur, assembly_rows):
     for r in rows:
         norm = _norm(r)
         # Customer name may legitimately be blank; the rest cannot.
-        if not (norm[0] and norm[1] and norm[3] and norm[4]):
+        if not (norm[1] and norm[3] and norm[4]):  # NMTG_ADV_SO_ALLOC_V1
             continue
         keys.setdefault(norm, []).append(r)
         raw_keys.setdefault(
@@ -239,14 +240,26 @@ def _dispatch_fg_stage_qty_batch(cur, assembly_rows):
     jobs = defaultdict(lambda: defaultdict(list))
     cards = set()
 
+    # NMTG_SFG_NO_BOM_FALLBACK_V1
+    fallback_jobs = defaultdict(lambda: defaultdict(list))
+    fallback_cards = defaultdict(set)
     for member in _fetch_target_records(cur, list(raw_keys.values())):
         norm = _norm(member)
-        if norm not in keys or not _is_l1(member):
+        if norm not in keys:
             continue
-        child = str(member.get('child_code') or '').strip()
-        if child and member.get('item_id') is not None:
+        child = str(member.get("child_code") or "").strip()
+        if not child or member.get("item_id") is None:
+            continue
+        card_no = str(member.get("job_card_no") or "").strip()
+        fallback_jobs[norm][child].append(member)
+        fallback_cards[norm].add(card_no)
+        if _is_l1(member):
             jobs[norm][child].append(member)
-            cards.add(str(member.get('job_card_no') or '').strip())
+            cards.add(card_no)
+    for norm in list(keys):
+        if not jobs.get(norm):
+            jobs[norm] = fallback_jobs.get(norm, {})
+            cards.update(fallback_cards.get(norm, set()))
 
     cards.discard('')
     if not cards:
@@ -357,6 +370,51 @@ def _dispatch_fg_stage_qty_batch(cur, assembly_rows):
                         + int(r.get('qty_hold') or 0),
             }
 
+    # NMTG_TABLE_OPS_FALLBACK_V1
+    fg_ops = defaultdict(dict)
+    fg_ops_dt = defaultdict(dict)
+    for offset in range(0, len(fg_ids), 300):
+        batch = fg_ids[offset:offset + 300]
+        placeholders = ",".join(["%s"] * len(batch))
+        cur.execute(
+            "SELECT job_card_item_id, department, operation_qty, "
+            "completed_at "
+            "FROM dispatch_fg_operations "
+            "WHERE job_card_item_id IN (" + placeholders + ")",
+            tuple(batch)
+        )
+        for r in cur.fetchall() or []:
+            _iid = int(r.get("job_card_item_id") or 0)
+            _dept = str(r.get("department") or "").strip()
+            _done = r.get("completed_at")
+            if _done is not None:
+                fg_ops_dt[_iid][_dept] = _done.strftime("%Y-%m-%d")
+            if r.get("operation_qty") is None:
+                continue
+            fg_ops[_iid][_dept] = int(r.get("operation_qty") or 0)
+
+    # NMTG_STAGE_DATE_V1
+    fg_appr_dt = {}
+    for offset in range(0, len(fg_ids), 300):
+        batch = fg_ids[offset:offset + 300]
+        placeholders = ",".join(["%s"] * len(batch))
+        cur.execute(
+            "SELECT job_card_item_id, ppc_updated_at, "
+            "quality_updated_at, store_updated_at "
+            "FROM dispatch_planning_approvals "
+            "WHERE job_card_item_id IN (" + placeholders + ")",
+            tuple(batch)
+        )
+        for r in cur.fetchall() or []:
+            fg_appr_dt[int(r.get("job_card_item_id") or 0)] = {
+                k: (v.strftime("%Y-%m-%d") if v else None)
+                for k, v in (
+                    ("ppc", r.get("ppc_updated_at")),
+                    ("quality", r.get("quality_updated_at")),
+                    ("store", r.get("store_updated_at")),
+                )
+            }
+
     def _arrived(key, which):
         """Minimum across child codes. None if any SFG is unknown."""
         totals = []
@@ -404,21 +462,31 @@ def _dispatch_fg_stage_qty_batch(cur, assembly_rows):
             total = row.get('calculated_fg_qty')
             stages = fg_stage.get(item_id, {})
 
-            def _fg(department, _stages=stages, _total=total):
+            def _fg(department, _stages=stages, _total=total,
+                    _ops=fg_ops.get(item_id, {}),
+                    _dts=fg_ops_dt.get(item_id, {})):
+                _dt = _dts.get(department)
                 block = _stages.get(department)
-                if not block:
-                    return {'actual': None, 'total': _total}
-                return {
-                    'actual': block['done'],
-                    'total': block['done'] + block['left'],
-                }
+                if block:
+                    return {
+                        "actual": block["done"],
+                        "total": block["done"] + block["left"],
+                        "date": _dt,
+                    }
+                op_qty = _ops.get(department)
+                if op_qty is not None:
+                    return {"actual": op_qty,
+                            "total": _total or op_qty, "date": _dt}
+                return {"actual": None, "total": _total, "date": _dt}
 
             results[item_id] = {
                 'ppc': {
-                    'actual': finished_production, 'total': total
+                    'actual': finished_production, 'total': total,
+                    'date': fg_appr_dt.get(item_id, {}).get('ppc')
                 },
                 'quality': {
-                    'actual': finished_quality, 'total': total
+                    'actual': finished_quality, 'total': total,
+                    'date': fg_appr_dt.get(item_id, {}).get('quality')
                 },
                 'assembly': _fg('Assembly'),
                 'packaging': _fg('Packaging'),
@@ -439,7 +507,8 @@ def _dispatch_fg_batch(cur, assembly_rows):
         )
         for r in assembly_rows
     }
-    keys = {k for k in keys if all(k)}
+    # NMTG_FG_QTY_NO_SO_V1
+    keys = {k for k in keys if k[1] and k[2]}
 
     if not keys:
         return {}
@@ -450,7 +519,8 @@ def _dispatch_fg_batch(cur, assembly_rows):
     for offset in range(0, len(key_list), 150):
         batch = key_list[offset:offset + 150]
         clauses = ' OR '.join(
-            ['(jc.so_no=%s AND jc.work_order_no=%s AND jc.parent_code=%s)']
+            ['(COALESCE(TRIM(jc.so_no), \'\') = %s AND jc.work_order_no <=> %s'
+             ' AND jc.parent_code <=> %s)']
             * len(batch)
         )
         params = tuple(value for k in batch for value in k)
@@ -463,7 +533,11 @@ def _dispatch_fg_batch(cur, assembly_rows):
                 jc.child_code,
                 jc.job_card_no,
                 ji.id AS item_id,
-                ji.so_qty
+                CASE
+                    WHEN NULLIF(TRIM(jc.so_no), '') IS NULL
+                    THEN COALESCE(NULLIF(ji.so_qty, 0), ji.job_card_qty)
+                    ELSE ji.so_qty
+                END AS so_qty
             FROM job_cards jc
             JOIN job_card_items ji
               ON ji.job_card_no = jc.job_card_no
@@ -573,10 +647,11 @@ def rows():
     date_text = request.args.get('date', date.today().isoformat())
     search = (request.args.get('search') or '').strip()
 
-    if tab not in ('production', 'completed'):
+    if tab not in ('production', 'completed', 'dispatched'):
         return jsonify(success=False, error='Invalid tab'), 400
 
-    if period not in ('daily', 'weekly', 'monthly', 'overdue'):
+    # NMTG_ADVANCE_PERIOD_V6: Advance Plan is a separate, date-independent view.
+    if period not in ('daily', 'weekly', 'monthly', 'overdue', 'advance'):
         return jsonify(success=False, error='Invalid period'), 400
 
     global_search = bool(search)
@@ -613,13 +688,26 @@ def rows():
     # Normal periods only show records due within their period.
     # Overdue shows incomplete dispatches due BEFORE the selected date.
     # NMTG_DISPATCH_COMBINED_CARRY_V3
-    if not global_search and period == 'overdue':
+    # NMTG_ADVANCE_PERIOD_V6: Normal views include dated SO reservations;
+    # Advance view does not depend on a selected delivery date.
+    if not global_search and period == 'advance':
+        params = []
+    elif not global_search and period == 'overdue':
         params = [anchor]
     elif not global_search:
         params = [begin, end, begin]
+        if tab != 'dispatched':
+            params.append(end)
     else:
         params = []
 
+    # NMTG_DP_REQ_REUSE_V5: one cache per response, never across requests.
+    # It is consumed only by the auto-approval and FG-stage hierarchy reader.
+    from flask import g
+    g._nmtg_dp_group_cache_v5 = {}
+
+    # NMTG_DP_ROWS_TIMING_V4: server-only timing, no query or result changes.
+    _perf_start = perf_counter()
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
 
@@ -632,7 +720,6 @@ def rows():
             pattern = '%' + search + '%'
             eligibility_sql = """
                 COALESCE(search_ji.is_deleted, 0) = 0
-                AND NULLIF(TRIM(search_jc.so_no), '') IS NOT NULL
                 AND NULLIF(TRIM(search_jc.work_order_no), '') IS NOT NULL
                 AND NULLIF(TRIM(search_jc.assembly_name), '') IS NOT NULL
                 AND search_jc.assembly_name NOT LIKE 'BOM No.:%'
@@ -651,9 +738,14 @@ def rows():
                     search_jc.so_no LIKE %s
                     OR search_jc.work_order_no LIKE %s
                     OR search_jc.job_card_no LIKE %s
+                    OR EXISTS (
+                        SELECT 1 FROM dispatch_wo_so_allocations aso
+                        WHERE aso.fg_item_id = search_ji.id
+                          AND aso.so_no LIKE %s
+                    )
                   )
                 LIMIT 1
-            """, (pattern, pattern, pattern))
+            """, (pattern, pattern, pattern, pattern))
 
             identifier_match = bool(cursor.fetchone())
             if identifier_match:
@@ -662,16 +754,26 @@ def rows():
                     search_jc.so_no LIKE %s
                     OR search_jc.work_order_no LIKE %s
                     OR search_jc.job_card_no LIKE %s
+                    OR EXISTS (
+                        SELECT 1 FROM dispatch_wo_so_allocations aso
+                        WHERE aso.fg_item_id = search_ji.id
+                          AND aso.so_no LIKE %s
+                    )
                 """
-                params = [pattern, pattern, pattern]
+                params = [pattern, pattern, pattern, pattern]
             else:
                 search_match_type = 'description'
                 match_sql = """
                     search_jc.parent_code LIKE %s
                     OR search_jc.customer_name LIKE %s
                     OR search_jc.assembly_name LIKE %s
+                    OR EXISTS (
+                        SELECT 1 FROM dispatch_wo_so_allocations aso
+                        WHERE aso.fg_item_id = search_ji.id
+                          AND aso.customer_name LIKE %s
+                    )
                 """
-                params = [pattern, pattern, pattern]
+                params = [pattern, pattern, pattern, pattern]
 
             search_group_join = """
                 INNER JOIN (
@@ -702,24 +804,56 @@ def rows():
 
             planning_where = '1 = 1'
         else:
-            status_filter = (
-                'g.completed_items = g.total_items'
-                if tab == 'completed'
-                else 'g.completed_items < g.total_items'
-            )
-            date_filter = (
-                """g.delivery_date < %s
-                   AND g.dispatched_items < g.total_items"""
-                if period == 'overdue'
-                else """(
+            # NMTG_DISPATCHED_TAB_V1
+            if tab == 'dispatched':
+                status_filter = 'g.dispatched_items > 0'
+            else:
+                status_filter = (
+                    'g.completed_items = g.total_items'
+                    if tab == 'completed'
+                    else 'g.completed_items < g.total_items'
+                )
+            # NMTG_ADVANCE_PERIOD_V6: Keep unsold WOs out of dated plans;
+            # return them in Advance Plan even when production is complete.
+            if period == 'advance':
+                date_filter = "NULLIF(TRIM(g.so_no), '') IS NULL"
+                status_filter = 'g.dispatched_items < g.total_items'
+            elif period == 'overdue':
+                date_filter = (
+                    'g.delivery_date < %s'
+                    if tab == 'dispatched'
+                    else """g.delivery_date < %s
+                       AND g.dispatched_items < g.total_items"""
+                )
+            elif tab == 'dispatched':
+                date_filter = """(
+                    (g.delivery_date >= %s AND g.delivery_date < %s)
+                    OR g.delivery_date < %s
+                )"""
+            else:
+                date_filter = """(
                     (g.delivery_date >= %s AND g.delivery_date < %s)
                     OR (
                         g.delivery_date < %s
                         AND g.dispatched_items < g.total_items
                     )
                 )"""
-            )
+            if period in ('daily', 'weekly', 'monthly') and tab != 'dispatched':
+                # Assigned portions are visible through their SO due dates,
+                # including overdue carry-forward portions. Advance balances
+                # do not generate rows in the normal dated views.
+                date_filter = (
+                    '(' + date_filter +
+                    " AND NULLIF(TRIM(g.so_no), '') IS NOT NULL"
+                    " OR (NULLIF(TRIM(g.so_no), '') IS NULL"
+                    " AND EXISTS (SELECT 1 FROM dispatch_wo_so_allocations aso"
+                    " WHERE aso.fg_item_id = g.item_id"
+                    " AND aso.delivery_date < %s)))"
+                )
             planning_where = date_filter + ' AND ' + status_filter
+
+        # NMTG_ADV_SO_ALLOC_V1: Preserve null/blank SO identities.
+        so_required = ''
 
         sql = """
             SELECT
@@ -819,7 +953,7 @@ def rows():
                   ON dp_items.job_card_item_id = ji.id
                 """ + search_group_join + """
                 WHERE COALESCE(ji.is_deleted, 0) = 0
-                  AND NULLIF(TRIM(jc.so_no), '') IS NOT NULL
+                  """ + so_required + """
                   AND NULLIF(TRIM(jc.work_order_no), '') IS NOT NULL
                   AND NULLIF(TRIM(jc.assembly_name), '') IS NOT NULL
                   AND jc.assembly_name NOT LIKE 'BOM No.:%'
@@ -844,6 +978,7 @@ def rows():
 
         cursor.execute(sql, tuple(params))
         data = cursor.fetchall() or []
+        _perf_query = perf_counter()
         truncated = (
             len(data) > result_limit
             if global_search
@@ -865,7 +1000,9 @@ def rows():
                 )
                 # Approval synchronization must not break the existing rows API.
 
+        _perf_approvals = perf_counter()
         fg_results = _dispatch_fg_batch(cursor, data)
+        _perf_fg = perf_counter()
 
         # Fetch Product Size once per relevant FG code.
         # Exact parent-code mapping, no per-FG scalar subquery.
@@ -946,6 +1083,58 @@ def rows():
 
         for row in data:
             row['stage_qty'] = _stage_qty.get(row.get('item_id')) or {}
+        _perf_stage = perf_counter()
+
+        # NMTG_ADV_SO_ALLOC_V1: Batch-read dispatch-only SO reservations.
+        # Never write jc.so_no or split SFG job card quantities here.
+        advance_rows = [
+            r for r in data
+            if not str(r.get('so_no') or '').strip()
+        ]
+        allocation_map = {}
+        advance_ids = [int(r['item_id']) for r in advance_rows]
+        for offset in range(0, len(advance_ids), 300):
+            ids = advance_ids[offset:offset + 300]
+            marks = ','.join(['%s'] * len(ids))
+            cursor.execute("""
+                SELECT id, fg_item_id, so_no, customer_name, qty, source_line_id,
+                       delivery_date, unit_rate, assigned_by, assigned_at
+                FROM dispatch_wo_so_allocations
+                WHERE fg_item_id IN (""" + marks + """)
+                ORDER BY id
+            """, tuple(ids))
+            for alloc in cursor.fetchall() or []:
+                alloc['qty'] = int(alloc['qty'])
+                if alloc.get('assigned_at'):
+                    alloc['assigned_at'] = str(alloc['assigned_at'])
+                # NMTG_ADVANCE_PERIOD_V6: Return ISO date for Vue input/filter.
+                if alloc.get('delivery_date'):
+                    alloc['delivery_date'] = str(alloc['delivery_date'])[:10]
+                allocation_map.setdefault(int(alloc['fg_item_id']), []).append(alloc)
+
+        for row in data:
+            original_so = str(row.get('so_no') or '').strip()
+            row['allocation_kind'] = (
+                'Existing SO' if original_so else 'Advance Plan'
+            )
+            row['so_allocations'] = (
+                [] if original_so
+                else allocation_map.get(int(row['item_id']), [])
+            )
+            total = row.get('calculated_fg_qty')
+            allocated = sum(a['qty'] for a in row['so_allocations'])
+            row['allocation_available'] = (
+                max(0, int(total) - allocated)
+                if total is not None else None
+            )
+            row['allocation_total'] = allocated
+            row['allocation_error'] = (
+                'WO FG quantity unavailable; verify before further allocation'
+                if total is None and allocated else
+                'Reservations exceed current WO FG quantity'
+                if total is not None and allocated > int(total)
+                else ''
+            )
 
         # NMTG_DISPATCH_CARRY_FORWARD_V1
         # Classify against the START of the selected planning period.
@@ -998,7 +1187,17 @@ def rows():
                 elif val is None:
                     row[key] = None
 
-        return jsonify(
+        # DISPATCH_SO_RATE_ADMIN_ONLY_V1
+        if str(session.get('role') or '').strip().lower() != 'admin':
+            for _row in data:
+                _row.pop('unit_rate', None)
+                _row.pop('so_rate', None)
+                for _allocation in (_row.get('so_allocations') or []):
+                    _allocation.pop('unit_rate', None)
+        # NMTG_EXISTING_SO_AMOUNT_MATCH_V1
+        from routes.dispatch_so_amount_enrichment import enrich_so_due_amounts
+        enrich_so_due_amounts(cursor, data)
+        response = jsonify(
             success=True,
             data=data,
             from_date=begin.isoformat(),
@@ -1016,17 +1215,809 @@ def rows():
                 )
             },
             production_date_editable=_edit_allowed('ppc_note'),
+            so_allocation_editable=_edit_allowed('ppc_note'),
             truncated=truncated,
             result_limit=result_limit,
             global_search=global_search,
             search_query=search if global_search else '',
             search_match_type=search_match_type
         )
+        _perf_end = perf_counter()
+        # Read in Chrome/Edge: Network > rows > Headers > Server-Timing.
+        response.headers['Server-Timing'] = (
+            f'grouped_sql;dur={(_perf_query - _perf_start) * 1000:.0f}, '
+            f'auto_approvals;dur={(_perf_approvals - _perf_query) * 1000:.0f}, '
+            f'fg_qty;dur={(_perf_fg - _perf_approvals) * 1000:.0f}, '
+            f'stage_qty;dur={(_perf_stage - _perf_fg) * 1000:.0f}, '
+            f'other_json;dur={(_perf_end - _perf_stage) * 1000:.0f}, '
+            f'total;dur={(_perf_end - _perf_start) * 1000:.0f}'
+        )
+        return response
     finally:
         cursor.close()
         conn.close()
 
 
+
+# NMTG_ADV_SO_ALLOC_V1
+# Planning-only reservation ledger. This does NOT mutate Job Cards or
+# create a new FG group. Quantity-specific dispatch/billing comes later.
+
+
+# NMTG_ADV_SO_CUSTOMER_V2: Search customer names used by existing Job Cards.
+@bp.get('/api/dispatch-planning/so-allocation-customers')
+def advance_so_customers():
+    if not _signed_in():
+        return jsonify(success=False, error='Login required'), 401
+    if not _edit_allowed('ppc_note'):
+        return jsonify(success=False, error='PPC/Admin permission required'), 403
+    query = str(request.args.get('q') or '').strip()
+    if len(query) > 100:
+        return jsonify(success=False, error='Search is too long'), 400
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("""
+            SELECT DISTINCT TRIM(customer_name) AS customer_name
+            FROM job_cards
+            WHERE NULLIF(TRIM(customer_name), '') IS NOT NULL
+              AND (%s = '' OR LOCATE(%s, customer_name) > 0)
+            ORDER BY customer_name
+            LIMIT 101
+        """, (query, query))
+        names = [r['customer_name'] for r in (cur.fetchall() or [])]
+        return jsonify(success=True, data=names[:100], has_more=len(names) > 100)
+    finally:
+        cur.close()
+        conn.close()
+
+
+def _advance_has_so_reservations(cur, item_id):
+    cur.execute(
+        'SELECT 1 FROM dispatch_wo_so_allocations '
+        'WHERE fg_item_id=%s LIMIT 1', (item_id,)
+    )
+    return cur.fetchone() is not None
+
+
+def _advance_whole_fg_qty(cur, group):
+    """Conservative min across active SFG child quantities of one FG."""
+    from decimal import Decimal, InvalidOperation
+
+    cur.execute("""
+        SELECT jc.child_code,
+               SUM(COALESCE(NULLIF(ji.so_qty,0), ji.job_card_qty)) AS child_qty,
+               SUM(CASE
+                   WHEN COALESCE(NULLIF(ji.so_qty,0), ji.job_card_qty) IS NULL
+                     OR COALESCE(NULLIF(ji.so_qty,0), ji.job_card_qty) < 0
+                   THEN 1 ELSE 0 END) AS bad_qty
+        FROM job_cards jc
+        JOIN job_card_items ji ON ji.job_card_no=jc.job_card_no
+        WHERE jc.so_no <=> %s AND jc.work_order_no <=> %s
+          AND jc.customer_name <=> %s AND jc.parent_code <=> %s
+          AND jc.assembly_name <=> %s
+          AND COALESCE(ji.is_deleted, 0)=0
+        GROUP BY jc.child_code
+    """, (
+        group['so_no'], group['work_order_no'], group['customer_name'],
+        group['parent_code'], group['assembly_name']
+    ))
+    children = cur.fetchall() or []
+    if not children:
+        raise ValueError('No active WO components to allocate')
+    totals = []
+    for child in children:
+        if not str(child.get('child_code') or '').strip() or int(child.get('bad_qty') or 0):
+            raise ValueError('WO has incomplete/invalid component quantities')
+        try:
+            qty = Decimal(str(child['child_qty']))
+        except (TypeError, ValueError, InvalidOperation):
+            raise ValueError('WO quantity cannot be verified')
+        if not qty.is_finite() or qty <= 0:
+            raise ValueError('WO must have a positive planned FG quantity')
+        totals.append(qty)
+    capacity = min(totals)
+    if capacity != capacity.to_integral_value():
+        raise ValueError('First draft supports whole-number FG quantities only')
+    return int(capacity)
+
+
+@bp.post('/api/dispatch-planning/so-allocations')
+def assign_advance_so():
+    if not _signed_in():
+        return jsonify(success=False, error='Login required'), 401
+    if not _edit_allowed('ppc_note'):
+        return jsonify(success=False, error='PPC/Admin permission required'), 403
+
+    payload = request.get_json(silent=True) or {}
+    try:
+        item_id = int(payload.get('item_id'))
+        qty_text = str(payload.get('qty') or '').strip()
+        if not qty_text.isascii() or not qty_text.isdecimal():
+            raise ValueError
+        qty = int(qty_text)
+    except (TypeError, ValueError):
+        return jsonify(success=False, error='Enter a valid positive whole-number quantity'), 400
+    so = str(payload.get('so_no') or '').strip()
+    customer_name = str(payload.get('customer_name') or '').strip()
+    if item_id <= 0 or qty <= 0 or qty > 2147483647:
+        return jsonify(success=False, error='Invalid FG or allocation quantity'), 400
+    if not so or len(so) > 64:
+        return jsonify(success=False, error='SO number must be 1-64 characters'), 400
+    if not customer_name or len(customer_name) > 255:
+        return jsonify(success=False, error='Select a customer name'), 400
+    # NMTG_ADVANCE_PERIOD_V6: Each reservation needs a real SO delivery date.
+    delivery_date_text = str(payload.get('delivery_date') or '').strip()
+    try:
+        delivery_date = date.fromisoformat(delivery_date_text)
+        if delivery_date.isoformat() != delivery_date_text:
+            raise ValueError
+    except ValueError:
+        return jsonify(success=False, error='Select a valid SO delivery date'), 400
+
+    actor = str(session.get('full_name') or session.get('username')
+                or session.get('user_id'))[:255]
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        from routes.dispatch_fg_traceability import _fg_identity, _write_event
+        group = _fg_identity(cur, item_id, lock=True)
+        if str(group.get('so_no') or '').strip():
+            raise ValueError('This FG already has an SO in its Job Cards')
+        # NMTG_ADV_SO_CUSTOMER_V2: Accept only a real known customer.
+        cur.execute("""
+            SELECT TRIM(customer_name) AS customer_name
+            FROM job_cards
+            WHERE TRIM(customer_name) = %s
+            LIMIT 1
+        """, (customer_name,))
+        selected_customer = cur.fetchone()
+        if not selected_customer:
+            raise ValueError('Select an existing customer from the dropdown')
+        customer_name = selected_customer['customer_name']
+        cur.execute("""
+            SELECT COALESCE(sales_status,'Not Done') AS billing
+            FROM dispatch_planning_approvals
+            WHERE job_card_item_id=%s
+        """, (item_id,))
+        if (cur.fetchone() or {}).get('billing') == 'Done':
+            raise ValueError('WO is already billed; SO reservation is blocked')
+
+        capacity = _advance_whole_fg_qty(cur, group)
+        cur.execute("""
+            SELECT so_no, qty FROM dispatch_wo_so_allocations
+            WHERE fg_item_id=%s FOR UPDATE
+        """, (item_id,))
+        existing = cur.fetchall() or []
+        if any(str(r['so_no']).casefold() == so.casefold() for r in existing):
+            raise ValueError('This SO is already assigned to the same WO')
+        reserved = sum(int(r['qty']) for r in existing)
+        remaining = capacity - reserved
+        if qty > remaining or remaining <= 0:
+            raise ValueError(
+                'Only %s Nos. remain available on this WO' % max(0, remaining)
+            )
+        cur.execute("""
+            INSERT INTO dispatch_wo_so_allocations
+              (fg_item_id, so_no, customer_name, qty, delivery_date, assigned_by)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (item_id, so, customer_name, qty, delivery_date, actor))
+        allocation_id = cur.lastrowid
+        _write_event(
+            cur, item_id, group, 'Advance SO Allocated', 'PPC',
+            'Advance %s Nos.' % remaining,
+            'SO %s / %s: %s Nos.; due %s; balance %s Nos.' % (
+                so, customer_name, qty, delivery_date_text, remaining-qty
+            ),
+            actor
+        )
+        conn.commit()
+        return jsonify(
+            success=True, allocation_id=allocation_id,
+            wo_no=group['work_order_no'], so_no=so,
+            customer_name=customer_name, delivery_date=delivery_date_text,
+            allocated_qty=qty, remaining_qty=remaining-qty
+        )
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify(success=False, error=str(exc)), 409
+    except Exception:
+        conn.rollback()
+        from flask import current_app
+        current_app.logger.exception('Advance SO allocation failed')
+        return jsonify(success=False, error='SO allocation could not be saved'), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+# NMTG_ADV_SO_EDIT_V3: Update an existing reservation without deleting it.
+# The canonical FG lock and FOR UPDATE ledger read prevent over-allocation.
+@bp.put('/api/dispatch-planning/so-allocations/<int:allocation_id>')
+def edit_advance_so(allocation_id):
+    if not _signed_in():
+        return jsonify(success=False, error='Login required'), 401
+    if not _edit_allowed('ppc_note'):
+        return jsonify(success=False, error='PPC/Admin permission required'), 403
+
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify(success=False, error='Invalid request'), 400
+    try:
+        qty_text = str(payload.get('qty') or '').strip()
+        old_qty_text = str(payload.get('expected_qty') or '').strip()
+        if (not qty_text.isascii() or not qty_text.isdecimal() or
+                not old_qty_text.isascii() or not old_qty_text.isdecimal()):
+            raise ValueError
+        qty, expected_qty = int(qty_text), int(old_qty_text)
+    except (TypeError, ValueError):
+        return jsonify(success=False, error='Enter a valid whole-number quantity'), 400
+    so = str(payload.get('so_no') or '').strip()
+    customer_name = str(payload.get('customer_name') or '').strip()
+    expected_so = str(payload.get('expected_so_no') or '').strip()
+    expected_customer = str(payload.get('expected_customer_name') or '').strip()
+    expected_date = str(payload.get('expected_delivery_date') or '').strip()
+    # NMTG_ADVANCE_PERIOD_V6: Existing null dates require a date when edited.
+    delivery_date_text = str(payload.get('delivery_date') or '').strip()
+    try:
+        delivery_date = date.fromisoformat(delivery_date_text)
+        if delivery_date.isoformat() != delivery_date_text:
+            raise ValueError
+    except ValueError:
+        return jsonify(success=False, error='Select a valid SO delivery date'), 400
+    if qty < 1 or qty > 2147483647 or expected_qty < 1:
+        return jsonify(success=False, error='Invalid allocation quantity'), 400
+    if not so or len(so) > 64:
+        return jsonify(success=False, error='SO number must be 1-64 characters'), 400
+    if not customer_name or len(customer_name) > 255:
+        return jsonify(success=False, error='Select a customer name'), 400
+    if not expected_so or len(expected_so) > 64:
+        return jsonify(success=False, error='Original SO number is required; reload'), 400
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        from routes.dispatch_fg_traceability import _fg_identity, _write_event
+        cur.execute(
+            'SELECT fg_item_id FROM dispatch_wo_so_allocations WHERE id=%s',
+            (allocation_id,)
+        )
+        ref = cur.fetchone()
+        if not ref:
+            return jsonify(success=False, error='SO allocation not found'), 404
+        item_id = int(ref['fg_item_id'])
+        group = _fg_identity(cur, item_id, lock=True)
+        if str(group.get('so_no') or '').strip():
+            raise ValueError('WO already has an original SO; edit blocked')
+
+        cur.execute("""
+            SELECT id, so_no, customer_name, qty, delivery_date
+            FROM dispatch_wo_so_allocations
+            WHERE fg_item_id=%s FOR UPDATE
+        """, (item_id,))
+        allocations = cur.fetchall() or []
+        current = next((a for a in allocations if int(a['id']) == allocation_id), None)
+        if not current:
+            raise ValueError('Allocation changed; reload and try again')
+        # NMTG_SO_SOURCE_MATCH_V1: Excel-linked SO details must not drift on edit.
+        cur.execute('SELECT source_line_id FROM dispatch_so_source_allocations '
+                    'WHERE allocation_id=%s LIMIT 1', (allocation_id,))
+        if cur.fetchone():
+            raise ValueError('Excel-linked SO cannot be edited here. Remove and assign again from the uploaded SO line.')
+        original_customer = str(current.get('customer_name') or '').strip()
+        original_date = str(current.get('delivery_date') or '')[:10]
+        if (str(current['so_no']).strip() != expected_so or
+                original_customer != expected_customer or
+                original_date != expected_date or
+                int(current['qty']) != expected_qty):
+            raise ValueError('Another user edited this SO. Refresh and try again')
+        if any(int(a['id']) != allocation_id and
+               str(a['so_no']).casefold() == so.casefold()
+               for a in allocations):
+            raise ValueError('This SO is already assigned to the same WO')
+
+        cur.execute("""
+            SELECT TRIM(customer_name) AS customer_name
+            FROM job_cards
+            WHERE TRIM(customer_name)=%s
+            LIMIT 1
+        """, (customer_name,))
+        selected = cur.fetchone()
+        if not selected:
+            raise ValueError('Select an existing customer from the dropdown')
+        customer_name = selected['customer_name']
+        cur.execute("""
+            SELECT COALESCE(sales_status, 'Not Done') AS billing
+            FROM dispatch_planning_approvals
+            WHERE job_card_item_id=%s
+        """, (item_id,))
+        if (cur.fetchone() or {}).get('billing') == 'Done':
+            raise ValueError('WO is already billed; SO allocation cannot be edited')
+
+        capacity = _advance_whole_fg_qty(cur, group)
+        other_qty = sum(int(a['qty']) for a in allocations if int(a['id']) != allocation_id)
+        maximum = capacity - other_qty
+        if qty > maximum:
+            raise ValueError('Only %s Nos. can be assigned to this SO' % max(0, maximum))
+
+        old_so = str(current['so_no']).strip()
+        old_qty = int(current['qty'])
+        balance = capacity - other_qty - qty
+        if (old_so == so and original_customer == customer_name and
+                old_qty == qty and original_date == delivery_date_text):
+            conn.rollback()
+            return jsonify(success=True, unchanged=True, allocation_id=allocation_id,
+                           so_no=so, customer_name=customer_name,
+                           delivery_date=delivery_date_text, allocated_qty=qty,
+                           remaining_qty=balance)
+
+        cur.execute("""
+            UPDATE dispatch_wo_so_allocations
+            SET so_no=%s, customer_name=%s, qty=%s, delivery_date=%s
+            WHERE id=%s AND fg_item_id=%s
+        """, (so, customer_name, qty, delivery_date, allocation_id, item_id))
+        actor = str(session.get('full_name') or session.get('username')
+                    or session.get('user_id'))[:255]
+        _write_event(
+            cur, item_id, group, 'Advance SO Edited', 'PPC',
+            ('SO %s / %s: %s Nos.; due %s' % (
+                old_so, original_customer or '-', old_qty, original_date or '-'))[:240],
+            ('SO %s / %s: %s Nos.; due %s' % (
+                so, customer_name, qty, delivery_date_text))[:240],
+            actor
+        )
+        conn.commit()
+        return jsonify(success=True, allocation_id=allocation_id,
+                       so_no=so, customer_name=customer_name,
+                       delivery_date=delivery_date_text,
+                       allocated_qty=qty, remaining_qty=balance)
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify(success=False, error=str(exc)), 409
+    except Exception:
+        conn.rollback()
+        from flask import current_app
+        current_app.logger.exception('Advance SO edit failed')
+        return jsonify(success=False, error='SO allocation could not be edited'), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+@bp.delete('/api/dispatch-planning/so-allocations/<int:allocation_id>')
+def undo_advance_so(allocation_id):
+    if not _signed_in():
+        return jsonify(success=False, error='Login required'), 401
+    if not _edit_allowed('ppc_note'):
+        return jsonify(success=False, error='PPC/Admin permission required'), 403
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        from routes.dispatch_fg_traceability import _fg_identity, _write_event
+        cur.execute("""
+            SELECT fg_item_id FROM dispatch_wo_so_allocations WHERE id=%s
+        """, (allocation_id,))
+        item = cur.fetchone()
+        if not item:
+            return jsonify(success=False, error='SO allocation not found'), 404
+        item_id = int(item['fg_item_id'])
+        group = _fg_identity(cur, item_id, lock=True)
+        cur.execute("""
+            SELECT so_no, qty FROM dispatch_wo_so_allocations
+            WHERE id=%s AND fg_item_id=%s FOR UPDATE
+        """, (allocation_id, item_id))
+        alloc = cur.fetchone()
+        if not alloc:
+            raise ValueError('SO allocation changed; reload and try again')
+        # Clear Excel line reservation when the allocation is removed.
+        cur.execute('DELETE FROM dispatch_so_source_allocations WHERE allocation_id=%s',
+                    (allocation_id,))
+        cur.execute(
+            'DELETE FROM dispatch_wo_so_allocations WHERE id=%s',
+            (allocation_id,)
+        )
+        actor = str(session.get('full_name') or session.get('username')
+                    or session.get('user_id'))[:255]
+        _write_event(
+            cur, item_id, group, 'Advance SO Removed', 'PPC',
+            'SO %s: %s Nos.' % (alloc['so_no'], alloc['qty']),
+            'Returned to Advance Plan', actor
+        )
+        conn.commit()
+        return jsonify(success=True, returned_qty=int(alloc['qty']))
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify(success=False, error=str(exc)), 409
+    except Exception:
+        conn.rollback()
+        from flask import current_app
+        current_app.logger.exception('Advance SO allocation removal failed')
+        return jsonify(success=False, error='Could not remove SO allocation'), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+# NMTG_DYNAMIC_BOM_JC_FIELDS_V1
+# Display actual Make/Nos. SFG rows for the selected FG; never synthesize component names.
+@bp.get('/api/dispatch-planning/fg-sfg-bom/<int:item_id>')
+def get_fg_sfg_bom_for_jcs(item_id):
+    if not _signed_in():
+        return jsonify(success=False, error='Login required'), 401
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute('''
+            SELECT jc.parent_code, jc.work_order_no
+            FROM job_card_items ji
+            JOIN job_cards jc ON jc.job_card_no = ji.job_card_no
+            WHERE ji.id = %s AND COALESCE(ji.is_deleted,0) = 0
+            LIMIT 1
+        ''', (item_id,))
+        fg = cur.fetchone()
+        if not fg:
+            return jsonify(success=False, error='FG record not found'), 404
+
+        fg_code = str(fg.get('parent_code') or '').strip()
+        if not fg_code:
+            return jsonify(success=False, error='FG Item Code missing'), 422
+
+        # Match the existing quantity-preview definition of production SFGs.
+        cur.execute('''
+            SELECT DISTINCT b.child_code,
+                   COALESCE(NULLIF(TRIM(i.item_description), ''),
+                            NULLIF(TRIM(i.part_name), ''), b.child_code) AS item_name
+            FROM bom_links b
+            LEFT JOIN items i ON i.item_code = b.child_code
+            WHERE b.parent_code = %s
+              AND b.make_buy = 'A'
+              AND LOWER(TRIM(b.uom)) IN ('nos', 'nos.')
+              AND COALESCE(b.is_alternate, 0) = 0
+              AND TRIM(COALESCE(b.child_code,'')) <> ''
+            ORDER BY b.child_code, item_name
+        ''', (fg_code,))
+        bom = cur.fetchall() or []
+
+        cur.execute('''
+            SELECT child_code, job_card_no
+            FROM dispatch_fg_jc_links
+            WHERE fg_item_id = %s
+            ORDER BY child_code, job_card_no
+        ''', (item_id,))
+        linked = {}
+        for row in cur.fetchall() or []:
+            key = str(row.get('child_code') or '').strip().upper()
+            if key:
+                linked.setdefault(key, []).append(str(row['job_card_no']))
+
+        components = [
+            dict(
+                child_code=str(row['child_code']).strip(),
+                item_name=str(row['item_name'] or row['child_code']).strip(),
+                linked_jcs=linked.get(str(row['child_code']).strip().upper(), []),
+            )
+            for row in bom
+        ]
+        return jsonify(success=True, fg_item_code=fg_code,
+                       components=components)
+    except Exception:
+        from flask import current_app
+        current_app.logger.exception('FG SFG BOM JC fields load failed')
+        return jsonify(success=False, error='Unable to load FG SFG components'), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+# NMTG_PPC_JC_LINK_V1
+@bp.post('/api/dispatch-planning/fg-jc-link/<int:item_id>')
+def link_uploaded_ppc_jcs(item_id):
+    import re
+    from flask import current_app
+
+    if not _signed_in():
+        return jsonify(success=False, error='Login required'), 401
+
+    if not _edit_allowed('ppc_note'):
+        return jsonify(
+            success=False,
+            error='PPC/Admin permission required'
+        ), 403
+
+    data = request.get_json(silent=True) or {}
+    numbers = data.get('job_card_numbers')
+
+    if not isinstance(numbers, list) or not 1 <= len(numbers) <= 20:
+        return jsonify(
+            success=False,
+            error='Provide 1 to 20 Job Card numbers'
+        ), 400
+
+    normalized = []
+
+    for raw in numbers:
+        value = str(raw).strip()
+
+        if not re.fullmatch(r'\d{1,12}', value):
+            return jsonify(
+                success=False,
+                error='Only numeric JC numbers are accepted'
+            ), 400
+
+        key = value.lstrip('0') or '0'
+
+        if key in normalized:
+            return jsonify(
+                success=False,
+                error='Duplicate JC in batch: ' + value
+            ), 400
+
+        normalized.append(key)
+
+    # NMTG_DYNAMIC_BOM_JC_FIELDS_V1: optional per-SFG binding, required
+    # for the new labeled inputs. Legacy clients remain compatible.
+    expected_sfg = data.get('sfg_by_jc')
+    if expected_sfg is not None:
+        if not isinstance(expected_sfg, dict) or len(expected_sfg) != len(normalized):
+            return jsonify(success=False, error='SFG mapping is incomplete'), 400
+        expected_sfg = {
+            str(k).strip().lstrip('0') or '0': str(v).strip().upper()
+            for k, v in expected_sfg.items()
+        }
+        if set(expected_sfg) != set(normalized) or not all(expected_sfg.values()):
+            return jsonify(success=False, error='Each JC must specify one SFG'), 400
+
+    def wo_key(value):
+        match = re.fullmatch(
+            r'(?:WO|W)?0*(\d+)',
+            str(value or '').strip(),
+            re.I
+        )
+
+        if not match:
+            return None
+
+        return match.group(1).lstrip('0') or '0'
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+
+    try:
+        cur.execute("""
+            SELECT
+                jc.so_no, jc.work_order_no,
+                jc.customer_name, jc.parent_code,
+                jc.assembly_name
+            FROM job_card_items ji
+            JOIN job_cards jc
+              ON jc.job_card_no = ji.job_card_no
+            WHERE ji.id = %s
+              AND COALESCE(ji.is_deleted, 0) = 0
+        """, (item_id,))
+
+        fg = cur.fetchone()
+
+        if not fg:
+            raise ValueError('Selected FG not found')
+
+        if not wo_key(fg.get('work_order_no')):
+            raise ValueError('FG has no valid WO number')
+
+        if not str(fg.get('parent_code') or '').strip():
+            raise ValueError('FG parent code missing')
+
+        # Validate canonical FG identity.
+        cur.execute("""
+            SELECT MIN(ji.id) AS id
+            FROM job_card_items ji
+            JOIN job_cards jc
+              ON jc.job_card_no = ji.job_card_no
+            WHERE jc.so_no <=> %s
+              AND jc.work_order_no <=> %s
+              AND jc.customer_name <=> %s
+              AND jc.parent_code <=> %s
+              AND jc.assembly_name <=> %s
+              AND COALESCE(ji.is_deleted,0)=0
+        """, (
+            fg['so_no'],
+            fg['work_order_no'],
+            fg['customer_name'],
+            fg['parent_code'],
+            fg['assembly_name']
+        ))
+
+        canonical = cur.fetchone() or {}
+
+        if int(canonical.get('id') or 0) != item_id:
+            raise ValueError(
+                'Use primary FG record; refresh Traceability'
+            )
+
+        cur.execute(
+            'SELECT id FROM job_card_items '
+            'WHERE id=%s FOR UPDATE',
+            (item_id,)
+        )
+
+        if not cur.fetchone():
+            raise ValueError('FG record unavailable')
+
+        # Do not change links after dispatch.
+        cur.execute("""
+            SELECT COUNT(*) AS n
+            FROM dispatch_planning_approvals dp
+            JOIN job_card_items ji
+              ON ji.id = dp.job_card_item_id
+            JOIN job_cards jc
+              ON jc.job_card_no = ji.job_card_no
+            WHERE jc.so_no <=> %s
+              AND jc.work_order_no <=> %s
+              AND jc.customer_name <=> %s
+              AND jc.parent_code <=> %s
+              AND jc.assembly_name <=> %s
+              AND COALESCE(ji.is_deleted,0)=0
+              AND COALESCE(dp.is_dispatched,0)=1
+        """, (
+            fg['so_no'],
+            fg['work_order_no'],
+            fg['customer_name'],
+            fg['parent_code'],
+            fg['assembly_name']
+        ))
+
+        if int((cur.fetchone() or {}).get('n') or 0):
+            raise ValueError(
+                'FG already dispatched; linking is locked'
+            )
+
+        # NMTG_DYNAMIC_BOM_JC_FIELDS_V1
+        if expected_sfg is not None:
+            cur.execute('''
+                SELECT DISTINCT UPPER(TRIM(child_code)) AS code
+                FROM bom_links
+                WHERE parent_code = %s
+                  AND make_buy = 'A'
+                  AND LOWER(TRIM(uom)) IN ('nos', 'nos.')
+                  AND COALESCE(is_alternate, 0) = 0
+            ''', (fg['parent_code'],))
+            allowed_sfg = {str(r['code']) for r in (cur.fetchall() or []) if r.get('code')}
+            if not allowed_sfg or not set(expected_sfg.values()).issubset(allowed_sfg):
+                raise ValueError('SFG selection does not match the FG BOM')
+
+        validated = []
+        already = []
+
+        for key in normalized:
+            # JC must exist in JMS with an active uploaded item.
+            cur.execute("""
+                SELECT DISTINCT
+                    jc.job_card_no,
+                    jc.work_order_no,
+                    jc.parent_code,
+                    jc.child_code
+                FROM job_cards jc
+                JOIN job_card_items ji
+                  ON ji.job_card_no = jc.job_card_no
+                WHERE TRIM(
+                    LEADING '0' FROM jc.job_card_no
+                ) = %s
+                  AND COALESCE(ji.is_deleted,0)=0
+            """, (key,))
+
+            found = cur.fetchall() or []
+
+            if len(found) != 1:
+                raise ValueError(
+                    'JC ' + key +
+                    ' not found uniquely in PPC Job Cards'
+                )
+
+            jc = found[0]
+            number = str(jc['job_card_no']).strip()
+
+            if wo_key(jc.get('work_order_no')) != wo_key(
+                fg['work_order_no']
+            ):
+                raise ValueError(
+                    'JC ' + number +
+                    ' belongs to a different WO'
+                )
+
+            if (
+                str(jc.get('parent_code') or '').strip().upper()
+                != str(fg['parent_code']).strip().upper()
+            ):
+                raise ValueError(
+                    'JC ' + number +
+                    ' has a different FG parent code'
+                )
+
+            if not str(jc.get('child_code') or '').strip():
+                raise ValueError(
+                    'JC ' + number +
+                    ' has no SFG child code'
+                )
+
+            # NMTG_DYNAMIC_BOM_JC_FIELDS_V1
+            if expected_sfg is not None and (
+                str(jc.get('child_code') or '').strip().upper()
+                != expected_sfg[key]
+            ):
+                raise ValueError('JC ' + number + ' belongs to a different SFG item')
+
+            cur.execute("""
+                SELECT fg_item_id
+                FROM dispatch_fg_jc_links
+                WHERE job_card_no=%s
+                FOR UPDATE
+            """, (number,))
+
+            prior = cur.fetchone()
+
+            if prior:
+                if int(prior['fg_item_id']) != item_id:
+                    raise ValueError(
+                        'JC ' + number +
+                        ' is linked to another FG'
+                    )
+
+                already.append(number)
+            else:
+                validated.append(jc)
+
+        actor = str(
+            session.get('full_name')
+            or session.get('username')
+            or session.get('user_id')
+        )[:100]
+
+        for jc in validated:
+            cur.execute("""
+                INSERT INTO dispatch_fg_jc_links
+                (
+                    fg_item_id, job_card_no,
+                    work_order_no, parent_code,
+                    child_code, linked_by
+                )
+                VALUES (%s,%s,%s,%s,%s,%s)
+            """, (
+                item_id,
+                jc['job_card_no'],
+                fg['work_order_no'],
+                fg['parent_code'],
+                jc['child_code'],
+                actor
+            ))
+
+        conn.commit()
+
+        return jsonify(
+            success=True,
+            linked=[j['job_card_no'] for j in validated],
+            already_linked=already,
+            message='Linked %s JC(s); %s already linked' % (
+                len(validated), len(already)
+            )
+        )
+
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify(success=False, error=str(exc)), 409
+
+    except Exception:
+        conn.rollback()
+        current_app.logger.exception('PPC JC linking failed')
+        return jsonify(
+            success=False,
+            error='Unable to save JC links'
+        ), 500
+
+    finally:
+        cur.close()
+        conn.close()
 
 # NMTG_DISPATCH_DRAWER_V1
 @bp.get('/api/dispatch-planning/assembly-details/<int:item_id>')
@@ -1079,19 +2070,30 @@ def assembly_details(item_id):
             FROM job_cards jc
             JOIN job_card_items ji
               ON ji.job_card_no = jc.job_card_no
-            WHERE jc.so_no <=> %s
-              AND jc.work_order_no <=> %s
-              AND jc.customer_name <=> %s
-              AND jc.parent_code <=> %s
-              AND jc.assembly_name <=> %s
-              AND COALESCE(ji.is_deleted, 0) = 0
+            WHERE COALESCE(ji.is_deleted, 0) = 0
+              AND (
+                  (
+                      jc.so_no <=> %s
+                      AND jc.work_order_no <=> %s
+                      AND jc.customer_name <=> %s
+                      AND jc.parent_code <=> %s
+                      AND jc.assembly_name <=> %s
+                  )
+                  OR EXISTS (
+                      SELECT 1
+                      FROM dispatch_fg_jc_links l
+                      WHERE l.fg_item_id=%s
+                        AND l.job_card_no=jc.job_card_no
+                  )
+              )
             ORDER BY jc.job_card_no, ji.id
         """, (
             assembly['so_no'],
             assembly['work_order_no'],
             assembly['customer_name'],
             assembly['parent_code'],
-            assembly['assembly_name']
+            assembly['assembly_name'],
+            item_id
         ))
 
         components = cur.fetchall() or []
@@ -1884,7 +2886,7 @@ def update_approval():
     if field not in allowed_fields:
         return jsonify(success=False, error='Invalid department'), 400
 
-    if field == 'store_note' and data.get('period') != 'daily':
+    if field == 'store_note' and data.get('period') not in ('daily', 'weekly'):
         return jsonify(
             success=False,
             error='Store Approval is available only in Daily Plan'
@@ -2000,6 +3002,62 @@ def update_approval():
                 {stamp_col}=NOW()
         ''', (item_id, note, status, author))
 
+        # NMTG_STORE_RECEIPT_FROM_REPORT_V1
+        if field == 'store_note':
+            cur.execute(
+                'SELECT movement_route, store_received_at '
+                'FROM dispatch_fg_movement '
+                'WHERE job_card_item_id=%s FOR UPDATE',
+                (item_id,)
+            )
+            move = cur.fetchone() or {}
+            route = str(move.get('movement_route') or 'Undecided').strip()
+            if status == 'Approved':
+                # NMTG_STORE_ROUTE_AUTOSET_V1
+                if route in ('Wooden Packing', 'Direct Dispatch'):
+                    conn.rollback()
+                    return jsonify(
+                        success=False,
+                        error=('Store approval conflicts with the '
+                               'current movement route: ' + route)
+                    ), 409
+                if route != 'Store':
+                    cur.execute(
+                        'INSERT INTO dispatch_fg_movement '
+                        '(job_card_item_id, movement_route, '
+                        'route_selected_by, route_selected_at, '
+                        'so_no, work_order_no, parent_code, '
+                        'assembly_name) '
+                        "SELECT %s, 'Store', %s, NOW(), jc.so_no, "
+                        'jc.work_order_no, jc.parent_code, '
+                        'jc.assembly_name '
+                        'FROM job_card_items ji '
+                        'JOIN job_cards jc '
+                        'ON jc.job_card_no = ji.job_card_no '
+                        'WHERE ji.id = %s '
+                        'ON DUPLICATE KEY UPDATE '
+                        'movement_route=VALUES(movement_route), '
+                        'route_selected_by=VALUES(route_selected_by), '
+                        'route_selected_at=NOW()',
+                        (item_id, author, item_id)
+                    )
+                if not move.get('store_received_at'):
+                    cur.execute(
+                        'UPDATE dispatch_fg_movement '
+                        'SET store_received_by=%s, store_received_at=NOW() '
+                        'WHERE job_card_item_id=%s '
+                        "AND movement_route='Store' "
+                        'AND store_received_at IS NULL',
+                        (author, item_id)
+                    )
+            elif move.get('store_received_at'):
+                cur.execute(
+                    'UPDATE dispatch_fg_movement '
+                    'SET store_received_by=NULL, store_received_at=NULL '
+                    'WHERE job_card_item_id=%s',
+                    (item_id,)
+                )
+
         cur.execute(
             f'SELECT {stamp_col} AS updated_at '
             'FROM dispatch_planning_approvals '
@@ -2077,6 +3135,15 @@ def update_sales_status():
             return jsonify(
                 success=False, error=str(exc)
             ), 409
+
+        # NMTG_ADV_SO_ALLOC_V1: This API bills the whole original FG.
+        # A planning-only SO reservation is not an SO-specific invoice.
+        if status == 'Done' and _advance_has_so_reservations(cur, item_id):
+            conn.rollback()
+            return jsonify(success=False, error=(
+                'SO allocation exists. Whole-WO billing is disabled until '
+                'SO-wise billing is implemented.'
+            )), 409
 
         # Sales completion requires all preceding FG stages.
         # Not Done may be saved before dispatch, for correction.
@@ -2383,6 +3450,14 @@ def mark_actual_dispatched():
             ), 404
 
         canonical_id = min(int(row['id']) for row in items)
+
+        # NMTG_ADV_SO_ALLOC_V1: Never dispatch entire WO from an SO split.
+        if _advance_has_so_reservations(cur, canonical_id):
+            conn.rollback()
+            return jsonify(success=False, error=(
+                'SO allocations exist for this WO. Whole-WO dispatch is '
+                'blocked until quantity-wise SO dispatch is implemented.'
+            )), 409
 
         if item_id != canonical_id:
             conn.rollback()

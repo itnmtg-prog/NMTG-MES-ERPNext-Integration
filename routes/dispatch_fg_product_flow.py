@@ -103,16 +103,26 @@ def resolve_fg_product_flow(
     return build_product_flow(product, movement_route)
 
 
-# NMTG_DEV09B_CLUTCH_QC2_GUARD_V1
-# Temporary safeguard until QC2 workflow and approval are implemented.
-def require_clutch_qc2_before_downstream(assembly_name):
+# NMTG_CLUTCH_QC2_REAL_CHECK_V1
+def require_clutch_qc2_before_downstream(assembly_name,
+                                         cur=None, item_id=None):
     flow = resolve_fg_product_flow(assembly_name)
-
-    if flow.get("product_family") == "Clutch":
+    if flow.get("product_family") != "Clutch":
+        return
+    if cur is None or item_id is None:
+        return
+    cur.execute(
+        "SELECT operation_status FROM dispatch_fg_operations "
+        "WHERE job_card_item_id=%s AND department=%s",
+        (item_id, "Assembly QC2")
+    )
+    row = cur.fetchone() or {}
+    status = str(row.get("operation_status") or "Not Started").strip()
+    if status not in ("Approved", "Completed"):
         raise ValueError(
             "Freewheel Clutch requires Assembly Quality Check 2 "
-            "before Box Packing and downstream dispatch. "
-            "QC2 approval workflow is not yet enabled."
+            "approval before Store, Sales or dispatch. "
+            "Current QC2 status: " + status
         )
 
 

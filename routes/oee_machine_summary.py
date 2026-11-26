@@ -1342,12 +1342,22 @@ def flat_core_v1():
         cur  = conn.cursor(dictionary=True)
 
         # ------- Sessions (production entries) -------
-        w = [
-            "e.record_status = 'active'",
-            "e.entry_date BETWEEN %s AND %s",
-            "e.activity_type IS NULL",
-        ]
-        p = [str(fd), str(td)]
+        # OEE_FLAT_GLOBAL_JC_V1: a job-card search spans all dates
+        _jc_search = (_args().get("job_card_no") or "").strip()
+        if _jc_search:
+            w = [
+                "e.record_status = 'active'",
+                "TRIM(e.job_card_no) LIKE %s",
+                "e.activity_type IS NULL",
+            ]
+            p = ["%" + _jc_search + "%"]
+        else:
+            w = [
+                "e.record_status = 'active'",
+                "e.entry_date BETWEEN %s AND %s",
+                "e.activity_type IS NULL",
+            ]
+            p = [str(fd), str(td)]
         if zone:               w.append("e.zone = %s");                p.append(zone)
         if machine_id:         w.append("e.machine_id = %s");          p.append(machine_id)
         if operator_master_id: w.append("e.operator_master_id = %s");  p.append(operator_master_id)
@@ -1373,7 +1383,12 @@ def flat_core_v1():
             "        = (e.job_card_no COLLATE utf8mb4_0900_ai_ci) "
             "      AND jci.item_name "
             "        = (e.item_name COLLATE utf8mb4_0900_ai_ci) "
-            "    LIMIT 1) AS jc_size "
+            "    LIMIT 1) AS jc_size, "
+            "  COALESCE((SELECT GROUP_CONCAT(rp.process_name "
+            "    ORDER BY rp.route_sequence SEPARATOR ' + ') "
+            "    FROM oee_run_processes rp "
+            "    WHERE rp.oee_entry_id = e.id), e.process_name) "
+            "  AS operation_label "
             "FROM oee_entries e "
             "WHERE " + " AND ".join(w) + " "
             # OEE_FLAT_ORDER_V2  machine, then the order the machine ran them
@@ -1384,12 +1399,17 @@ def flat_core_v1():
         session_ids  = [r["entry_id"] for r in raw_sessions]
 
         # ------- Activities (Tool Room / Development / Machine Loss) -------
-        aw = [
-            "e.record_status = 'active'",
-            "e.entry_date BETWEEN %s AND %s",
-            "e.activity_type IS NOT NULL",
-        ]
-        ap = [str(fd), str(td)]
+        if _jc_search:
+            # a job-card search returns production entries only, no activities
+            aw = ["e.record_status = 'active'", "1 = 0"]
+            ap = []
+        else:
+            aw = [
+                "e.record_status = 'active'",
+                "e.entry_date BETWEEN %s AND %s",
+                "e.activity_type IS NOT NULL",
+            ]
+            ap = [str(fd), str(td)]
         if zone:               aw.append("e.zone = %s");                ap.append(zone)
         if machine_id:         aw.append("e.machine_id = %s");          ap.append(machine_id)
         if operator_master_id: aw.append("e.operator_master_id = %s");  ap.append(operator_master_id)
@@ -1689,6 +1709,7 @@ def flat_core_v1():
                 "item_name":           r["item_name"] or "",
                 "size":                r.get("jc_size") or "",
                 "process_name":        r["process_name"] or "",
+                "operation_label":     r.get("operation_label") or r["process_name"] or "",
                 "cycle_minutes":       _int(r["cycle_minutes"]),
                 "cycle_seconds":       _int(r["cycle_seconds"]),
                 "load_unload_minutes": _int(r["load_unload_minutes"]),

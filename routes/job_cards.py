@@ -15,6 +15,9 @@ from flask import Blueprint, jsonify, request, session
 from mysql.connector import Error
 
 from db import get_connection
+from services.process_route_service import (
+    RouteError, load_master_route, build_execution_route, child_c_policy,
+)
 
 _IST = timedelta(hours=5, minutes=30)
 def _to_ist(dt): return dt + _IST if dt else dt
@@ -37,6 +40,12 @@ FINAL_PROCESS_SUFFIX = ["Quality Check", "Store"]
 KNOWN_PROCESS_NAMES = [
     "CNC Machining 1st Side",
     "CNC Machining 2nd Side",
+    "CNC Machining 3rd Side",
+    "CNC Machining 2st Side",
+    "CNC Machining 4th",
+    "CNC Machining 5th",
+    "Finish Operation",
+    "Milling on CNC",
     "Drilling & Tapping",
     "Heat Treatment",
     "Raw Material",
@@ -256,11 +265,137 @@ def _canonical_process_name(value, allow_contains=True):
     if not value_key:
         return ""
 
+    from services.process_route_service import incoming_process_name
+
+    # A qualified CNC operation must never fall through to generic CNC Machining.
+    # Accept optional printed numeric quantities, not arbitrary suffixes.
+    cnc_candidate = re.fullmatch(
+        r"(CNC\s+Machining(?:\s+\d+(?:st|nd|rd|th)(?:\s+Side)?)?|Finish\s+Operation)"
+        r"(?:\s+\d+(?:[.,]\d+)?)?", value, flags=re.IGNORECASE,
+    )
+    if cnc_candidate:
+        label = cnc_candidate.group(1)
+        if not allow_contains and normalize_key(label) != value_key:
+            return ""
+        label_key = normalize_key(label)
+        for process in KNOWN_PROCESS_NAMES:
+            if normalize_key(process) == label_key:
+                return incoming_process_name(process)
+        # Preserve unlisted numbered operations for genuine mismatch review.
+        return incoming_process_name(label)
+    if re.search(r"\bcnc\s+machining\b|\bfinish\s+operation\b", value, re.IGNORECASE):
+        return ""
+
     for process in sorted(KNOWN_PROCESS_NAMES, key=len, reverse=True):
         process_key = normalize_key(process)
         if value_key == process_key or (allow_contains and process_key in value_key):
-            return process
+            return incoming_process_name(process)
     return ""
+
+
+def extract_pdf_process_tables(raw_bytes):
+    """Read numbered manufacturing cells, retaining repeated operations."""
+    from io import BytesIO
+    import pdfplumber
+    from services.process_route_service import incoming_process_name
+
+    routes = {}
+    current_jc = None
+
+    with pdfplumber.open(BytesIO(raw_bytes)) as pdf:
+        for page in pdf.pages:
+            text = page.extract_text() or ""
+
+            ids = set(re.findall(
+                r"Job\s*Card\s*No\.?\s*:?\s*(\d{4,12})",
+                text, re.I
+            ))
+
+            if len(ids) > 1:
+                raise ValueError(
+                    "Multiple JC headers on one PDF page; "
+                    "cannot assign process rows safely"
+                )
+
+            if ids:
+                current_jc = next(iter(ids))
+
+            found = False
+
+            for table in page.extract_tables():
+                headers = [
+                    i for i, row in enumerate(table)
+                    if len(row) >= 2
+                    and normalize_key(row[0]) in ("no", "srno")
+                    and normalize_key(row[1]) in (
+                        "processdescription",
+                        "processdescritption"
+                    )
+                ]
+
+                if not headers:
+                    continue
+
+                if not current_jc or len(headers) != 1 or found:
+                    raise ValueError(
+                        "Ambiguous manufacturing table on PDF page %s"
+                        % page.page_number
+                    )
+
+                found = True
+                route = routes.setdefault(current_jc, [])
+                count = len(route)
+
+                for row in table[headers[0] + 1:]:
+                    if len(row) < 2:
+                        raise ValueError(
+                            "Malformed manufacturing row for JC "
+                            + current_jc
+                        )
+
+                    number = normalize_text(row[0])
+                    label = normalize_text(row[1])
+
+                    if not number and not label:
+                        continue
+
+                    expected = len(route) + 1
+
+                    if (
+                        number != str(expected)
+                        or not label
+                        or _is_ignored_raw_value(label)
+                    ):
+                        raise ValueError(
+                            "JC %s: unreadable or missing "
+                            "manufacturing row %d (PDF page %s)"
+                            % (current_jc, expected, page.page_number)
+                        )
+
+                    name = (
+                        _canonical_process_name(
+                            label, allow_contains=False
+                        )
+                        or incoming_process_name(label)
+                    )
+
+                    route.append(name)
+
+                if len(route) == count:
+                    raise ValueError(
+                        "Empty manufacturing table for JC "
+                        + current_jc
+                    )
+
+            if not found and re.search(
+                r"-+\s*Processes\s*-+", text, re.I
+            ):
+                raise ValueError(
+                    "Manufacturing table not readable on PDF page %s"
+                    % page.page_number
+                )
+
+    return routes
 
 
 def _dedupe_processes(processes):
@@ -413,13 +548,7 @@ def extract_processes_from_column_bm_or_raw(rows):
         if is_bad_process_value(value):
             return ""
 
-        value_key = normalize_key(value)
-
-        for process in sorted(KNOWN_PROCESS_NAMES, key=len, reverse=True):
-            if value_key == normalize_key(process):
-                return process
-
-        return ""
+        return _canonical_process_name(value, allow_contains=False)
 
     def process_candidate(value, allow_unknown=False):
         value = normalize_text(value)
@@ -1045,9 +1174,95 @@ def _initial_process_can_start_now(cursor, job_card_no):
     return True
 
 
+# CENTRAL_PROCESS_ROUTE_JC_UPLOAD_V1_START
+
+def _review_master_steps(cursor, item_code):
+    """Use central normalized lookup; missing routes remain reviewable."""
+    try:
+        return load_master_route(cursor, item_code).steps
+    except RouteError as exc:
+        if str(exc).startswith(("PROCESS_ROUTE_NOT_FOUND:", "ITEM_NOT_FOUND:")):
+            return ()
+        raise
+
+
+def _fresh_jc_execution_route(cursor, child_code, item_name, uploaded_processes=None):
+    """Return an approved route; no legacy/PDF fallback. No database writes."""
+    master = load_master_route(cursor, child_code)
+    if uploaded_processes is not None:
+        if [_review_process_key(p) for p in uploaded_processes] != [
+            _review_process_key(p.process_name) for p in master.steps
+        ]:
+            raise RouteError("PROCESS_MASTER_CHANGED_REVIEW_AGAIN: " + child_code)
+    # Require the approved master to use the new labels before creating a JC.
+    # Existing execution records are deliberately not renamed.
+    from services.process_route_service import incoming_process_name
+    for step in master.steps:
+        if incoming_process_name(step.process_name) != ' '.join(step.process_name.split()):
+            raise RouteError("PROCESS_MASTER_NAMING_UPDATE_REQUIRED: " + child_code)
+    route = build_execution_route(master, child_c=child_c_policy([item_name]))
+    # Allow genuine repeated manufacturing operations.
+    from services.process_route_service import process_key
+    identities = {}
+    for name in route:
+        key = _review_process_key(name)
+        identity = process_key(name)
+        if not key or (key in identities and identities[key] != identity):
+            raise RouteError("AMBIGUOUS_PROCESS_NAMES: " + child_code)
+        identities[key] = identity
+    return route
+
+
+def _fresh_jc_initial_start(cursor, job_card_no, item_name):
+    # Reuse the existing Child-C gate; read overrides directly to avoid its
+    # CREATE TABLE IF NOT EXISTS helper (DDL may implicitly commit MySQL).
+    from routes.quality_check import _get_pending_c_child_gate_rows
+    if not _get_pending_c_child_gate_rows(cursor, job_card_no, item_name):
+        return True
+    cursor.execute("""
+        SELECT id FROM child_c_gate_overrides
+        WHERE job_card_no = %s AND item_name_norm = %s AND is_active = 1
+        LIMIT 1
+    """, (job_card_no, " ".join(str(item_name).strip().lower().split())))
+    return cursor.fetchone() is not None
+
+
+def _insert_fresh_master_timeline(cursor, job_card_no, item_name, route):
+    """Insert only for a newly created JC. Never mutate any existing stage."""
+    cursor.execute("SELECT id FROM job_card_process_days WHERE job_card_no = %s LIMIT 1", (job_card_no,))
+    if cursor.fetchone():
+        raise RouteError("EXISTING_EXECUTION_ROUTE_PROTECTED: " + job_card_no)
+    cursor.execute("SELECT process_name, default_days FROM process_default_days")
+    defaults = {_sequence_process_key(r["process_name"]): int(r["default_days"] or 0)
+                for r in cursor.fetchall()}
+    for old_name, new_name in (("CNC Machining", "Finish Operation"),
+                               ("CNC Machining 2st Side", "CNC Machining 2nd Side")):
+        old_key, new_key = _sequence_process_key(old_name), _sequence_process_key(new_name)
+        if old_key in defaults:
+            defaults.setdefault(new_key, defaults[old_key])
+    names = item_name if isinstance(item_name, (list, tuple)) else [item_name]
+    start = all(_fresh_jc_initial_start(cursor, job_card_no, name) for name in names)
+    total = 0
+    for idx, name in enumerate(route):
+        days = defaults.get(_sequence_process_key(name), 0)
+        total += days
+        cursor.execute("""
+            INSERT INTO job_card_process_days
+                (job_card_no, process_name, days, lead_date, in_time, out_time,
+                 is_completed, actual_days, end_date)
+            VALUES (%s, %s, %s, NULL, CASE WHEN %s = 1 THEN NOW() ELSE NULL END,
+                    NULL, 0, NULL, NULL)
+        """, (job_card_no, name, days, int(idx == 0 and start)))
+    cursor.execute("UPDATE job_card_items SET total_days = %s WHERE job_card_no = %s", (total, job_card_no))
+    return total
+
+# CENTRAL_PROCESS_ROUTE_JC_UPLOAD_V1_END
+
+
 def _review_process_key(value):
-    """Normalize process names for review comparison without removing duplicates."""
-    return _sequence_process_key(normalize_text(value))
+    """Normalize incoming aliases for comparison without changing historical rows."""
+    from services.process_route_service import incoming_process_name
+    return _sequence_process_key(incoming_process_name(normalize_text(value)))
 
 
 @job_cards_bp.route("/api/job_card/review/compare", methods=["POST"])
@@ -1106,16 +1321,7 @@ def review_compare_process_route():
                 "message": "New item requires Process Master approval."
             })
 
-        cursor.execute("""
-            SELECT p.process_name
-            FROM item_processes ip
-            JOIN processes p ON p.id = ip.process_id
-            WHERE ip.item_code = %s
-            ORDER BY ip.step_no, ip.id
-        """, (item_code,))
-        master_processes = [
-            row["process_name"] for row in cursor.fetchall()
-        ]
+        master_processes = [step.process_name for step in _review_master_steps(cursor, item_code)]
 
         uploaded_keys = [_review_process_key(p) for p in uploaded_processes]
         master_keys = [_review_process_key(p) for p in master_processes]
@@ -1137,7 +1343,10 @@ def review_compare_process_route():
             else:
                 extra_processes.append(uploaded_processes[index])
 
-        if uploaded_keys == master_keys:
+        if not master_processes:
+            status = "PROCESS_ROUTE_NOT_FOUND"
+            import_allowed = False
+        elif uploaded_keys == master_keys:
             status = "MATCH"
             import_allowed = True
         elif missing_processes:
@@ -1552,17 +1761,19 @@ def update_process_master_from_review(review_id):
         submitted_processes = data.get("uploaded_processes")
 
         conn = get_connection()
+        conn.start_transaction(isolation_level="REPEATABLE READ")
         cursor = conn.cursor(dictionary=True)
 
         cursor.execute("""
             SELECT
                 id,
+                review_token,
                 child_code,
                 item_name,
                 uploaded_processes
             FROM job_card_upload_reviews
             WHERE id = %s
-            LIMIT 1
+            LIMIT 1 FOR UPDATE
         """, (review_id,))
 
         review = cursor.fetchone()
@@ -1624,61 +1835,14 @@ def update_process_master_from_review(review_id):
                 "error": "At least one reviewed process is required."
             }), 400
 
-        # First save the edited uploaded route in this review record.
-        cursor.execute("""
-            UPDATE job_card_upload_reviews
-            SET uploaded_processes = %s
-            WHERE id = %s
-        """, (
-            json.dumps(reviewed_processes),
-            review_id,
-        ))
-
-        process_ids = []
-
-        for process_name in reviewed_processes:
-            cursor.execute("""
-                SELECT id
-                FROM processes
-                WHERE LOWER(TRIM(process_name))
-                    = LOWER(TRIM(%s))
-                LIMIT 1
-            """, (process_name,))
-
-            process_row = cursor.fetchone()
-
-            if process_row:
-                process_id = process_row["id"]
-            else:
-                cursor.execute("""
-                    INSERT INTO processes (process_name)
-                    VALUES (%s)
-                """, (process_name,))
-
-                process_id = cursor.lastrowid
-
-            process_ids.append(process_id)
-
-        # Replace existing Process Master route for this Child Code.
-        cursor.execute("""
-            DELETE FROM item_processes
-            WHERE item_code = %s
-        """, (item_code,))
-
-        for step_no, process_id in enumerate(process_ids, start=1):
-            cursor.execute("""
-                INSERT INTO item_processes
-                (
-                    item_code,
-                    process_id,
-                    step_no
-                )
-                VALUES (%s, %s, %s)
-            """, (
-                item_code,
-                process_id,
-                step_no,
-            ))
+        # CENTRAL_MASTER_UPDATE_SYNC_V1: same guarded route writer as Process Master.
+        from services.process_route_sync import update_master_route, sync_message
+        sync = update_master_route(
+            cursor, item_code, reviewed_processes,
+            actor=session.get("username") or session.get("full_name") or "System",
+            remark="Approved JC review route (review id %s)" % review_id,
+            origin="JC_REVIEW",
+        )
 
         reviewed_by = (
             session.get("username")
@@ -1704,11 +1868,14 @@ def update_process_master_from_review(review_id):
                 reviewed_by = %s,
                 reviewed_at = NOW()
             WHERE child_code = %s
+              AND review_token = %s
+              AND COALESCE(is_resolved, 0) = 0
               AND uploaded_processes = %s
         """, (
             route_json,
             reviewed_by,
             item_code,
+            review["review_token"],
             route_json,
         ))
 
@@ -1746,10 +1913,8 @@ def update_process_master_from_review(review_id):
             "uploaded_processes": reviewed_processes,
             "master_processes": reviewed_processes,
             "is_resolved": True,
-            "message": (
-                "Process Master route updated successfully "
-                f"for Child Code {item_code}."
-            )
+            "route_sync": sync,
+            "message": sync_message(sync)
         })
 
     except Exception as error:
@@ -1762,9 +1927,9 @@ def update_process_master_from_review(review_id):
 
         return jsonify({
             "success": False,
-            "status": "ERROR",
+            "status": "ROUTE_SYNC_BLOCKED" if isinstance(error, RouteError) else "ERROR",
             "error": str(error)
-        }), 500
+        }), (409 if isinstance(error, RouteError) else 500)
 
     finally:
         if cursor:
@@ -1819,17 +1984,7 @@ def recheck_upload_review(review_id):
             message = "New item requires Process Master approval."
 
         else:
-            cursor.execute("""
-                SELECT p.process_name
-                FROM item_processes ip
-                JOIN processes p ON p.id = ip.process_id
-                WHERE ip.item_code = %s
-                ORDER BY ip.step_no, ip.id
-            """, (item_code,))
-
-            master_processes = [
-                row["process_name"] for row in cursor.fetchall()
-            ]
+            master_processes = [step.process_name for step in _review_master_steps(cursor, item_code)]
 
             uploaded_keys = [
                 _review_process_key(process)
@@ -1858,7 +2013,10 @@ def recheck_upload_review(review_id):
                 else:
                     extra_processes.append(uploaded_processes[index])
 
-            if uploaded_keys == master_keys:
+            if not master_processes:
+                status = "PROCESS_ROUTE_NOT_FOUND"
+                message = "Item exists, but no Process Master route is configured."
+            elif uploaded_keys == master_keys:
                 status = "MATCH"
                 message = "Uploaded process route matches Process Master."
             elif missing_processes:
@@ -1926,6 +2084,86 @@ def recheck_upload_review(review_id):
             conn.close()
 
 
+def review_parent_links(cursor, bom_no, child_code, context_parent=""):
+    """Return verified MAKE parent/BOM pairs; never choose between valid parents arbitrarily."""
+    bom_no, child_code, context_parent = map(normalize_text, (bom_no, child_code, context_parent))
+    if not child_code:
+        return "", "CHILD_REQUIRED", [], []
+    cursor.execute("""
+        SELECT DISTINCT parent_code, bom_no FROM bom_links
+        WHERE child_code = %s AND parent_code <> child_code AND make_buy = 'A'
+          AND parent_code IS NOT NULL AND TRIM(parent_code) <> ''
+    """, (child_code,))
+    links = sorted({(normalize_text(r['parent_code']), normalize_text(r['bom_no']))
+                    for r in cursor.fetchall() if normalize_text(r['parent_code'])})
+    exact = [p for p in links if bom_no and p[1] == bom_no]
+    own_bom = False
+    if bom_no:
+        cursor.execute("SELECT 1 AS found FROM bom_links WHERE parent_code = %s AND bom_no = %s LIMIT 1", (child_code, bom_no))
+        own_bom = bool(cursor.fetchone())
+    # An uploaded SFG BOM is normally its own BOM, NOT the FG's BOM.
+    valid = links if own_bom else exact
+    if not valid:
+        return "", "BOM_LINK_UNVERIFIED" if links else "PARENT_NOT_FOUND", sorted({p[0] for p in links}), []
+    parents = sorted({p[0] for p in valid})
+    if context_parent in parents:
+        valid = [p for p in valid if p[0] == context_parent]
+        return context_parent, "SFG_BOM_CONTEXT" if own_bom else "EXACT_BOM_CONTEXT", parents, valid
+    if len(parents) == 1:
+        return parents[0], "SFG_BOM" if own_bom else "EXACT_BOM", parents, valid
+    return "", "MULTIPLE_PARENTS", parents, valid
+
+
+def resolve_review_bom_parent(cursor, bom_no, child_code, context_parent=""):
+    pc, status, candidates, _ = review_parent_links(cursor, bom_no, child_code, context_parent)
+    return pc, status, candidates
+
+
+def review_bom_item(cursor, code, cache):
+    """Own BOMs, ordered route and outgoing links for a code, cached per request."""
+    if code not in cache:
+        cursor.execute("SELECT item_code, item_description, item_type, material, size FROM items WHERE item_code = %s", (code,))
+        item = cursor.fetchone() or {}
+        cursor.execute("""
+            SELECT b.bom_no, b.child_code, b.make_buy, b.is_alternate, b.quantity,
+                   b.uom, b.cutting_size, i.item_description, i.item_type, i.material, i.size
+            FROM bom_links b LEFT JOIN items i ON i.item_code = b.child_code
+            WHERE b.parent_code = %s ORDER BY b.sr_no, b.id
+        """, (code,))
+        edges = cursor.fetchall()
+        for edge in edges:
+            if edge.get('quantity') is not None:
+                edge['quantity'] = str(edge['quantity'])
+        cursor.execute("""
+            SELECT p.process_name FROM item_processes ip JOIN processes p ON p.id = ip.process_id
+            WHERE ip.item_code = %s ORDER BY ip.step_no, ip.id
+        """, (code,))
+        cache[code] = (item, edges, [r['process_name'] for r in cursor.fetchall()])
+    item, edges, processes = cache[code]
+    return {"code": code, "description": item.get("item_description") or "",
+            "type": item.get("item_type") or "", "size": item.get("size") or "",
+            "material": item.get("material") or "", "processes": processes,
+            "bom_numbers": sorted({normalize_text(e['bom_no']) for e in edges if normalize_text(e['bom_no'])}),
+            "raw_materials": [e for e in edges if e.get('item_type') == 'RAW_MATERIAL']}
+
+
+def review_fg_tree(cursor, parent_code, parent_bom, cache):
+    """One FG BOM variant, including EVERY direct MAKE SFG, not only uploaded JCs."""
+    root = review_bom_item(cursor, parent_code, cache)
+    children = []
+    for edge in cache[parent_code][1]:
+        if edge['make_buy'] != 'A' or normalize_text(edge['bom_no']) != parent_bom:
+            continue
+        code = normalize_text(edge['child_code'])
+        if not code or code == parent_code:
+            continue
+        child = review_bom_item(cursor, code, cache)
+        child.update(quantity=edge['quantity'], uom=edge['uom'], make_buy='A')
+        children.append(child)
+    root.update(bom_no=parent_bom, children=children)
+    return root
+
+
 @job_cards_bp.route("/api/job_card/review/batch/<review_token>", methods=["GET"])
 def get_upload_review_batch(review_token):
     """Read-only API to fetch stored review records for one upload batch."""
@@ -1943,8 +2181,6 @@ def get_upload_review_batch(review_token):
 
         conn = get_connection()
         cursor = conn.cursor(dictionary=True)
-        ensure_upload_review_context_columns(cursor)
-        conn.commit()
 
         cursor.execute("""
             SELECT
@@ -1973,6 +2209,41 @@ def get_upload_review_batch(review_token):
         """, (review_token,))
 
         rows = cursor.fetchall()
+        bom_trees = {}
+        cache = {}
+        resolutions = {}
+        for row in rows:
+            if row.get("review_status") == "DUPLICATE":
+                continue
+            # Historical stored parent may have come from the old LIMIT 1 lookup.
+            # Only a unique SO mapping is independent context for disambiguation.
+            so_no = normalize_text(row.get("so_no"))
+            context_parent = ""
+            if so_no:
+                cursor.execute("SELECT DISTINCT parent_code FROM so_mapping_master WHERE so_no = %s AND parent_code IS NOT NULL AND parent_code <> ''", (so_no,))
+                so_parents = {x['parent_code'] for x in cursor.fetchall()}
+                if len(so_parents) == 1:
+                    context_parent = next(iter(so_parents))
+            key = (row.get("bom_no"), row.get("child_code"), context_parent)
+            if key not in resolutions:
+                resolutions[key] = review_parent_links(cursor, *key)
+            pc, status, candidates, parent_links = resolutions[key]
+            row["bom_parent_code"] = pc
+            row["bom_parent_status"] = status
+            row["bom_parent_candidates"] = candidates
+            row["bom_root_keys"] = []
+            for parent_code, parent_bom in parent_links:
+                root_key = json.dumps([parent_code, parent_bom], ensure_ascii=False)
+                row["bom_root_keys"].append(root_key)
+                if root_key not in bom_trees:
+                    bom_trees[root_key] = review_fg_tree(cursor, parent_code, parent_bom, cache)
+            if not parent_links:
+                child_code = normalize_text(row.get("child_code"))
+                root_key = json.dumps(["UNRESOLVED", child_code, normalize_text(row.get("bom_no"))], ensure_ascii=False)
+                row["bom_root_keys"].append(root_key)
+                if root_key not in bom_trees:
+                    child = review_bom_item(cursor, child_code, cache) if child_code else {"code": "", "processes": [], "bom_numbers": []}
+                    bom_trees[root_key] = {"code": "", "bom_no": "", "unresolved": True, "children": [child]}
 
         for row in rows:
             for field in ("uploaded_processes", "master_processes"):
@@ -2003,7 +2274,8 @@ def get_upload_review_batch(review_token):
             "status": "REVIEW_BATCH_FOUND",
             "review_token": review_token,
             "record_count": len(rows),
-            "records": rows
+            "records": rows,
+            "bom_trees": bom_trees
         })
 
     except Exception as e:
@@ -2293,316 +2565,176 @@ def get_supervisors():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# CENTRAL_MANUAL_JC_CREATION_15B3_START
+
+def _manual_route_preview(cursor, child_code, item_names):
+    child_c_policy(item_names)
+    return _fresh_jc_execution_route(cursor, child_code, item_names[0])
+
+
+def _manual_validate_submitted_route(data, route):
+    # The browser may submit the full timeline or the manufacturing sequence.
+    # Never use either as an execution source. Client days are not route authority.
+    from services.process_route_service import SYSTEM_KEYS, process_key, incoming_process_name
+    wanted = [_review_process_key(p) for p in route
+              if process_key(p) not in SYSTEM_KEYS]
+    def check(values):
+        if not isinstance(values, (list, tuple)) or any(not isinstance(p, str) or not p.strip() for p in values):
+            raise RouteError("INVALID_SUBMITTED_ROUTE")
+        actual = [_review_process_key(p) for p in values
+                  if process_key(incoming_process_name(p)) not in SYSTEM_KEYS]
+        has_system = any(process_key(incoming_process_name(p)) in SYSTEM_KEYS for p in values)
+        if actual != wanted or (has_system and [_review_process_key(p) for p in values] != [_review_process_key(p) for p in route]):
+            raise RouteError("PROCESS_MASTER_CHANGED_OR_CONFLICTING_ROUTE: reload the approved Child Code route")
+    submitted = data.get("bom_processes")
+    if submitted is not None:
+        if not isinstance(submitted, list):
+            raise RouteError("INVALID_SUBMITTED_ROUTE")
+        if submitted:
+            check(submitted)
+    days = data.get("process_days")
+    if days is not None:
+        if not isinstance(days, dict):
+            raise RouteError("INVALID_PROCESS_DAYS")
+        if days:
+            check(list(days))
+
+
+def _manual_preflight(cursor, job_card_no, child_code, item_names, submitted):
+    if not job_card_no:
+        raise RouteError("JOB_CARD_REQUIRED")
+    if not child_code:
+        raise RouteError("CHILD_CODE_REQUIRED")
+    # Same item/step lock order as the centralized master writer.
+    cursor.execute("SELECT item_code FROM items WHERE item_code = %s FOR UPDATE", (child_code,))
+    cursor.fetchall()
+    cursor.execute("SELECT id FROM item_processes WHERE item_code = %s ORDER BY step_no, id FOR UPDATE", (child_code,))
+    cursor.fetchall()
+    route = _manual_route_preview(cursor, child_code, item_names)
+    _manual_validate_submitted_route(submitted, route)
+    cursor.execute("SELECT id FROM job_cards WHERE job_card_no = %s FOR UPDATE", (job_card_no,))
+    if cursor.fetchone():
+        raise RouteError("JOB_CARD_ALREADY_EXISTS: " + job_card_no)
+    cursor.execute("SELECT id FROM job_card_process_days WHERE job_card_no = %s LIMIT 1 FOR UPDATE", (job_card_no,))
+    if cursor.fetchone():
+        raise RouteError("EXISTING_EXECUTION_ROUTE_PROTECTED: " + job_card_no)
+    return route
+
+
+@job_cards_bp.route("/api/job_card/manual_route/<child_code>", methods=["GET"])
+def get_manual_creation_route(child_code):
+    conn = cursor = None
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+        route = _manual_route_preview(cursor, child_code, [request.args.get("item_name", "")])
+        cursor.execute("SELECT process_name, default_days FROM process_default_days")
+        defaults = {_sequence_process_key(r["process_name"]): int(r["default_days"] or 0) for r in cursor.fetchall()}
+        for old, new in (("CNC Machining", "Finish Operation"), ("CNC Machining 2st Side", "CNC Machining 2nd Side")):
+            if _sequence_process_key(old) in defaults:
+                defaults.setdefault(_sequence_process_key(new), defaults[_sequence_process_key(old)])
+        return jsonify({"success": True, "processes": [{"process_name": p, "days": defaults.get(_sequence_process_key(p), 0)} for p in route]})
+    except RouteError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+def _manual_create_rows(data, *, bulk):
+    conn = cursor = None
+    try:
+        if not isinstance(data, dict):
+            raise RouteError("INVALID_REQUEST")
+        delivery_date = data.get("delivery_date") or None
+        if not delivery_date:
+            raise RouteError("Final Delivery Date is required")
+        if str(data.get("final_status", "Pending")).strip().lower() != "pending":
+            raise RouteError("NEW_JOB_CARD_MUST_BE_PENDING")
+        remaining_days = remaining_days_from_delivery(delivery_date)
+        rows = data.get("rows", []) if bulk else [data]
+        if not isinstance(rows, list) or not rows:
+            raise RouteError("No rows provided")
+        prepared = []
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise RouteError("INVALID_JOB_CARD_ROW")
+            jc = str(row.get("job_card_no") or "").strip()
+            code = str(row.get("child_code") or "").strip()
+            if not jc or not code:
+                raise RouteError("JOB_CARD_AND_CHILD_CODE_REQUIRED")
+            if jc.casefold() in seen:
+                raise RouteError("DUPLICATE_JOB_CARD_IN_BATCH: " + jc)
+            seen.add(jc.casefold())
+            items = [row] if bulk else row.get("items", [])
+            if not isinstance(items, list) or not items:
+                raise RouteError("ITEM_REQUIRED: " + jc)
+            for item in items:
+                if not isinstance(item, dict) or not isinstance(item.get("item_name"), str) or not item["item_name"].strip():
+                    raise RouteError("ITEM_NAME_REQUIRED: " + jc)
+                if isinstance(item.get("qty"), bool) or not str(item.get("qty", "")).isdigit() or int(item["qty"]) <= 0:
+                    raise RouteError("POSITIVE_INTEGER_QUANTITY_REQUIRED: " + jc)
+            prepared.append((jc, code, items, row))
+        conn = get_connection()
+        conn.start_transaction(isolation_level="READ COMMITTED")
+        cursor = conn.cursor(dictionary=True)
+        routes = {}
+        # Preflight all rows before DML; lock in deterministic Child Code order.
+        for jc, code, items, row in sorted(prepared, key=lambda x: (x[1].casefold(), x[0].casefold())):
+            routes[jc] = _manual_preflight(cursor, jc, code, [i["item_name"] for i in items], row)
+        created = []
+        for jc, code, items, row in prepared:
+            cursor.execute("""
+                INSERT INTO job_cards
+                (job_card_no, so_no, customer_name, work_order_no, parent_code,
+                 so_date, job_card_date, work_order_date, child_code, final_status)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'Pending')
+            """, (jc, data.get("so_no") or "", data.get("customer_name") or "",
+                  data.get("work_order_no") or "", data.get("parent_code") or "",
+                  data.get("so_date") or None, data.get("job_card_date") or None,
+                  data.get("work_order_date") or None, code))
+            for item in items:
+                cursor.execute("""
+                    INSERT INTO job_card_items
+                    (job_card_no, item_name, material, so_qty, advance_stock, wip_status,
+                     total_days, remaining_days, delivery_date, remarks, is_priority)
+                    VALUES (%s,%s,%s,%s,%s,'Drawing',0,%s,%s,%s,%s)
+                """, (jc, item["item_name"].strip(), item.get("material") or None,
+                      int(item["qty"]), item.get("advance_stock") or None,
+                      remaining_days, delivery_date, data.get("remarks") or "",
+                      int(item.get("is_priority", 0))))
+            _insert_fresh_master_timeline(cursor, jc, [i["item_name"] for i in items], routes[jc])
+            created.append(jc)
+        conn.commit()
+        if bulk:
+            return jsonify({"success": True, "created": created, "created_count": len(created), "errors": [],
+                            "message": f"{len(created)} job card(s) created successfully."})
+        return jsonify({"success": True, "message": f"Job Card {created[0]} saved!"})
+    except RouteError as exc:
+        if conn: conn.rollback()
+        return jsonify({"success": False, "error": str(exc), "created_count": 0}), 400
+    except Exception as exc:
+        if conn: conn.rollback()
+        logger.exception("Manual/bulk JC creation failed")
+        return jsonify({"success": False, "error": str(exc), "created_count": 0}), 500
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
 @job_cards_bp.route("/api/job_card", methods=["POST"])
 def save_job_card():
-    """Save a new job card. job_card_no stored as-is (no prefix)."""
-    conn = None
-    cursor = None
-    try:
-        logger.debug("=== save_job_card() - Processing request ===")
-        data = request.json
-        logger.debug(f"Received data: {data}")
-
-        job_card_no = str(data.get("job_card_no", "")).strip()
-        so_no = data.get("so_no", "")
-        work_order_no = data.get("work_order_no", "")
-        parent_code = data.get("parent_code", "") or ""
-        so_date = data.get("so_date") or None
-        job_card_date = data.get("job_card_date") or None
-        work_order_date = data.get("work_order_date") or None
-        child_code = data.get("child_code", "") or ""
-        final_status = data.get("final_status", "Pending")
-        total_days = data.get("total_days", 0)
-        items = data.get("items", [])
-        delivery_date = data.get("delivery_date") or None
-        remarks = data.get("remarks", "") or ""
-        customer_name = data.get("customer_name", "") or ""
-
-        logger.debug(
-            f"Job Card No: {job_card_no}, SO No: {so_no}, Items: {items}")
-
-        if not job_card_no or not items:
-            logger.warning("Missing required fields: job_card_no or items")
-            return jsonify({"success": False, "error": "Job Card No and item are required"}), 400
-        if not delivery_date:
-            logger.warning("Missing required field: delivery_date")
-            return jsonify({"success": False, "error": "Final Delivery Date is required"}), 400
-        remaining_days = remaining_days_from_delivery(delivery_date)
-
-        conn = get_connection()
-        cursor = conn.cursor()
-        logger.debug("Database connection established")
-        ensure_work_order_columns(cursor)
-        ensure_advance_stock_column(cursor)
-
-        if not column_exists(cursor, "job_card_items", "is_priority"):
-            cursor.execute(
-                "ALTER TABLE job_card_items ADD COLUMN is_priority TINYINT(1) DEFAULT 0")
-
-        # Insert main job card
-        logger.debug(f"Inserting job card: {job_card_no}")
-        cursor.execute("""
-            INSERT INTO job_cards
-            (job_card_no, so_no, customer_name, work_order_no, parent_code, so_date, job_card_date, work_order_date, child_code, final_status)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        """, (job_card_no, so_no, customer_name, work_order_no, parent_code, so_date, job_card_date, work_order_date, child_code, final_status))
-        logger.debug("Job card inserted successfully")
-
-        # Insert items
-        for idx, item in enumerate(items):
-            logger.debug(f"Inserting item {idx}: {item['item_name']}")
-            cursor.execute("""
-                INSERT INTO job_card_items
-(job_card_no, item_name, material, so_qty, advance_stock, wip_status, total_days, remaining_days, delivery_date, remarks, is_priority)
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-""", (
-                job_card_no,
-                item["item_name"],
-                item.get("material", "") or None,
-                item.get("qty", 0),
-                item.get("advance_stock", "") or None,
-                # ← was hardcoded 'Pending'
-                "Drawing",
-                total_days,
-                remaining_days,
-                delivery_date,
-                remarks,
-                int(item.get("is_priority", 0))
-            ))
-            logger.debug(f"Item {idx} inserted successfully")
-
-        # Save individual process days (supports new {days, lead_date} dict format)
-        process_days = data.get("process_days", {})
-        bom_processes = data.get("bom_processes", [])
-        process_sequence = bom_processes if bom_processes else list(
-            process_days.keys())
-        insert_missing_process_day_rows(
-            cursor,
-            job_card_no,
-            process_sequence,
-            process_days,
-            job_card_date,
-            use_as_is=bool(bom_processes),
-        )
-        process_days = {}
-        for item in items:
-            item["first_process"] = "Drawing"
-
-        # Fetch process default days — used as single source of truth for lead days
-        _pdd_cursor = conn.cursor(dictionary=True)
-        _pdd_cursor.execute(
-            "SELECT process_name, default_days FROM process_default_days")
-        _pdd_map = {
-            (row["process_name"] or "").strip().lower(): row["default_days"]
-            for row in _pdd_cursor.fetchall()
-        }
-        _pdd_cursor.close()
-
-        for process_name, pd_val in process_days.items():
-            if not process_name:
-                logger.debug("Skipping empty process_name")
-                continue
-
-            try:
-                if isinstance(pd_val, dict):
-                    submitted_days = int(pd_val.get("days") or 0)
-                    lead_date = pd_val.get("lead_date") or None
-                else:
-                    submitted_days = int(pd_val) if pd_val else 0
-                    lead_date = None
-
-                # Use process_default_days as source of truth; fall back to submitted value
-                norm_name = (process_name or "").strip().lower()
-                pdd_days = _pdd_map.get(norm_name)
-                days = int(
-                    pdd_days) if pdd_days is not None else submitted_days
-
-                logger.debug(
-                    f"Inserting process: {process_name}, days: {days}, lead_date: {lead_date}")
-                cursor.execute("""
-                    INSERT INTO job_card_process_days
-                    (job_card_no, process_name, days, lead_date, is_completed)
-                    VALUES (%s, %s, %s, %s, 0)
-                """, (job_card_no, process_name, days, lead_date))
-                logger.debug(f"Process {process_name} inserted successfully")
-            except Exception as pe:
-                logger.error(
-                    f"Error inserting process {process_name}: {pe!s}")
-                logger.error(f"Traceback: {traceback.format_exc()}")
-                raise
-
-        # Mark the first process stage as started (set in_time) so its pill
-        # is immediately active/clickable on Page 3 for the new job card.
-        first_proc = None
-        for item in items:
-            fp = (item.get("first_process") or "").strip()
-            if fp:
-                first_proc = fp
-                break
-
-        if (
-            first_proc
-            and column_exists(
-                cursor,
-                "job_card_process_days",
-                "in_time"
-            )
-            and _initial_process_can_start_now(
-                cursor,
-                job_card_no
-            )
-        ):
-            cursor.execute("""
-                UPDATE job_card_process_days
-                SET in_time = COALESCE(in_time, NOW())
-                WHERE job_card_no = %s
-                  AND LOWER(TRIM(process_name)) = LOWER(TRIM(%s))
-            """, (job_card_no, first_proc))
-
-        logger.debug("About to commit transaction")
-        conn.commit()
-        logger.debug("Transaction committed successfully")
-
-        cursor.close()
-        conn.close()
-        logger.info(f"Job Card {job_card_no} saved successfully")
-        return jsonify({"success": True, "message": f"Job Card {job_card_no} saved!"})
-
-    except Exception as e:
-        conn.rollback() if conn else None
-        if "Duplicate entry" in str(e) or "1062" in str(e):
-            return jsonify({
-                "success": False,
-                "error": f"Job Card {job_card_no} already exists in the system. Please use a different Job Card number."
-            }), 400
-        return jsonify({"success": False, "error": str(e)}), 500
-
-# ── Bulk Create Job Cards (multi-child BOM flow) ──────────────────────────────
+    return _manual_create_rows(request.json, bulk=False)
 
 
 @job_cards_bp.route("/api/job_card/bulk_create", methods=["POST"])
 def bulk_create_job_cards():
-    """
-    Creates multiple job cards in one shot from the multi-child BOM flow.
-    Shared fields apply to all JCs; each row has its own job_card_no, child_code, qty.
-    """
-    conn = None
-    cursor = None
-    try:
-        data = request.json or {}
+    return _manual_create_rows(request.json, bulk=True)
 
-        # ── Shared fields ─────────────────────────────────────────────────────
-        so_no = (data.get("so_no") or "").strip()
-        work_order_no = (data.get("work_order_no") or "").strip()
-        parent_code = (data.get("parent_code") or "").strip()
-        so_date = data.get("so_date") or None
-        job_card_date = data.get("job_card_date") or None
-        work_order_date = data.get("work_order_date") or None
-        delivery_date = data.get("delivery_date") or None
-        customer_name = (data.get("customer_name") or "").strip()
-        remarks = (data.get("remarks") or "").strip()
-        rows = data.get("rows", [])
-
-        if not rows:
-            return jsonify({"success": False, "error": "No rows provided"}), 400
-        if not delivery_date:
-            return jsonify({"success": False, "error": "Delivery date is required"}), 400
-
-        remaining_days = remaining_days_from_delivery(delivery_date)
-
-        conn = get_connection()
-        cursor = conn.cursor()
-        ensure_work_order_columns(cursor)
-        ensure_advance_stock_column(cursor)
-
-        if not column_exists(cursor, "job_card_items", "is_priority"):
-            cursor.execute(
-                "ALTER TABLE job_card_items ADD COLUMN is_priority TINYINT(1) DEFAULT 0")
-
-        created = []
-        errors = []
-
-        for row in rows:
-            job_card_no = str(row.get("job_card_no") or "").strip()
-            child_code = (row.get("child_code") or "").strip()
-            item_name = (row.get("item_name") or "").strip()
-            qty = int(row.get("qty") or 0)
-            material = (row.get("material") or "").strip() or None
-
-            if not job_card_no:
-                errors.append(f"Child {child_code}: Job Card No is required")
-                continue
-            if not item_name:
-                errors.append(f"JC {job_card_no}: Item name is missing")
-                continue
-            if qty <= 0:
-                errors.append(
-                    f"JC {job_card_no}: Quantity must be greater than 0")
-                continue
-
-            try:
-                # Insert job_cards header
-                cursor.execute("""
-                    INSERT INTO job_cards
-                    (job_card_no, so_no, customer_name, work_order_no, parent_code,
-                     so_date, job_card_date, work_order_date, child_code, final_status)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """, (job_card_no, so_no, customer_name, work_order_no, parent_code,
-                      so_date, job_card_date, work_order_date, child_code, "Pending"))
-
-                # Insert job_card_items
-                cursor.execute("""
-                    INSERT INTO job_card_items
-                    (job_card_no, item_name, material, so_qty, wip_status,
-                     total_days, remaining_days, delivery_date, remarks, is_priority)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """, (job_card_no, item_name, material, qty,
-                      "Drawing", 0, remaining_days, delivery_date, remarks, 0))
-
-                # Build default process sequence
-                default_processes = [
-                    "Drawing", "Raw Material", "Quality Check", "Store"
-                ]
-                process_days = {}
-                insert_missing_process_day_rows(
-                    cursor, job_card_no, default_processes,
-                    process_days, job_card_date, use_as_is=True
-                )
-
-                created.append(job_card_no)
-
-            except Exception as row_err:
-                errors.append(f"JC {job_card_no}: {row_err!s}")
-                continue
-
-        conn.commit()
-        cursor.close()
-        conn.close()
-
-        return jsonify({
-            "success": True,
-            "created": created,
-            "created_count": len(created),
-            "errors": errors,
-            "message": f"{len(created)} job card(s) created successfully." +
-                       (f" {len(errors)} failed." if errors else "")
-                       })
-
-    except Exception as e:
-        if conn:
-            conn.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
-    finally:
-        if cursor:
-            try:
-                cursor.close()
-            except:
-                pass
-        if conn:
-            try:
-                conn.close()
-            except:
-                pass
+# CENTRAL_MANUAL_JC_CREATION_15B3_END
 
 
 @job_cards_bp.route("/api/job_cards", methods=["GET"])
@@ -4279,6 +4411,10 @@ def _upload_preview_job_cards_impl():
         if not matches:
             return []
 
+        routes_by_jc = extract_pdf_process_tables(raw_bytes)
+        if set(routes_by_jc) != {m.group(1) for m in matches}:
+            raise ValueError("PDF manufacturing table missing or JC header mismatch")
+
         def first_match(pattern, source):
             match = re.search(
                 pattern,
@@ -4541,61 +4677,7 @@ def _upload_preview_job_cards_impl():
             # ERP process route
             # --------------------------------------------
 
-            uploaded_processes = []
-
-            process_match = re.search(
-                r"-+\s*Processes\s*-+"
-                r"(.*?)"
-                r"(?:"
-                r"\n\s*No\.?\s*Process\s+"
-                r"(?:Operator|M/c\.?|Sub)"
-                r"|\Z"
-                r")",
-                segment,
-                flags=re.IGNORECASE | re.DOTALL,
-            )
-
-            if process_match:
-                process_block = process_match.group(1)
-
-                for source_line in process_block.splitlines():
-                    line = clean_line(source_line)
-
-                    process_row = re.match(
-                        r"^(\d+)\s+(.+?)$",
-                        line,
-                    )
-
-                    if not process_row:
-                        continue
-
-                    candidate = clean_line(
-                        process_row.group(2)
-                    )
-
-                    # Remove anything printed after the
-                    # actual process name.
-                    known = _canonical_process_name(
-                        candidate,
-                        allow_contains=True,
-                    )
-
-                    if known:
-                        uploaded_processes.append(known)
-                        continue
-
-                    if (
-                        candidate
-                        and not looks_like_label(candidate)
-                    ):
-                        uploaded_processes.append(candidate)
-
-            # Preserve genuine repeated operations.
-            uploaded_processes = [
-                normalize_text(process)
-                for process in uploaded_processes
-                if normalize_text(process)
-            ]
+            uploaded_processes = list(routes_by_jc[job_card_no])
 
             if not item_name:
                 logger.warning(
@@ -4950,70 +5032,23 @@ def _upload_preview_job_cards_impl():
     all_preview = apply_so_mapping(all_preview, mapping_rows)
 
 
-    # PARENT_FROM_BOM_CHILD_LOOKUP:
-
-    # BOM + child_code uniquely identifies the immediate parent.
-
-    parent_conn = None
-
+    # PARENT_FROM_BOM_CHILD_LOOKUP: verified immediate BOM parent.
+    parent_conn = get_connection()
     parent_cursor = None
-
-
     try:
-
-        parent_conn = get_connection()
-
         parent_cursor = parent_conn.cursor(dictionary=True)
-
-
         for row in all_preview:
-
-            bom_no = normalize_text(row.get("bom_no"))
-
-            child_code = normalize_text(row.get("child_code"))
-
-
-            if not bom_no or not child_code:
-
-                continue
-
-
-            parent_cursor.execute("""
-
-                SELECT parent_code
-
-                FROM bom_links
-
-                WHERE bom_no = %s
-
-                  AND child_code = %s
-
-                LIMIT 1
-
-            """, (bom_no, child_code))
-
-
-            parent_row = parent_cursor.fetchone()
-
-
-            if parent_row:
-
-                row["parent_code"] = normalize_text(
-
-                    parent_row.get("parent_code")
-
-                )
-
-
+            pc, status, candidates = resolve_review_bom_parent(
+                parent_cursor, row.get("bom_no"), row.get("child_code"), row.get("parent_code"))
+            # Preserve existing SO context if BOM cannot establish the parent;
+            # never promote an unverified BOM candidate into the stored value.
+            if pc:
+                row["parent_code"] = pc
+            row["bom_parent_status"] = status
     finally:
-
         if parent_cursor:
-
             parent_cursor.close()
-
-        if parent_conn:
-
-            parent_conn.close()
+        parent_conn.close()
 
     # REVIEW_MECHANISM:
     # Compare every uploaded JC process route with normalized Process Master.
@@ -5024,13 +5059,15 @@ def _upload_preview_job_cards_impl():
         review_conn = get_connection()
         review_cursor = review_conn.cursor(dictionary=True)
 
+        from services.process_route_service import incoming_process_name
         for row in all_preview:
             item_code = normalize_text(row.get("child_code"))
             uploaded_processes = [
-                normalize_text(process)
+                incoming_process_name(normalize_text(process))
                 for process in (row.get("uploaded_processes") or [])
                 if normalize_text(process)
             ]
+            row["uploaded_processes"] = uploaded_processes
 
             row["review_status"] = ""
             row["review_import_allowed"] = False
@@ -5077,7 +5114,10 @@ def _upload_preview_job_cards_impl():
 
                 previous_approval = review_cursor.fetchone()
 
-                if previous_approval:
+                if previous_approval and (current_steps := _review_master_steps(review_cursor, item_code)) and [
+                    _review_process_key(step.process_name) for step in current_steps
+                ] == [_review_process_key(p) for p in uploaded_processes]:
+                    row["master_processes"] = [step.process_name for step in current_steps]
                     row["review_status"] = "REUSED_APPROVAL"
                     row["review_import_allowed"] = True
                     row["review_message"] = (
@@ -5106,18 +5146,7 @@ def _upload_preview_job_cards_impl():
                 )
                 continue
 
-            review_cursor.execute("""
-                SELECT p.process_name
-                FROM item_processes ip
-                JOIN processes p ON p.id = ip.process_id
-                WHERE ip.item_code = %s
-                ORDER BY ip.step_no, ip.id
-            """, (item_code,))
-
-            master_processes = [
-                process_row["process_name"]
-                for process_row in review_cursor.fetchall()
-            ]
+            master_processes = [step.process_name for step in _review_master_steps(review_cursor, item_code)]
             row["master_processes"] = master_processes
 
             if not master_processes:
@@ -5322,6 +5351,8 @@ def upload_preview_job_cards():
 @job_cards_bp.route("/api/job_card/upload_confirm", methods=["POST"])
 def upload_confirm_job_cards():
     """Save previewed job cards to database."""
+    conn = None
+    cursor = None
     try:
         payload = request.json or {}
         rows = payload.get("rows", [])
@@ -5506,6 +5537,10 @@ def upload_confirm_job_cards():
                     if normalize_text(process)
                 ]
 
+                review_cursor.execute("SELECT id FROM job_cards WHERE job_card_no = %s", (jc_no,))
+                if review_cursor.fetchone():
+                    continue  # already imported; no production writes
+
                 review_status = ""
                 review_message = ""
 
@@ -5529,19 +5564,7 @@ def upload_confirm_job_cards():
                         )
 
                     else:
-                        review_cursor.execute("""
-                            SELECT p.process_name
-                            FROM item_processes ip
-                            JOIN processes p
-                                ON p.id = ip.process_id
-                            WHERE ip.item_code = %s
-                            ORDER BY ip.step_no, ip.id
-                        """, (item_code,))
-
-                        master_processes = [
-                            process_row["process_name"]
-                            for process_row in review_cursor.fetchall()
-                        ]
+                        master_processes = [step.process_name for step in _review_master_steps(review_cursor, item_code)]
 
                         if not master_processes:
                             review_status = "PROCESS_ROUTE_NOT_FOUND"
@@ -5634,17 +5657,16 @@ def upload_confirm_job_cards():
             }), 400
 
         conn = get_connection()
+        conn.start_transaction(isolation_level="READ COMMITTED")
         cursor = conn.cursor(dictionary=True)
-        ensure_work_order_columns(cursor)
-        ensure_advance_stock_column(cursor)
-        ensure_cutting_size_column(cursor)
-        ensure_process_day_timeline_columns(cursor)
-        inserted = updated = errors = 0
+        # Existing schema required; do not perform implicit-commit DDL here.
+        inserted = updated = errors = skipped = 0
+        imported_review_keys = []
 
         for r in rows:
             jc_no = r.get("job_card_no", "").strip()
             if not jc_no:
-                continue
+                raise RouteError("JOB_CARD_REQUIRED")
 
             delivery_date = r.get("delivery_date") or None
             if not delivery_date:
@@ -5657,7 +5679,7 @@ def upload_confirm_job_cards():
             customer_name = r.get("customer_name") or ""
             parent_code = r.get("parent_code") or ""
             work_order_no = r.get("work_order_no") or ""
-            child_code = r.get("child_code") or ""
+            child_code = normalize_text(r.get("child_code"))
             size = r.get("size") or ""
             part = r.get("part") or ""
             dia = r.get("dia") or ""
@@ -5671,96 +5693,65 @@ def upload_confirm_job_cards():
             job_card_qty = safe_int(r.get("plan_qty"), default=None)
 
             try:
-                if r.get("is_duplicate"):
-                    cursor.execute("""
-                        UPDATE job_cards
-                        SET so_no=%s,
-                            customer_name=%s,
-                            work_order_no=%s,
-                            parent_code=%s,
-                            so_date=%s,
-                            job_card_date=COALESCE(%s, job_card_date),
-                            child_code=%s,
-                            final_status='Pending'
-                        WHERE job_card_no=%s
-                    """, (
-                        r.get("so_no"), customer_name, work_order_no, parent_code,
-                        so_date, job_card_date, child_code, jc_no
-                    ))
-                    cursor.execute("""
-                        UPDATE job_card_items
-                        SET item_name=%s, material=%s, so_qty=%s, job_card_qty=%s,
-                            wip_status=%s, total_days=%s, remaining_days=%s,
-                            delivery_date=%s, advance_stock=%s,
-                            size=%s, part=%s, dia=%s, length=%s,
-                            cutting_size=%s
-                        WHERE job_card_no=%s
-                    """, (
-                        r.get("item_name"), r.get("material"),
-                        safe_int(r.get("so_qty")),
-                        job_card_qty,
-                        "Drawing",
-                        safe_int(r.get("total_days")),
-                        remaining_days,
-                        delivery_date,
-                        r.get("advance_stock") or None,
-                        size, part, dia, length,
-                        cutting_size,
-                        jc_no
-                    ))
-                    updated += 1
-                else:
-                    cursor.execute("""
-                        INSERT IGNORE INTO job_cards
-                        (job_card_no, so_no, customer_name, work_order_no, parent_code,
-                         so_date, job_card_date, child_code, assembly_name, final_status)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'Pending')
-                    """, (
-                        jc_no, r.get("so_no"), customer_name, work_order_no,
-                        parent_code, so_date, job_card_date, child_code, r.get("assembly_name")
-                    ))
-                    cursor.execute("""
-                        INSERT INTO job_card_items
-                        (job_card_no,item_name,material,so_qty,job_card_qty,advance_stock,wip_status,
-                         total_days,remaining_days,delivery_date,size,part,dia,length,cutting_size)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                    """, (
-                        jc_no, r.get("item_name"), r.get("material"),
-                        safe_int(r.get("so_qty")),
-                        job_card_qty,
-                        r.get("advance_stock") or None,
-                        "Drawing",
-                        safe_int(r.get("total_days")),
-                        remaining_days,
-                        delivery_date,
-                        size, part, dia, length,
-                        cutting_size,
-                    ))
-                    inserted += 1
+                cursor.execute("SELECT id FROM job_cards WHERE job_card_no = %s FOR UPDATE", (jc_no,))
+                if cursor.fetchone():
+                    skipped += 1
+                    continue
 
-                # Load the approved Process Master route by child item code.
+                # Lock reviewed row and revalidate immediately before creation.
                 cursor.execute("""
-                    SELECT p.process_name
-                    FROM item_processes ip
-                    JOIN processes p
-                      ON p.id = ip.process_id
-                    WHERE ip.item_code = %s
-                    ORDER BY ip.step_no, ip.id
-                """, (child_code,))
+                    SELECT review_status, is_resolved, uploaded_processes
+                    FROM job_card_upload_reviews
+                    WHERE review_token = %s AND job_card_no = %s
+                      AND COALESCE(child_code, '') = %s
+                    LIMIT 1 FOR UPDATE
+                """, (review_token, jc_no, normalize_text(child_code)))
+                approval = cursor.fetchone()
+                if not approval or not approval.get("is_resolved") or approval.get("review_status") not in ("MATCH", "REUSED_APPROVAL"):
+                    raise RouteError("REVIEW_REQUIRED: " + jc_no)
+                stored = approval.get("uploaded_processes")
+                if isinstance(stored, str):
+                    stored = json.loads(stored)
+                submitted = [normalize_text(p) for p in (r.get("uploaded_processes") or []) if normalize_text(p)]
+                if not isinstance(stored, list) or submitted != [normalize_text(p) for p in stored if normalize_text(p)]:
+                    raise RouteError("REVIEWED_PROCESS_ROUTE_CHANGED: " + jc_no)
+                # Lock normalized item and current steps before reading the route.
+                cursor.execute("SELECT item_code FROM items WHERE item_code = %s FOR UPDATE", (child_code,))
+                cursor.fetchall()
+                cursor.execute("SELECT id FROM item_processes WHERE item_code = %s ORDER BY step_no, id FOR UPDATE", (child_code,))
+                cursor.fetchall()
+                execution_route = _fresh_jc_execution_route(cursor, child_code, r.get("item_name"), submitted)
 
-                master_processes = [
-                    row["process_name"] if isinstance(row, dict) else row[0]
-                    for row in cursor.fetchall()
-                    if (row["process_name"] if isinstance(row, dict) else row[0])
-                ]
-                insert_missing_process_day_rows(
-                    cursor,
-                    jc_no,
-                    master_processes,
-                    {},
-                    job_card_date,
-                )
+                cursor.execute("""
+                    INSERT INTO job_cards
+                    (job_card_no, so_no, customer_name, work_order_no, parent_code,
+                     so_date, job_card_date, child_code, assembly_name, final_status)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'Pending')
+                """, (
+                    jc_no, r.get("so_no"), customer_name, work_order_no,
+                    parent_code, so_date, job_card_date, child_code, r.get("assembly_name")
+                ))
+                cursor.execute("""
+                    INSERT INTO job_card_items
+                    (job_card_no,item_name,material,so_qty,job_card_qty,advance_stock,wip_status,
+                     total_days,remaining_days,delivery_date,size,part,dia,length,cutting_size)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                """, (
+                    jc_no, r.get("item_name"), r.get("material"),
+                    safe_int(r.get("so_qty")),
+                    job_card_qty,
+                    r.get("advance_stock") or None,
+                    "Drawing",
+                    safe_int(r.get("total_days")),
+                    remaining_days,
+                    delivery_date,
+                    size, part, dia, length,
+                    cutting_size,
+                ))
+                inserted += 1
 
+                _insert_fresh_master_timeline(cursor, jc_no, r.get("item_name"), execution_route)
+                imported_review_keys.append((jc_no, normalize_text(child_code)))
 
                 # ====================================================
                 # CUTTING_PLAN_CREATE_ON_JC_UPLOAD_V1
@@ -5775,7 +5766,7 @@ def upload_confirm_job_cards():
                 has_cutting_process = any(
                     str(process_name or "").strip().lower()
                     == "cutting"
-                    for process_name in master_processes
+                    for process_name in execution_route
                 )
 
 
@@ -5810,11 +5801,7 @@ def upload_confirm_job_cards():
 
                         if source_error:
 
-                            print(
-                                "[CUTTING PLAN UPLOAD] "
-                                f"JC {jc_no}: "
-                                f"{source_error}"
-                            )
+                            raise RouteError(f"Cutting Plan source failed for {jc_no}: {source_error}")
 
                         elif source:
 
@@ -5854,11 +5841,7 @@ def upload_confirm_job_cards():
 
                     except Exception as cp_error:
 
-                        print(
-                            "[CUTTING PLAN UPLOAD] "
-                            f"JC {jc_no} error: "
-                            f"{cp_error}"
-                        )
+                        raise RuntimeError(f"Cutting Plan preparation failed for {jc_no}: {cp_error}") from cp_error
 
 
                     finally:
@@ -5869,22 +5852,9 @@ def upload_confirm_job_cards():
 
                 # CUTTING_PLAN_CREATE_ON_JC_UPLOAD_V1_END
             except Exception as e:
-                print(f"[upload_confirm] Error for JC {jc_no}: {e}")
-                errors += 1
+                raise RouteError(f"JC {jc_no}: {e}") from e
 
-        # REVIEW_IMPORT_COMPLETE:
-        # Remove successfully imported rows from the review batch.
-        # This permanently prevents the same reviewed records from being
-        # imported again after refresh or by pressing Import repeatedly.
-        imported_review_keys = [
-            (
-                normalize_text(row.get("job_card_no")),
-                normalize_text(row.get("child_code"))
-            )
-            for row in rows
-            if normalize_text(row.get("job_card_no"))
-        ]
-
+        # Remove only successfully imported review rows, inside the same transaction.
         for imported_jc_no, imported_child_code in imported_review_keys:
             cursor.execute("""
                 DELETE FROM job_card_upload_reviews
@@ -5900,15 +5870,22 @@ def upload_confirm_job_cards():
             ))
 
         conn.commit()
-        cursor.close()
-        conn.close()
         return jsonify({
             "success": True,
-            "message": f"{inserted} new job cards added, {updated} updated, {errors} errors.",
-            "inserted": inserted, "updated": updated, "errors": errors,
+            "message": f"{inserted} new job cards added, {skipped} existing job cards skipped.",
+            "inserted": inserted, "updated": updated, "errors": errors, "skipped": skipped,
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        if conn is not None:
+            conn.rollback()
+        logger.exception("Central master JC import failed")
+        return jsonify({"success": False, "error": str(e),
+                        "status": "IMPORT_ROLLED_BACK"}), 400 if isinstance(e, RouteError) else 500
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
 
 
 @job_cards_bp.route("/api/so_mapping/status", methods=["GET"])

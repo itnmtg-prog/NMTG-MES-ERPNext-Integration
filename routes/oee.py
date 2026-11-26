@@ -346,9 +346,9 @@ def oee_results():
                 )
 
                 if (
-                    process_key.startswith(
+                    (process_key == "finish operation" or process_key.startswith(
                         "cnc machining"
-                    )
+                    ))
                     or process_key.startswith(
                         "vmc machining"
                     )
@@ -981,6 +981,547 @@ def oee_entry_get(entry_id):
         try: conn.close()
         except Exception: pass
 
+
+@oee_bp.route("/api/oee/entry/<int:entry_id>/combinable", methods=["GET"])
+def oee_entry_combinable_v1(entry_id):
+    """Combinable processes for an entry's edit drawer: the route stages
+    from the entry's own process forward (no subcontract / QC / Store),
+    plus the set currently combined on this entry."""
+    role = str(_sess().get("role") or "").strip().lower()
+    if role not in ("operator", "supervisor", "admin", "plant_head"):
+        return _utf8_jsonify({"success": False, "error": "OEE access denied."}), 403
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            "SELECT id, job_card_no, job_card_item_id, process_name "
+            "FROM oee_entries WHERE id=%s LIMIT 1",
+            (entry_id,),
+        )
+        e = cursor.fetchone()
+        if not e:
+            return _utf8_jsonify({"success": False, "error": "OEE entry not found."}), 404
+        anchor = str(e.get("process_name") or "").strip()
+        jc = str(e.get("job_card_no") or "").strip()
+        cursor.execute(
+            "SELECT process_name, COALESCE(is_subcontract,0) AS sub "
+            "FROM job_card_process_days WHERE job_card_no=%s "
+            "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+            (jc,),
+        )
+        route = cursor.fetchall() or []
+        options = []
+        for r in route:
+            kk = _oee_cre_key(r["process_name"])
+            nm = str(r["process_name"]).strip()
+            if int(r["sub"] or 0) == 1:
+                continue
+            if kk == _oee_cre_key("Quality Check") or kk.startswith("store"):
+                continue
+            options.append(nm)
+        cursor.execute(
+            "SELECT process_name FROM oee_run_processes WHERE oee_entry_id=%s "
+            "ORDER BY route_sequence",
+            (entry_id,),
+        )
+        current = [str(r["process_name"]).strip() for r in (cursor.fetchall() or [])]
+        if not current:
+            current = [anchor] if anchor else []
+        return _utf8_jsonify({
+            "success": True,
+            "anchor": anchor,
+            "options": options,
+            "current": current,
+        })
+    finally:
+        try:
+            cursor.close()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@oee_bp.route("/api/oee-machine/auto-advance-previous", methods=["POST"])
+def oee_auto_advance_previous_v1():
+    """DRAFT: auto-create OEE entries for the stages between where the
+    quantity currently sits and a target process, excluding CNC 1st Side,
+    so the operator can run the target stage. Subcontract stages are moved
+    through without an entry."""
+    role = str(_sess().get("role") or "").strip().lower()
+    if role not in ("operator", "supervisor", "admin", "plant_head"):
+        return _utf8_jsonify({"success": False, "error": "OEE access denied."}), 403
+    data = _body()
+    jc = str(data.get("job_card_no") or "").strip()
+    item_name = str(data.get("item_name") or "").strip()
+    target = str(data.get("target_process") or "").strip()
+    try:
+        machine_id = int(data.get("machine_id") or 0)
+    except (TypeError, ValueError):
+        machine_id = 0
+    op_master = data.get("operator_master_id")
+    op_user = data.get("operator_user_id") or _sess().get("user_id")
+    op_emp = data.get("operator_employee_no")
+    op_name = str(data.get("operator_name") or "").strip()
+    shift = str(data.get("shift_name") or "Shift 1").strip()
+    edate = str(data.get("entry_date") or "").strip()
+    if not jc or not target:
+        return _utf8_jsonify({"success": False, "error": "job_card_no and target_process are required."}), 400
+
+    def kk(v):
+        return " ".join(str(v or "").strip().lower().split())
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        if not edate:
+            cursor.execute("SELECT CURDATE() AS d")
+            edate = str(cursor.fetchone()["d"])
+        if item_name:
+            cursor.execute("SELECT id FROM job_card_items WHERE job_card_no=%s AND item_name=%s LIMIT 1", (jc, item_name))
+        else:
+            cursor.execute("SELECT id, item_name FROM job_card_items WHERE job_card_no=%s LIMIT 1", (jc,))
+        it = cursor.fetchone()
+        if not it:
+            return _utf8_jsonify({"success": False, "error": "Job card item not found."}), 404
+        item_id = int(it["id"])
+        if not item_name:
+            item_name = str(it.get("item_name") or "")
+
+        mach = {}
+        if machine_id:
+            cursor.execute("SELECT machine_no, machine_name, machine_category, zone FROM oee_machines WHERE id=%s LIMIT 1", (machine_id,))
+            mach = cursor.fetchone() or {}
+
+        cursor.execute(
+            "SELECT id, process_name, COALESCE(is_subcontract,0) AS sub "
+            "FROM job_card_process_days WHERE job_card_no=%s "
+            "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+            (jc,),
+        )
+        route = cursor.fetchall() or []
+        keys = [kk(r["process_name"]) for r in route]
+        try:
+            target_idx = keys.index(kk(target))
+        except ValueError:
+            return _utf8_jsonify({"success": False, "error": "Target process not in route."}), 400
+
+        cursor.execute(
+            "SELECT process_name, COALESCE(qty_available,0) AS a "
+            "FROM job_card_stage_qty WHERE job_card_item_id=%s", (item_id,),
+        )
+        avail = {}
+        for r in cursor.fetchall() or []:
+            avail[kk(r["process_name"])] = int(r["a"] or 0)
+        # OEE_AUTOADV_PARTIAL_V1: advance only quantity already produced past
+        # CNC 1st Side; do not pull un-produced pieces still waiting at 1st Side.
+        first_side_idx = -1
+        for i in range(len(keys)):
+            if keys[i] == kk("CNC Machining 1st Side"):
+                first_side_idx = i
+                break
+        src_idx = None
+        for i in range(len(keys)):
+            if i <= first_side_idx:
+                continue
+            if avail.get(keys[i], 0) > 0:
+                src_idx = i
+                break
+        if src_idx is None:
+            return _utf8_jsonify({"success": False, "error": "No produced quantity available past CNC 1st Side. Complete a CNC 1st Side entry first."}), 409
+        if src_idx >= target_idx:
+            return _utf8_jsonify({"success": False, "error": "Quantity is already at or past the target stage."}), 409
+        Q = avail[keys[src_idx]]
+
+        def stage(proc):
+            cursor.execute(
+                "SELECT id, COALESCE(qty_available,0) AS a, COALESCE(qty_moved_out,0) AS m "
+                "FROM job_card_stage_qty WHERE job_card_item_id=%s "
+                "AND LOWER(TRIM(process_name))=LOWER(TRIM(%s)) LIMIT 1 FOR UPDATE",
+                (item_id, proc),
+            )
+            return cursor.fetchone()
+
+        filled = []
+        for ri in range(src_idx, target_idx):
+            P = str(route[ri]["process_name"]).strip()
+            Pnext = str(route[ri + 1]["process_name"]).strip()
+            is_first = (kk(P) == kk("CNC Machining 1st Side"))
+            is_sub = int(route[ri]["sub"] or 0) == 1
+            srow = stage(P)
+            if not srow or int(srow["a"]) < Q:
+                return _utf8_jsonify({"success": False, "error": "Not enough quantity at '" + P + "' to advance."}), 409
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available-%s, "
+                "qty_moved_out=qty_moved_out+%s, updated_at=NOW() WHERE id=%s",
+                (Q, Q, srow["id"]),
+            )
+            drow = stage(Pnext)
+            if drow:
+                cursor.execute("UPDATE job_card_stage_qty SET qty_available=qty_available+%s, updated_at=NOW() WHERE id=%s", (Q, drow["id"]))
+            else:
+                cursor.execute(
+                    "INSERT INTO job_card_stage_qty (job_card_item_id, job_card_no, process_name, qty_available) VALUES (%s,%s,%s,%s)",
+                    (item_id, jc, Pnext, Q),
+                )
+            cursor.execute(
+                "INSERT INTO job_card_qty_movements (job_card_item_id, job_card_no, from_process, to_process, qty_moved, qty_pending_after, source_type, source_id, created_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,'AUTO',0,NOW())",
+                (item_id, jc, P, Pnext, Q, int(srow["a"]) - Q),
+            )
+            cursor.execute(
+                "UPDATE job_card_process_days SET in_time=COALESCE(in_time,NOW()), out_time=NOW(), is_completed=1, end_date=CURDATE() "
+                "WHERE id=%s", (route[ri]["id"],),
+            )
+            if (not is_first) and (not is_sub):
+                cursor.execute(
+                    "INSERT INTO oee_entries "
+                    "(job_card_item_id, job_card_no, item_name, process_name, machine_id, machine_no, machine_name, machine_category, zone, "
+                    "operator_user_id, operator_master_id, operator_employee_no, operator_name, entry_date, shift_name, "
+                    "start_time, end_time, cycle_minutes, cycle_seconds, load_unload_minutes, load_unload_seconds, "
+                    "ok_qty, rejected_qty, hold_qty, total_qty, planned_minutes, entry_state, record_status, remarks, created_at) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'00:00:00','00:00:00',0,0,0,0,%s,0,0,%s,0,'COMPLETED','active','AUTO_PREV_STAGE',NOW())",
+                    (item_id, jc, item_name, P, machine_id, (mach.get("machine_no") or ""), (mach.get("machine_name") or ""),
+                     (mach.get("machine_category") or ""), (mach.get("zone") or ""), op_user, op_master, (op_emp or ""), (op_name or ""),
+                     edate, shift, Q, Q),
+                )
+                filled.append(P)
+
+        cursor.execute("UPDATE job_card_items SET wip_status=%s WHERE id=%s", (target, item_id))
+        conn.commit()
+        return _utf8_jsonify({"success": True, "filled": filled, "target": target, "qty": Q})
+    except Exception as ex:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return _utf8_jsonify({"success": False, "error": "Auto-advance failed: " + str(ex)}), 500
+    finally:
+        try:
+            cursor.close()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+
+
+# OEE_PROCESS_CHANGE_REFLOW_V1
+# Change an OEE entry's single process to any other stage in the job
+# card route (earlier or later) and re-flow the quantity ledger:
+# reverse this entry's current movement, relocate the quantity to the
+# chosen stage, re-apply the forward movement to that stage's next
+# step, reset wip_status, and collapse any combined span to the single
+# new process. Reversible later by the same reverse helper.
+def _oee_process_change_reflow_v1(cursor, existing, merged, new_proc):
+    entry_id = int(existing["id"])
+    item_id = int(existing.get("job_card_item_id") or 0)
+    jc = str(existing.get("job_card_no") or "").strip()
+    old_proc = str(existing.get("process_name") or "").strip()
+    new_proc = str(new_proc or "").strip()
+    ok = int(merged.get("ok_qty") or 0)
+    rej = int(merged.get("rejected_qty") or 0)
+    hold = int(merged.get("hold_qty") or 0)
+    total = ok + rej + hold
+
+    if item_id <= 0:
+        return False, "This entry has no job card item link."
+    if not new_proc:
+        return False, "A process is required."
+    if _oee_cre_key(new_proc) == _oee_cre_key(old_proc):
+        return True, None
+
+    cursor.execute(
+        "SELECT id, process_name, COALESCE(is_subcontract,0) AS sub "
+        "FROM job_card_process_days WHERE job_card_no=%s "
+        "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+        (jc,),
+    )
+    route = cursor.fetchall() or []
+    keys = [_oee_cre_key(r["process_name"]) for r in route]
+    try:
+        new_idx = keys.index(_oee_cre_key(new_proc))
+    except ValueError:
+        return False, "Process '%s' is not in this job card's route." % new_proc
+    new_name = str(route[new_idx]["process_name"]).strip()
+    new_next = ""
+    if (new_idx + 1) < len(route):
+        new_next = str(route[new_idx + 1]["process_name"]).strip()
+
+    rok, rerr = _oee_reverse_movements_on_delete_v1(cursor, entry_id)
+    if not rok:
+        return False, rerr
+
+    def _stage(proc):
+        cursor.execute(
+            "SELECT id, COALESCE(qty_available,0) AS a FROM job_card_stage_qty "
+            "WHERE job_card_item_id=%s AND LOWER(TRIM(process_name))=LOWER(TRIM(%s)) "
+            "LIMIT 1 FOR UPDATE",
+            (item_id, proc),
+        )
+        return cursor.fetchone()
+
+    def _ensure(proc):
+        r = _stage(proc)
+        if r:
+            return r
+        cursor.execute(
+            "INSERT INTO job_card_stage_qty (job_card_item_id, job_card_no, "
+            "process_name, qty_available) VALUES (%s,%s,%s,0)",
+            (item_id, jc, proc),
+        )
+        return _stage(proc)
+
+    resting = old_proc
+
+    if total > 0:
+        rs = _ensure(resting)
+        if int(rs["a"]) < total:
+            return False, ("Quantity for this entry is no longer available at '%s'; "
+                           "reverse later movements in Traceability first." % resting)
+        # relocate the whole lot from the old resting stage to the new process
+        cursor.execute(
+            "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+            "updated_at=NOW() WHERE id=%s",
+            (total, rs["id"]),
+        )
+        ns = _ensure(new_name)
+        cursor.execute(
+            "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+            "updated_at=NOW() WHERE id=%s",
+            (total, ns["id"]),
+        )
+        src = _ensure(new_name)
+        if new_next:
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "qty_moved_out=qty_moved_out+%s, qty_hold=qty_hold+%s, "
+                "qty_rejected=qty_rejected+%s, updated_at=NOW() WHERE id=%s",
+                (total, ok, hold, rej, src["id"]),
+            )
+            dest = _ensure(new_next)
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (ok, dest["id"]),
+            )
+            cursor.execute(
+                "INSERT INTO job_card_qty_movements (job_card_item_id, job_card_no, "
+                "from_process, to_process, qty_moved, qty_rejected, qty_hold, "
+                "qty_pending_after, source_type, source_id, created_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'OEE',%s,NOW())",
+                (item_id, jc, new_name, new_next, ok, rej, hold, 0, entry_id),
+            )
+            cursor.execute(
+                "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+                (new_next, item_id),
+            )
+        else:
+            # new process is the final route stage: qty rests here
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "qty_hold=qty_hold+%s, qty_rejected=qty_rejected+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (rej + hold, hold, rej, src["id"]),
+            )
+            cursor.execute(
+                "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+                (new_name, item_id),
+            )
+
+    cursor.execute("DELETE FROM oee_run_processes WHERE oee_entry_id=%s", (entry_id,))
+    cursor.execute(
+        "INSERT INTO oee_run_processes (oee_entry_id, job_card_no, job_card_item_id, "
+        "process_day_id, process_name, route_sequence, is_start_process, is_end_process) "
+        "VALUES (%s,%s,%s,%s,%s,%s,1,1)",
+        (entry_id, jc, item_id, route[new_idx]["id"], new_name, new_idx + 1),
+    )
+    return True, None
+
+
+
+# OEE_SPAN_REFLOW_V1
+# Unified edit reflow for an OEE entry's process selection. Accepts a
+# list of 1..N route processes (any direction). One name = plain
+# process change (replace); two or more = a combined run spanning the
+# earliest to the latest selected stage. Reverses the entry's current
+# movement, relocates the quantity to the span start, completes the
+# in-span route stages, pushes OK qty past the span end, resets
+# wip_status, rebuilds oee_run_processes, and sets the entry's primary
+# process to the span start. Reversible by the same reverse helper.
+def _oee_span_reflow_v1(cursor, existing, merged, names):
+    entry_id = int(existing["id"])
+    item_id = int(existing.get("job_card_item_id") or 0)
+    jc = str(existing.get("job_card_no") or "").strip()
+    old_proc = str(existing.get("process_name") or "").strip()
+    ok = int(merged.get("ok_qty") or 0)
+    rej = int(merged.get("rejected_qty") or 0)
+    hold = int(merged.get("hold_qty") or 0)
+    total = ok + rej + hold
+
+    names = [str(x or "").strip() for x in (names or []) if str(x or "").strip()]
+    if not names:
+        return False, "Select at least one process."
+    if item_id <= 0:
+        return False, "This entry has no job card item link."
+
+    cursor.execute(
+        "SELECT id, process_name, COALESCE(is_subcontract,0) AS sub "
+        "FROM job_card_process_days WHERE job_card_no=%s "
+        "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+        (jc,),
+    )
+    route = cursor.fetchall() or []
+    keys = [_oee_cre_key(r["process_name"]) for r in route]
+
+    sel_idx = []
+    for n in names:
+        try:
+            sel_idx.append(keys.index(_oee_cre_key(n)))
+        except ValueError:
+            return False, "Process '%s' is not in this job card's route." % n
+    sel_idx = sorted(set(sel_idx))
+    start_idx, end_idx = sel_idx[0], sel_idx[-1]
+
+    for i in range(start_idx, end_idx + 1):
+        r = route[i]
+        kk = _oee_cre_key(r["process_name"])
+        if int(r["sub"] or 0) == 1:
+            return False, "Subcontract process '%s' cannot be part of this run." % str(r["process_name"]).strip()
+        if kk == _oee_cre_key("Quality Check") or kk.startswith("store"):
+            return False, "'%s' cannot be part of this run." % str(r["process_name"]).strip()
+
+    start_name = str(route[start_idx]["process_name"]).strip()
+    after_name = ""
+    if (end_idx + 1) < len(route):
+        after_name = str(route[end_idx + 1]["process_name"]).strip()
+
+    # no-op guard: identical selection to what the entry already carries
+    cursor.execute(
+        "SELECT process_name FROM oee_run_processes WHERE oee_entry_id=%s ORDER BY route_sequence",
+        (entry_id,),
+    )
+    cur = [_oee_cre_key(r["process_name"]) for r in (cursor.fetchall() or [])]
+    if not cur and old_proc:
+        cur = [_oee_cre_key(old_proc)]
+    if sorted(set(_oee_cre_key(route[i]["process_name"]) for i in sel_idx)) == sorted(set(cur)):
+        return True, None
+
+    rok, rerr = _oee_reverse_movements_on_delete_v1(cursor, entry_id)
+    if not rok:
+        # OEE_SPAN_LABEL_ONLY_V1 fallback: the quantity can't be cleanly
+        # reversed (a later entry consumed it, or stale balances). Correct the
+        # entry's process/combine record and the OEE Summary label only; leave
+        # the physical quantity ledger (stage_qty / movements) untouched.
+        cursor.execute("DELETE FROM oee_run_processes WHERE oee_entry_id=%s", (entry_id,))
+        for _i in sel_idx:
+            cursor.execute(
+                "INSERT INTO oee_run_processes (oee_entry_id, job_card_no, job_card_item_id, "
+                "process_day_id, process_name, route_sequence, is_start_process, is_end_process) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                (entry_id, jc, item_id, route[_i]["id"], str(route[_i]["process_name"]).strip(),
+                 _i + 1, 1 if _i == start_idx else 0, 1 if _i == end_idx else 0),
+            )
+        cursor.execute("UPDATE oee_entries SET process_name=%s WHERE id=%s", (start_name, entry_id))
+        return True, None
+
+    def _stage(proc):
+        cursor.execute(
+            "SELECT id, COALESCE(qty_available,0) AS a FROM job_card_stage_qty "
+            "WHERE job_card_item_id=%s AND LOWER(TRIM(process_name))=LOWER(TRIM(%s)) "
+            "LIMIT 1 FOR UPDATE",
+            (item_id, proc),
+        )
+        return cursor.fetchone()
+
+    def _ensure(proc):
+        r = _stage(proc)
+        if r:
+            return r
+        cursor.execute(
+            "INSERT INTO job_card_stage_qty (job_card_item_id, job_card_no, "
+            "process_name, qty_available) VALUES (%s,%s,%s,0)",
+            (item_id, jc, proc),
+        )
+        return _stage(proc)
+
+    resting = old_proc
+    if total > 0:
+        rs = _ensure(resting)
+        if int(rs["a"]) < total:
+            return False, ("Quantity for this entry is no longer available at '%s'; "
+                           "reverse later movements in Traceability first." % resting)
+        if _oee_cre_key(resting) != _oee_cre_key(start_name):
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "updated_at=NOW() WHERE id=%s",
+                (total, rs["id"]),
+            )
+            ns = _ensure(start_name)
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (total, ns["id"]),
+            )
+        for i in range(start_idx + 1, end_idx + 1):
+            cursor.execute(
+                "UPDATE job_card_process_days SET in_time=COALESCE(in_time,NOW()), "
+                "out_time=NOW(), is_completed=1, end_date=CURDATE() WHERE id=%s",
+                (route[i]["id"],),
+            )
+        src = _ensure(start_name)
+        if after_name:
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "qty_moved_out=qty_moved_out+%s, qty_hold=qty_hold+%s, "
+                "qty_rejected=qty_rejected+%s, updated_at=NOW() WHERE id=%s",
+                (total, ok, hold, rej, src["id"]),
+            )
+            dest = _ensure(after_name)
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (ok, dest["id"]),
+            )
+            cursor.execute(
+                "INSERT INTO job_card_qty_movements (job_card_item_id, job_card_no, "
+                "from_process, to_process, qty_moved, qty_rejected, qty_hold, "
+                "qty_pending_after, source_type, source_id, created_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'OEE',%s,NOW())",
+                (item_id, jc, start_name, after_name, ok, rej, hold, 0, entry_id),
+            )
+            cursor.execute(
+                "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+                (after_name, item_id),
+            )
+        else:
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "qty_hold=qty_hold+%s, qty_rejected=qty_rejected+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (rej + hold, hold, rej, src["id"]),
+            )
+            cursor.execute(
+                "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+                (start_name, item_id),
+            )
+
+    cursor.execute("DELETE FROM oee_run_processes WHERE oee_entry_id=%s", (entry_id,))
+    for i in sel_idx:
+        cursor.execute(
+            "INSERT INTO oee_run_processes (oee_entry_id, job_card_no, job_card_item_id, "
+            "process_day_id, process_name, route_sequence, is_start_process, is_end_process) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            (entry_id, jc, item_id, route[i]["id"], str(route[i]["process_name"]).strip(),
+             i + 1, 1 if i == start_idx else 0, 1 if i == end_idx else 0),
+        )
+    cursor.execute("UPDATE oee_entries SET process_name=%s WHERE id=%s", (start_name, entry_id))
+    return True, None
 
 @oee_bp.route("/api/oee/entry/update", methods=["POST"])
 def oee_entry_update():
@@ -2045,6 +2586,45 @@ def oee_entry_update():
             if f in payload:
                 merged[f] = payload[f]
 
+        # OEE_LEDGER_EDIT_BOUNDARY_V1
+        # Prevent unsynchronized quantity changes until ledger
+        # reconciliation is installed. Time-only edits remain allowed.
+        from decimal import Decimal, InvalidOperation
+
+        def _oee_edit_qty_v1(value):
+            if isinstance(value, bool):
+                raise ValueError("Invalid OEE quantity.")
+            try:
+                number = Decimal(str(0 if value is None else value).strip())
+            except (InvalidOperation, ValueError):
+                raise ValueError("Invalid OEE quantity.")
+            if (not number.is_finite() or number < 0
+                    or number != number.to_integral_value()):
+                raise ValueError("Quantities must be non-negative whole numbers.")
+            return int(number)
+
+        try:
+            _oee_qty_changed_v1 = any(
+                _oee_edit_qty_v1(merged.get(field))
+                != _oee_edit_qty_v1(existing.get(field))
+                for field in ("ok_qty", "rejected_qty", "hold_qty")
+            )
+        except ValueError as qty_error:
+            return _utf8_jsonify({
+                "success": False,
+                "error": str(qty_error)
+            }), 400
+
+        if (_oee_qty_changed_v1
+                and int(existing.get("job_card_item_id") or 0) > 0):
+            return _utf8_jsonify({
+                "success": False,
+                "error": (
+                    "Production quantity edits are temporarily paused "
+                    "until synchronized ledger correction is installed."
+                )
+            }), 409
+
         provided_losses = payload.get("losses")
         if provided_losses is None:
             cursor.execute(
@@ -2194,6 +2774,18 @@ def oee_entry_update():
                     """,
                     (int(entry_id), f, old_s, new_s, user_id, user_name)
                 )
+
+        # OEE_SPAN_REFLOW_V1
+        _spn_raw = payload.get("combined_processes")
+        _spn_names = [str(x or "").strip() for x in _spn_raw if str(x or "").strip()] if isinstance(_spn_raw, list) else []
+        if _spn_names:
+            _spn_ok, _spn_err = _oee_span_reflow_v1(cursor, existing, merged, _spn_names)
+            if not _spn_ok:
+                conn.rollback()
+                return _utf8_jsonify({"success": False, "error": _spn_err}), 409
+        elif _spn_raw is not None:
+            conn.rollback()
+            return _utf8_jsonify({"success": False, "error": "Select at least one process."}), 409
 
         conn.commit()
         return _utf8_jsonify({"success": True, "entry_id": int(entry_id)})
@@ -2916,4 +3508,156 @@ def _oee_reverse_movements_on_delete_v1(cursor, entry_id):
                 "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
                 (w["process_name"], item_id),
             )
+    return True, None
+
+
+# COMBINED_EDIT_REFLOW_V1
+# Edit an entry's combined span with full ledger re-flow. The entry's
+# own process stays the anchor; this reverses the entry's current
+# movement, reopens the old span, validates and closes the new span,
+# moves the quantity to the stage after the new span, and rebuilds
+# oee_run_processes. The re-apply is the inverse of the reverse helper.
+def _oee_cre_key(v):
+    return " ".join(str(v or "").strip().lower().split())
+
+
+def _oee_combined_edit_reflow_v1(cursor, existing, new_names):
+    entry_id = int(existing["id"])
+    item_id = int(existing.get("job_card_item_id") or 0)
+    jc = str(existing.get("job_card_no") or "").strip()
+    anchor = str(existing.get("process_name") or "").strip()
+    ok = int(existing.get("ok_qty") or 0)
+    rej = int(existing.get("rejected_qty") or 0)
+    hold = int(existing.get("hold_qty") or 0)
+    total = ok + rej + hold
+
+    if item_id <= 0:
+        return False, "This entry has no job card item link."
+    if not new_names or _oee_cre_key(new_names[0]) != _oee_cre_key(anchor):
+        return False, "Combined edit must start with the entry's own process '%s'." % anchor
+
+    cursor.execute(
+        "SELECT id, process_name, COALESCE(is_subcontract,0) AS sub "
+        "FROM job_card_process_days WHERE job_card_no=%s "
+        "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+        (jc,),
+    )
+    route = cursor.fetchall() or []
+    keys = [_oee_cre_key(r["process_name"]) for r in route]
+    try:
+        anchor_idx = keys.index(_oee_cre_key(anchor))
+    except ValueError:
+        return False, "The entry's process is not in the job card route."
+
+    new_rows = []
+    last_idx = anchor_idx - 1
+    for pos, name in enumerate(new_names):
+        search_from = anchor_idx if pos == 0 else last_idx + 1
+        found = None
+        for ri in range(search_from, len(route)):
+            if _oee_cre_key(route[ri]["process_name"]) == _oee_cre_key(name):
+                found = ri
+                break
+        if found is None:
+            return False, "Process '%s' is not available later in the route." % name
+        rr = route[found]
+        rn = str(rr["process_name"]).strip()
+        if int(rr["sub"] or 0) == 1:
+            return False, "Subcontract process '%s' cannot be combined." % rn
+        kk = _oee_cre_key(rn)
+        if kk == _oee_cre_key("Quality Check") or kk.startswith("store"):
+            return False, "'%s' cannot be combined." % rn
+        new_rows.append({"pday_id": rr["id"], "name": rn, "seq": found + 1, "idx": found})
+        last_idx = found
+    new_end_idx = new_rows[-1]["idx"]
+
+    rok, rerr = _oee_reverse_movements_on_delete_v1(cursor, entry_id)
+    if not rok:
+        return False, rerr
+
+    cursor.execute(
+        "SELECT process_name FROM oee_run_processes WHERE oee_entry_id=%s",
+        (entry_id,),
+    )
+    old_end_idx = anchor_idx
+    for rp in cursor.fetchall() or []:
+        kk = _oee_cre_key(rp["process_name"])
+        if kk in keys:
+            old_end_idx = max(old_end_idx, keys.index(kk))
+
+    for ri in range(anchor_idx + 1, old_end_idx + 1):
+        cursor.execute(
+            "UPDATE job_card_process_days SET is_completed=0, out_time=NULL "
+            "WHERE id=%s",
+            (route[ri]["id"],),
+        )
+
+    for ri in range(anchor_idx + 1, new_end_idx + 1):
+        cursor.execute(
+            "UPDATE job_card_process_days SET in_time=COALESCE(in_time,NOW()), "
+            "out_time=NOW(), is_completed=1, end_date=CURDATE() WHERE id=%s",
+            (route[ri]["id"],),
+        )
+
+    def _stage(proc):
+        cursor.execute(
+            "SELECT id, COALESCE(qty_available,0) AS a, COALESCE(qty_hold,0) AS h, "
+            "COALESCE(qty_rejected,0) AS r, COALESCE(qty_moved_out,0) AS m "
+            "FROM job_card_stage_qty WHERE job_card_item_id=%s "
+            "AND LOWER(TRIM(process_name))=LOWER(TRIM(%s)) LIMIT 1 FOR UPDATE",
+            (item_id, proc),
+        )
+        return cursor.fetchone()
+
+    after_name = ""
+    if (new_end_idx + 1) < len(route):
+        after_name = str(route[new_end_idx + 1]["process_name"]).strip()
+
+    if after_name and ok > 0:
+        src = _stage(anchor)
+        if not src:
+            return False, "Source stage row for '%s' is missing." % anchor
+        if int(src["a"]) < total:
+            return False, "Not enough quantity available at '%s' to move." % anchor
+        cursor.execute(
+            "UPDATE job_card_stage_qty SET qty_available=qty_available-%s, "
+            "qty_moved_out=qty_moved_out+%s, qty_hold=qty_hold+%s, "
+            "qty_rejected=qty_rejected+%s, updated_at=NOW() WHERE id=%s",
+            (total, ok, hold, rej, src["id"]),
+        )
+        dest = _stage(after_name)
+        if dest:
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (ok, dest["id"]),
+            )
+        else:
+            cursor.execute(
+                "INSERT INTO job_card_stage_qty (job_card_item_id, job_card_no, "
+                "process_name, qty_available) VALUES (%s,%s,%s,%s)",
+                (item_id, jc, after_name, ok),
+            )
+        cursor.execute(
+            "INSERT INTO job_card_qty_movements (job_card_item_id, job_card_no, "
+            "from_process, to_process, qty_moved, qty_rejected, qty_hold, "
+            "qty_pending_after, source_type, source_id, created_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'OEE',%s,NOW())",
+            (item_id, jc, anchor, after_name, ok, rej, hold,
+             max(int(src["a"]) - total, 0), entry_id),
+        )
+        cursor.execute(
+            "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+            (after_name, item_id),
+        )
+
+    cursor.execute("DELETE FROM oee_run_processes WHERE oee_entry_id=%s", (entry_id,))
+    for i, nr in enumerate(new_rows):
+        cursor.execute(
+            "INSERT INTO oee_run_processes (oee_entry_id, job_card_no, "
+            "job_card_item_id, process_day_id, process_name, route_sequence, "
+            "is_start_process, is_end_process) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            (entry_id, jc, item_id, nr["pday_id"], nr["name"], nr["seq"],
+             1 if i == 0 else 0, 1 if i == len(new_rows) - 1 else 0),
+        )
     return True, None

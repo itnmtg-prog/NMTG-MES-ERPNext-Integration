@@ -7,12 +7,54 @@ Demo 2 ============================================================ #}
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{% block title %}JMS{% endblock %}</title>
     {% block favicon %}
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="{{ url_for('static', filename='img/nmtg_logo_color_back.svg') }}"
-    />
-    {% endblock %}
+<link id="jms-page-favicon" rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/nmtg_logo_color_back.svg') }}" />
+<script>
+(function () {
+  'use strict';
+  const pageIcons = {"page1":"/static/icons/jms_page1.svg","page2":"/static/icons/jms_page2.svg","page3":"/static/icons/jms_page3.svg","page4":"/static/icons/jms_page4.svg","page5":"/static/icons/jms_page5.svg","cnc_intake":"/static/icons/jms_cnc_intake.svg","cutting_plan":"/static/icons/cutting_plan_favicon.svg","department_planning":"/static/icons/jms_department_planning.svg","subcontracting_planning":"/static/icons/jms_subcontracting_planning.svg","raw_material_shortage":"/static/icons/jms_raw_material_shortage.svg","oee_dashboard":"/static/icons/jms_oee_dashboard.svg","oee_machine_summary":"/static/icons/jms_oee_machine_summary.svg","oee_loss_settlement":"/static/icons/jms_oee_loss_settlement.svg","attendance":"/static/icons/jms_attendance.svg","attendance_dashboard":"/static/icons/jms_attendance_dashboard.svg","dispatch_tracker":"/static/icons/jms_dispatch_tracker.svg","dispatch_planning":"/static/icons/jms_dispatch_planning.svg","user_management":"/static/icons/jms_user_management.svg","login_activity":"/static/icons/jms_login_activity.svg","admin_dashboard":"/static/icons/jms_admin_dashboard.svg","supervisor_dashboard":"/static/icons/jms_supervisor_dashboard.svg","operator_dashboard":"/static/icons/jms_operator_dashboard.svg","bom_summary":"/static/icons/jms_bom_summary.svg","oee_tool_list":"/static/icons/jms_oee_tool_list.svg","jc_review":"/static/icons/jms_jc_review.svg","page_rights":"/static/icons/jms_page_rights.svg","advance_so_allocation":"/static/icons/jms_advance_so_allocation.svg"};
+  const activeKey = {{ active_page | default('', true) | tojson }};
+  const title = (document.title || '').toLowerCase();
+  const path = window.location.pathname.toLowerCase();
+
+  // For templates lacking active_page, use their browser title or route.
+  const titleRules = [
+    [/attendance dashboard/, 'attendance_dashboard'],
+    [/attendance/, 'attendance'],
+    [/advance.*so allocation/, 'advance_so_allocation'],
+    [/what to plan|cnc intake/, 'cnc_intake'],
+    [/cutting plan/, 'cutting_plan'],
+    [/department planning/, 'department_planning'],
+    [/subcontracting/, 'subcontracting_planning'],
+    [/raw material/, 'raw_material_shortage'],
+    [/dispatch planning/, 'dispatch_planning'],
+    [/dispatch tracker/, 'dispatch_tracker'],
+    [/oee loss|loss settlement/, 'oee_loss_settlement'],
+    [/oee dashboard/, 'oee_dashboard'],
+    [/oee summary|machine oee/, 'oee_machine_summary'],
+    [/tool list/, 'oee_tool_list'],
+    [/process master/, 'page2'],
+    [/traceability/, 'page3'],
+    [/analytics/, 'page4'],
+    [/data view/, 'page5'],
+    [/bom summary/, 'bom_summary'],
+    [/job card|\bppc\b/, 'page1'],
+    [/user management/, 'user_management'],
+    [/login activity/, 'login_activity'],
+    [/admin dashboard/, 'admin_dashboard'],
+    [/supervisor dashboard/, 'supervisor_dashboard'],
+    [/operator dashboard/, 'operator_dashboard'],
+    [/page rights/, 'page_rights'],
+    [/upload review/, 'jc_review']
+  ];
+  const match = titleRules.find(([pattern]) => pattern.test(title));
+  let page = pageIcons[activeKey] ? activeKey : (match ? match[1] : '');
+  if (!page && /\/attendance-dashboard(?:\/|$)/.test(path)) page = 'attendance_dashboard';
+  if (!page && /\/attendance(?:\/|$)/.test(path)) page = 'attendance';
+  const favicon = document.getElementById('jms-page-favicon');
+  if (favicon && pageIcons[page]) favicon.href = pageIcons[page];
+})();
+</script>
+{% endblock %}
     <link
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
@@ -607,6 +649,7 @@ Demo 2 ============================================================ #}
       {% if (pg.active_key and active_page == pg.active_key) or (request.path in pg.active_paths) %}
         {% set vis.active = true %}
       {% endif %}
+      {% if active_page == 'cnc_intake' and (pg.endpoint in ['pages.index','pages.page1_vue'] or pg.url in ['/page1','/page1-vue']) %}{% set vis.active = true %}{% endif %}
     {% endif %}
   {% endfor %}
   {% if vis.n %}
@@ -626,6 +669,16 @@ Demo 2 ============================================================ #}
           <span class="sidebar-icon"><i class="fa {{ pg.icon }}" aria-hidden="true"></i></span>
           <span class="sidebar-text">{{ pg.label }}</span>
         </a>
+        {# CNC_INTAKE_UI_SIDEBAR_V1 #}
+        {% if (pg.endpoint in ['pages.index','pages.page1_vue'] or pg.url in ['/page1','/page1-vue']) and session.get('role') in ['admin','supervisor','plant_head'] %}
+        <a href="{{ url_for('cnc_intake.planning_page') }}"
+           class="sidebar-link {{ 'active' if active_page == 'cnc_intake' else '' }}"
+           title="CNC / VMC Planning">
+          <span class="sidebar-icon"><i class="fa fa-cogs" aria-hidden="true"></i></span>
+          <span class="sidebar-text">CNC / VMC Planning</span>
+        </a>
+        {% endif %}
+
         {% endif %}
       {% endfor %}
     </div>
@@ -1038,6 +1091,11 @@ body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-link.activ
         </div>
     </div>
 </aside>
+
+{# OEE_ADMIN_SIDEBAR_NAV_V2 - Admin only; no change for Zone logins #}
+{% if (session.get('role') or '')|lower == 'admin' %}
+<script defer src="{{ url_for('static', filename='js/oee_admin_nav_v2.js') }}"></script>
+{% endif %}
 </body>
 </html>
 

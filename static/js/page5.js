@@ -2056,6 +2056,7 @@ function exportPSExcel() {
     "Rough Turning",
     "Heat Treatment",
     "CNC Machining",
+    "Finish Operation",
     "Conventional Machining",
     "Other Outside Process",
     "Quality Check",

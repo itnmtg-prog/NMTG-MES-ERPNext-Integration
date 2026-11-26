@@ -49,4 +49,63 @@
 {% block extra_scripts %}
 {{ super() }}
 <script type="module" src="{{ vue_js }}"></script>
+{% if (session.get('role') or '')|lower|trim != 'admin' %}
+<!-- DISPATCH_SO_RATE_ADMIN_ONLY_V1 -->
+<script>
+(function () {
+  'use strict';
+
+  function hideRateColumn() {
+    const root = document.getElementById('app');
+    if (!root) return;
+
+    root.querySelectorAll('table').forEach(table => {
+      const headerRow = table.tHead?.rows[0];
+      if (!headerRow) return;
+
+      const headers = Array.from(headerRow.cells);
+      const index = headers.findIndex(h =>
+        h.textContent.replace(/\s+/g, ' ').trim().toLowerCase() === 'so rate'
+      );
+
+      if (index < 0) return;
+
+      headers[index].style.display = 'none';
+
+      Array.from(table.tBodies).forEach(body => {
+        Array.from(body.rows).forEach(row => {
+          if (row.cells.length === headers.length) {
+            row.cells[index].style.display = 'none';
+          }
+        });
+      });
+    });
+
+    root.querySelectorAll('.columns-menu label').forEach(label => {
+      if (label.textContent.trim() === 'SO Rate') {
+        label.style.display = 'none';
+      }
+    });
+  }
+
+  const root = document.getElementById('app');
+  if (!root) return;
+
+  let scheduled = false;
+
+  const observer = new MutationObserver(() => {
+    if (scheduled) return;
+    scheduled = true;
+
+    requestAnimationFrame(() => {
+      scheduled = false;
+      hideRateColumn();
+    });
+  });
+
+  observer.observe(root, { childList: true, subtree: true });
+  hideRateColumn();
+})();
+</script>
+{% endif %}
 {% endblock %}

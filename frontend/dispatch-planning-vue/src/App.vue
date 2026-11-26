@@ -11,13 +11,474 @@ import InputText from 'primevue/inputtext';
 import Tag from 'primevue/tag';
 import Select from 'primevue/select';
 import DepartmentWorkspace from './components/DepartmentWorkspace.vue';
+import DispatchSoBatchAllocator from './components/DispatchSoBatchAllocator.vue';
+import UnallocatedSalesOrders from './components/UnallocatedSalesOrders.vue'; // NMTG_UNALLOCATED_SO_TAB_UI_V1 // NMTG_SO_BATCH_UI_V1
+import DispatchSoTwoFileUpload from './components/DispatchSoTwoFileUpload.vue';
 import FGDepartmentJourney from './components/FGDepartmentJourney.vue';
 import './fg-journey-polish.css';
+import './dispatch-so-wo-ui-polish.css'; // NMTG_DISPATCH_SO_WO_UI_POLISH_V3
 const tab = ref('production');
+const unallocatedTabOpen = ref(false);
 const period = ref('daily');
 const selectedDate = ref(new Date().toLocaleDateString('en-CA'));
 const search = ref('');
 const rows = ref([]);
+// NMTG_ADV_SO_ALLOC_V1: WO SO reservations split only planning rows.
+const soAllocationEditable = ref(false);
+const soAllocationDialog = ref(null);
+const soBatchTarget = ref(null);
+
+async function onSoBatchSaved(result) {
+  soBatchTarget.value = null;
+  await load();
+  const count = Number(result.count || 0);
+  const qty = (result.assignments || []).reduce(
+    (sum, a) => sum + Number(a.allocated_qty || 0), 0
+  );
+  notice.value = count + ' WO/SO allocations saved successfully. Total: ' + qty + ' Nos.';
+}
+// NMTG_UNALLOCATED_NATIVE_TOAST_V1
+async function onUnallocatedWoSaved(result) {
+  await load();
+
+  const count = Number(result.count || 0);
+  const qty = Number(result.qty || 0);
+
+  notice.value =
+    count + ' WO/SO allocations saved successfully. Total: ' +
+    qty + ' Nos.';
+}
+
+const soAllocationNo = ref('');
+const soAllocationQty = ref('');
+// NMTG_ADVANCE_PERIOD_V6: Delivery date belongs to the assigned SO portion.
+const soAllocationDate = ref('');
+
+// NMTG_SO_CALENDAR_V6_2_FIX
+const soAllocationCalendarValue = computed({
+  get() {
+    const raw = String(soAllocationDate.value || '').slice(0, 10);
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    if (!match) return null;
+
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const result = new Date(y, m - 1, d);
+
+    if (result.getFullYear() !== y ||
+        result.getMonth() !== m - 1 ||
+        result.getDate() !== d) return null;
+
+    return result;
+  },
+  set(date) {
+    if (!(date instanceof Date) || isNaN(date.getTime())) {
+      soAllocationDate.value = '';
+      return;
+    }
+
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+
+    soAllocationDate.value = `${y}-${m}-${d}`;
+  }
+});
+// NMTG_SO_MODAL_INTERACTION_FIX_V6_1: browser date-picker trigger.
+const soAllocationDateInput = ref(null);
+function openSoAllocationCalendar() {
+  const input = soAllocationDateInput.value;
+  if (!input) return;
+  try {
+    if (typeof input.showPicker === 'function') {
+      input.showPicker();
+      return;
+    }
+  } catch (_) {
+    // Fallback for browsers that do not expose showPicker().
+  }
+  input.focus();
+  input.click();
+}
+// NMTG_ADV_SO_CUSTOMER_V2: Searchable customer dropdown (existing Job Cards).
+const soCustomerName = ref('');
+const soCustomerOptions = ref([]);
+const soCustomerLoading = ref(false);
+const soCustomerError = ref('');
+let soCustomerRequestId = 0;
+let soCustomerTimer = null;
+async function loadSoCustomers(q = '') {
+  const id = ++soCustomerRequestId;
+  soCustomerLoading.value = true;
+  soCustomerError.value = '';
+  try {
+    const response = await fetch(
+      '/api/dispatch-planning/so-allocation-customers?q=' + encodeURIComponent(q),
+      { credentials: 'same-origin', cache: 'no-store' }
+    );
+    const data = await response.json();
+    if (!response.ok || !data.success) throw Error(data.error || 'Customers could not be loaded');
+    if (id !== soCustomerRequestId) return;
+    soCustomerOptions.value = Array.isArray(data.data) ? data.data : [];
+  } catch (e) {
+    if (id !== soCustomerRequestId) return;
+    soCustomerError.value = e.message;
+  } finally {
+    if (id === soCustomerRequestId) soCustomerLoading.value = false;
+  }
+}
+function filterSoCustomers(event) {
+  if (soCustomerTimer) clearTimeout(soCustomerTimer);
+  const q = String(event?.value || '').trim();
+  soCustomerTimer = setTimeout(() => loadSoCustomers(q), 200);
+}
+// NMTG_SO_SOURCE_MATCH_V1 -- Excel-backed exact FG model+size matches.
+const soSourceRows = ref([]);
+const soSourceSelected = ref('');
+// NMTG_DISPATCH_SO_WO_SUGGESTION_UI_V1 -- read-only suggestions; assignment is user confirmed.
+const soWoSuggestions = ref([]);
+const soWoSelected = ref('');
+const soWoRemaining = ref(null);
+const soWoBusy = ref(false);
+const soWoError = ref('');
+let soWoRequestId = 0;
+const selectedSoWo = computed(() => soWoSuggestions.value.find(
+  w => String(w.fg_item_id) === String(soWoSelected.value)
+) || null);
+const soEffectiveMaxQty = computed(() => {
+  const source = soSourceRows.value.find(x => String(x.id) === String(soSourceSelected.value));
+  if (!source || !selectedSoWo.value) return 0;
+  return Math.max(0, Math.min(
+    Number(source.available_qty || 0),
+    Number(soWoRemaining.value ?? 0),
+    Number(selectedSoWo.value.wo_available_qty || 0)
+  ));
+});
+function clearSoWoSuggestions() {
+  soWoRequestId++;
+  soWoSuggestions.value = [];
+  soWoSelected.value = '';
+  soWoRemaining.value = null;
+  soWoBusy.value = false;
+  soWoError.value = '';
+}
+async function loadSoWoSuggestions(itemId, lineId) {
+  const requestId = ++soWoRequestId;
+  soWoSuggestions.value = [];
+  soWoSelected.value = '';
+  soWoRemaining.value = null;
+  soWoError.value = '';
+  soWoBusy.value = true;
+  try {
+    const params = new URLSearchParams({ item_id: String(itemId), source_line_id: String(lineId) });
+    const response = await fetch('/api/dispatch-planning/so-source/suggest-wos?' + params, {
+      credentials: 'same-origin', cache: 'no-store'
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw Error(data.error || 'Could not load eligible WOs');
+    if (requestId !== soWoRequestId) return;
+    soWoSuggestions.value = Array.isArray(data.suggested_wos) ? data.suggested_wos : [];
+    soWoRemaining.value = Number(data.so_remaining_qty || 0);
+    // The WO from whose Advance Plan row the modal opened is the initial choice,
+    // but the operator must still press Assign SO to create an allocation.
+    const current = soWoSuggestions.value.find(w => String(w.fg_item_id) === String(itemId));
+    if (current) soWoSelected.value = String(current.fg_item_id);
+
+    if (!soWoSuggestions.value.length) {
+      soWoError.value = 'No eligible WO is currently available for this SO line.';
+    }
+    soAllocationQty.value = selectedSoWo.value
+      ? String(Math.min(Number(soAllocationQty.value || soEffectiveMaxQty.value), soEffectiveMaxQty.value))
+      : '';
+  } catch (error) {
+    if (requestId !== soWoRequestId) return;
+    soWoError.value = error.message || 'WO suggestions failed';
+  } finally {
+    if (requestId === soWoRequestId) soWoBusy.value = false;
+  }
+}
+function selectSuggestedWo(wo) {
+  soWoSelected.value = String(wo.fg_item_id);
+  soWoError.value = '';
+  soAllocationQty.value = String(Math.min(
+    Number(soWoRemaining.value || 0), Number(wo.wo_available_qty || 0)
+  ));
+  soAllocationError.value = '';
+}
+const soSourceBusy = ref(false);
+const soSourceUploadBusy = ref(false);
+const soSourceError = ref('');
+const soSourceInfo = ref('');
+const soSourceContext = ref('');
+// Modal UI: only filters the already approved SO source options.
+const soSourceSearch = ref('');
+const soSourceFilteredRows = computed(() => {
+  const query = soSourceSearch.value.toLowerCase().trim();
+  if (!query) return soSourceRows.value;
+  return soSourceRows.value.filter(row =>
+    (String(row.so_no || '') + ' ' + String(row.customer_name || '')).toLowerCase().includes(query)
+  );
+});
+watch(soAllocationDialog, () => { soSourceSearch.value = ''; });
+let soSourceRequestId = 0;
+
+async function loadSoSourceMatches(itemId) {
+  const requestId = ++soSourceRequestId;
+  soSourceBusy.value = true;
+  soSourceError.value = '';
+  try {
+    const response = await fetch(
+      '/api/dispatch-planning/so-source/matches?item_id=' + encodeURIComponent(itemId),
+      { credentials: 'same-origin', cache: 'no-store' }
+    );
+    const data = await response.json();
+    if (!response.ok || !data.success) throw Error(data.error || 'Could not find matching SOs');
+    if (requestId !== soSourceRequestId) return;
+    soSourceRows.value = Array.isArray(data.options) ? data.options : [];
+    soSourceContext.value = String(data.item_code || '') + ' / ' + String(data.model || '') + ' / ' + String(data.size || '');
+    soSourceInfo.value = data.batch_id
+      ? soSourceRows.value.length + ' matching SO lines in ' + data.source_name + '.'
+      : 'Upload the Sales Order Due with rate.xlsx file to enable SO suggestions.';
+  } catch (error) {
+    if (requestId !== soSourceRequestId) return;
+    soSourceError.value = error.message || 'Could not load Sales Orders';
+  } finally {
+    if (requestId === soSourceRequestId) soSourceBusy.value = false;
+  }
+}
+
+async function uploadSoSourceExcel(event) {
+  const file = event?.target?.files?.[0];
+  if (!file || soSourceUploadBusy.value || !soAllocationDialog.value) return;
+  soSourceUploadBusy.value = true;
+  soSourceError.value = '';
+  try {
+    const body = new FormData();
+    body.append('file', file);
+    const response = await fetch('/api/dispatch-planning/so-source/upload', {
+      method: 'POST', credentials: 'same-origin', body
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw Error(result.error || 'Could not upload SO Excel');
+    soSourceInfo.value = result.count + ' SO lines saved. ' + result.matchable + ' have model, size, due qty and DD.';
+    await loadSoSourceMatches(soAllocationDialog.value.item_id);
+  } catch (error) {
+    soSourceError.value = error.message || 'Could not upload SO Excel';
+  } finally {
+    soSourceUploadBusy.value = false;
+    if (event?.target) event.target.value = '';
+  }
+}
+
+function chooseSoSourceLine() {
+  clearSoWoSuggestions();
+  const line = soSourceRows.value.find(x => String(x.id) === String(soSourceSelected.value));
+  if (!line || !soAllocationDialog.value) return;
+  loadSoWoSuggestions(soAllocationDialog.value.item_id, line.id);
+  soAllocationNo.value = String(line.so_no);
+  soAllocationQty.value = String(Math.min(Number(line.available_qty || 0), soAllocationMaxQty.value));
+  soCustomerName.value = String(line.customer_name);
+  soCustomerOptions.value = [String(line.customer_name)];
+  soAllocationDate.value = String(line.delivery_date || '').slice(0, 10);
+  soAllocationError.value = '';
+}
+
+const soAllocationBusy = ref(false);
+const soAllocationError = ref('');
+
+function expandSoPlanningRows(source) {
+  return source.flatMap(base => {
+    const allocations = base.so_allocations || [];
+    if (!allocations.length) {
+      return [{
+        ...base,
+        allocation_qty: base.calculated_fg_qty,
+        allocation_split: false,
+        view_key: String(base.item_id) + ':base'
+      }];
+    }
+    const shared = { ...base, allocation_split: true };
+    const result = allocations.map(a => ({
+      ...shared,
+      view_key: String(base.item_id) + ':so:' + a.id,
+      so_no: a.so_no,
+      customer_name: a.customer_name || '',
+      unit_rate: a.unit_rate ?? null,
+      delivery_date: a.delivery_date || null,
+      allocation_date: a.delivery_date || null,
+      allocation_kind: 'SO Assigned',
+      allocation_id: a.id,
+      allocation_qty: a.qty,
+      calculated_fg_qty: a.qty
+    }));
+    if (base.allocation_available > 0) {
+      result.push({
+        ...shared,
+        view_key: String(base.item_id) + ':advance',
+        so_no: '',
+        allocation_kind: 'Advance Plan',
+        allocation_id: null,
+        allocation_qty: base.allocation_available,
+        calculated_fg_qty: base.allocation_available
+      });
+    }
+    return result;
+  });
+}
+
+function openSoAllocation(row) {
+  if (!soAllocationEditable.value ||
+      row.allocation_kind !== 'Advance Plan' ||
+      Number(row.allocation_qty) <= 0) return;
+
+  soBatchTarget.value = { ...row };
+}
+// NMTG_ADV_SO_EDIT_V3: Edit the saved SO, customer and qty in the same modal.
+const soAllocationIsEdit = computed(() => !!soAllocationDialog.value?.allocation_id);
+const soAllocationMaxQty = computed(() => {
+  const row = soAllocationDialog.value;
+  if (!row) return 0;
+  return Number(row.allocation_qty || 0) +
+    (row.allocation_id ? Number(row.allocation_available || 0) : 0);
+});
+function openEditSoAllocation(row) {
+  if (!soAllocationEditable.value || !row.allocation_id || soAllocationBusy.value) return;
+  soAllocationDialog.value = row;
+  soSourceSelected.value = '';
+  clearSoWoSuggestions();
+  soSourceRows.value = [];
+  soAllocationNo.value = String(row.so_no || '');
+  soAllocationQty.value = String(row.allocation_qty ?? '');
+  soAllocationDate.value = String(row.allocation_date || '').slice(0, 10);
+  soCustomerName.value = String(row.customer_name || '');
+  soCustomerOptions.value = soCustomerName.value ? [soCustomerName.value] : [];
+  soCustomerError.value = '';
+  soAllocationError.value = '';
+  if (soCustomerTimer) clearTimeout(soCustomerTimer);
+  loadSoCustomers(soCustomerName.value);
+}
+function closeSoAllocation() {
+  if (!soAllocationBusy.value) {
+    if (soCustomerTimer) clearTimeout(soCustomerTimer);
+    soCustomerRequestId++;
+    soSourceRequestId++;
+    clearSoWoSuggestions();
+    soSourceSelected.value = '';
+    soAllocationDialog.value = null;
+  }
+}
+async function saveSoAllocation() {
+  const row = soAllocationDialog.value;
+  if (!row || soAllocationBusy.value) return;
+  const qty = Number(soAllocationQty.value);
+  const no = String(soAllocationNo.value || '').trim();
+  const customerName = String(soCustomerName.value || '').trim();
+  const editing = soAllocationIsEdit.value;
+  const maxQty = (!editing && soSourceSelected.value) ? soEffectiveMaxQty.value : soAllocationMaxQty.value;
+  if (!no || no.length > 64 || !Number.isSafeInteger(qty) || qty < 1 || qty > maxQty) {
+    soAllocationError.value = 'Enter an SO number and a whole quantity within the available WO capacity.';
+    return;
+  }
+  if (!customerName) {
+    soAllocationError.value = 'Select a customer name from the dropdown.';
+    return;
+  }
+  const deliveryDate = String(soAllocationDate.value || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) {
+    soAllocationError.value = 'Select the SO delivery date for Daily / Weekly / Monthly planning.';
+    return;
+  }
+  if (!editing && soSourceRows.value.length && !soSourceSelected.value) {
+    soAllocationError.value = 'Select a matching SO from the uploaded Excel file.';
+    return;
+  }
+  if (soSourceSelected.value) {
+    if (soWoBusy.value || soWoError.value || !selectedSoWo.value) {
+      soAllocationError.value = 'Choose a verified eligible WO. Reload SO matches if suggestions failed.';
+      return;
+    }
+    const line = soSourceRows.value.find(x => String(x.id) === String(soSourceSelected.value));
+    // NMTG_MULTI_SO_ALLOC_V1: Allocate the selected WO.
+    const chosenWo = selectedSoWo.value;
+    if (!chosenWo) {
+      soAllocationError.value = 'Select an eligible Work Order first.';
+      return;
+    }
+    if (!line || editing || qty > Number(line.available_qty)) {
+      soAllocationError.value = 'Invalid or insufficient source SO quantity; reload the matches.';
+      return;
+    }
+    soAllocationBusy.value = true;
+    soAllocationError.value = '';
+    try {
+      const response = await fetch('/api/dispatch-planning/so-source/assign', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item_id: Number(chosenWo.fg_item_id), source_line_id: Number(line.id), qty })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw Error(result.error || 'SO allocation failed');
+      const assignedWoNo = String(selectedSoWo.value?.work_order_no || '');
+      soAllocationDialog.value = null;
+      await load();
+      notice.value = 'SO ' + result.so_no + ' / ' + result.customer_name + ': ' + qty
+        + ' Nos. assigned to WO ' + assignedWoNo + '; '
+        + result.remaining_qty + ' Nos. remain in Advance Plan.';
+    } catch (error) {
+      soAllocationError.value = error.message || 'Could not assign SO';
+    } finally {
+      soAllocationBusy.value = false;
+    }
+    return;
+  }
+  soAllocationBusy.value = true;
+  soAllocationError.value = '';
+  try {
+    const payload = {
+      item_id: row.item_id, so_no: no, customer_name: customerName,
+      qty, delivery_date: deliveryDate
+    };
+    if (editing) {
+      payload.expected_so_no = row.so_no;
+      payload.expected_customer_name = row.customer_name || '';
+      payload.expected_qty = row.allocation_qty;
+      payload.expected_delivery_date = row.allocation_date || '';
+    }
+    const url = '/api/dispatch-planning/so-allocations' +
+      (editing ? '/' + row.allocation_id : '');
+    const resp = await fetch(url, {
+      method: editing ? 'PUT' : 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.success) throw Error(data.error || 'SO allocation could not be saved');
+    soAllocationDialog.value = null;
+    await load();
+    notice.value = 'SO ' + no + ' / ' + customerName + ': ' + qty
+      + ' Nos. ' + (editing ? 'updated' : 'assigned') + ' for WO ' + row.work_order_no
+      + ' (delivery ' + formatDispatchDate(deliveryDate) + '); '
+      + data.remaining_qty + ' Nos. remain advance planned.';
+  } catch (e) { soAllocationError.value = e.message; }
+  finally { soAllocationBusy.value = false; }
+}
+async function removeSoAllocation(row) {
+  if (!soAllocationEditable.value || !row.allocation_id || soAllocationBusy.value) return;
+  if (!window.confirm('Remove SO ' + row.so_no + ' allocation of ' + row.allocation_qty
+    + ' Nos. from WO ' + row.work_order_no + '?')) return;
+  soAllocationBusy.value = true;
+  try {
+    const resp = await fetch('/api/dispatch-planning/so-allocations/' + row.allocation_id, {
+      method: 'DELETE', credentials: 'same-origin'
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.success) throw Error(data.error || 'Could not remove allocation');
+    await load();
+    notice.value = data.returned_qty + ' Nos. returned to advance plan.';
+  } catch(e) { error.value = e.message; }
+  finally { soAllocationBusy.value = false; }
+}
 const loading = ref(false);
 const error = ref('');
 const notice = ref('');
@@ -53,6 +514,14 @@ const journeySearchOpen = ref(false);
 const journeySearchActiveIndex = ref(-1);
 let journeySearchSequence = 0;
 let journeySearchTimer = null;
+// NMTG_SEARCH_SCOPE_V1
+const journeyScope = ref('all');
+function setJourneyScope(v) {
+  journeyScope.value = v;
+  if (String(journeySearch.value || '').trim().length >= 2) {
+    searchFgJourney();
+  }
+}
 
 async function searchFgJourney() {
   const query = String(journeySearch.value || '').trim();
@@ -70,7 +539,7 @@ async function searchFgJourney() {
   journeySearchOpen.value = true;
 
   try {
-    const params = new URLSearchParams({ q: query });
+    const params = new URLSearchParams({ q: query, scope: journeyScope.value });
 
     const response = await fetch(
       '/api/dispatch-planning/fg-search?' + params,
@@ -863,23 +1332,91 @@ const STAGE_QTY_KEYS = {
   store_note: 'store'
 };
 
+// NMTG_SO_SCOPED_STAGE_QTY_V1
 function stageQtyFor(row, key) {
   const stage = STAGE_QTY_KEYS[key];
   if (!stage) return null;
-  const block = row && row.stage_qty ? row.stage_qty[stage] : null;
-  if (!block) return null;
-  const actual = block.actual;
-  const total = block.total;
-  if (actual === null || actual === undefined) return null;
-  if (total === null || total === undefined) return null;
+
+  const block = row?.stage_qty?.[stage];
+  if (!block || block.actual == null || block.total == null) {
+    return null;
+  }
+
+  const woDone = Number(block.actual);
+  const woTotal = Number(block.total);
+
+  if (!Number.isFinite(woDone) || !Number.isFinite(woTotal)) {
+    return null;
+  }
+
+  const originalResult = {
+    done: woDone,
+    remaining: Math.max(0, woTotal - woDone),
+    total: woTotal,
+    woDone,
+    woTotal,
+    allocationScoped: false
+  };
+
+  if (!row.allocation_split) return originalResult;
+
+  const kind = row.allocation_kind;
+  if (kind !== 'SO Assigned' && kind !== 'Advance Plan') {
+    return originalResult;
+  }
+
+  const allocations = Array.isArray(row.so_allocations)
+    ? row.so_allocations
+    : [];
+
+  let usedBefore = 0;
+
+  if (kind === 'SO Assigned') {
+    const index = allocations.findIndex(
+      a => String(a.id) === String(row.allocation_id)
+    );
+
+    if (index < 0) return null;
+
+    usedBefore = allocations.slice(0, index).reduce(
+      (sum, a) => sum + Number(a.qty || 0), 0
+    );
+  } else {
+    usedBefore = allocations.reduce(
+      (sum, a) => sum + Number(a.qty || 0), 0
+    );
+  }
+
+  const portion = Number(row.allocation_qty);
+
+  if (!Number.isSafeInteger(portion) || portion <= 0) {
+    return null;
+  }
+
+  const availableDone = Math.max(
+    0, Math.min(woDone, woTotal) - usedBefore
+  );
+
+  const done = Math.min(portion, availableDone);
+
   return {
-    done: Number(actual),
-    remaining: Math.max(0, Number(total) - Number(actual)),
-    total: Number(total)
+    done,
+    remaining: Math.max(0, portion - done),
+    total: portion,
+    woDone,
+    woTotal,
+    allocationScoped: true
   };
 }
 
 // Stages whose status is the quantity itself, no dropdown.
+// NMTG_STORE_LOCKS_PREVIOUS_V1
+function storeLocked(row, key) {
+  const before = ['ppc_note', 'quality_note', 'assembly_note', 'packaging_note'];
+  if (!before.includes(key)) return false;
+  return String(approvalStatus(row, 'store_note') || '').trim() === 'Approved';
+}
+
 function qtyOnlyStage(key) {
   return (
     key === 'ppc_note' || key === 'quality_note'
@@ -1251,8 +1788,12 @@ function latestDepartmentUpdate(row) {
 
 const visibleCols = ref(false);
 const columns = [
-  ['sr','No.',55], ['so_no','SO No.',140], ['work_order_no','WO No.',145],
-  ['customer_name','Customer Name',260], ['assembly_name','Assembly Name',330],
+  ['sr','No.',55], ['so_no','SO No.',175], ['work_order_no','WO No.',145],
+  // NMTG_DISPATCH_FG_ITEM_CODE_V1
+  ['parent_code','FG Item Code',170],
+  ['allocation_kind','SO Allocation',155],
+  ['customer_name','Customer Name',260],
+  ['so_amount','SO Amount',155], ['assembly_name','Assembly Name',330],
   ['product_size', 'Size', 175],
   ['calculated_fg_qty','Planned FG Qty',150], ['delivery_date','Delivery Date',145],
   ['plan_type','Plan Type',155],
@@ -1260,16 +1801,184 @@ const columns = [
   ['production_date','Production Date',175],
   ['ppc_note','SFG Production',225], ['quality_note','Quality',225],
   ['assembly_note','Assembly',225], ['packaging_note','Packaging',225],
-  ['store_note','Store',225], ['sales_status','Sales',180],
+  ['store_note','Store',225], ['sales_status','Billing',180],
   ['dispatch_note','Dispatch',225], ['last_updated','Last Updated',420]
 ];
 const hidden = ref([]);
 const periodColumns = computed(() =>
   columns.filter(c => c[0] !== 'store_note' || period.value !== 'monthly')
 );
-const activeColumns = computed(() =>
-  periodColumns.value.filter(c => !hidden.value.includes(c[0]))
-);
+// NMTG_COL_ORDER_RESIZE_V1
+const colOrder = ref([]);
+const colWidths = ref({});
+// NMTG_DP_FREEZE_FILTERED_RATE_V2
+const frozenColumnCount = ref(0);
+
+// NMTG_DISPATCH_INDIVIDUAL_COLUMN_LOCK_V3
+const pinnedColumnKeys = ref([]);
+
+try {
+  const savedPins = JSON.parse(
+    localStorage.getItem('nmtg_dp_pinned_columns_v3') || '[]'
+  );
+
+  if (Array.isArray(savedPins)) {
+    pinnedColumnKeys.value = savedPins.filter(
+      key => typeof key === 'string'
+    );
+  }
+} catch (_) {}
+
+function togglePinnedColumn(key) {
+  const pins = pinnedColumnKeys.value;
+
+  pinnedColumnKeys.value = pins.includes(key)
+    ? pins.filter(k => k !== key)
+    : [...pins, key];
+
+  try {
+    localStorage.setItem(
+      'nmtg_dp_pinned_columns_v3',
+      JSON.stringify(pinnedColumnKeys.value)
+    );
+  } catch (_) {}
+}
+
+try {
+  const saved = Number(localStorage.getItem('nmtg_dp_frozen_count_v2') || 0);
+  if (Number.isInteger(saved) && saved >= 0) {
+    frozenColumnCount.value = saved;
+  }
+} catch (_) {}
+
+function saveFrozenColumns() {
+  try {
+    localStorage.setItem(
+      'nmtg_dp_frozen_count_v2',
+      String(frozenColumnCount.value)
+    );
+  } catch (_) {}
+}
+try {
+  const savedOrder = JSON.parse(
+    localStorage.getItem('nmtg_dp_col_order') || '[]'
+  );
+  if (Array.isArray(savedOrder)) {
+    colOrder.value = savedOrder;
+    if (colOrder.value.length &&
+        !colOrder.value.includes('parent_code')) {
+      const woIndex = colOrder.value.indexOf('work_order_no');
+      if (woIndex >= 0) {
+        colOrder.value.splice(woIndex + 1, 0, 'parent_code');
+      }
+    }
+  }
+  const savedWidth = JSON.parse(
+    localStorage.getItem('nmtg_dp_col_width') || '{}'
+  );
+  if (savedWidth && typeof savedWidth === 'object') {
+    colWidths.value = savedWidth;
+  }
+} catch (e) { /* storage unavailable */ }
+function persistColumnPrefs() {
+  try {
+    localStorage.setItem(
+      'nmtg_dp_col_order', JSON.stringify(colOrder.value)
+    );
+    localStorage.setItem(
+      'nmtg_dp_col_width', JSON.stringify(colWidths.value)
+    );
+  } catch (e) { /* storage unavailable */ }
+}
+const unpinnedOrderedColumns = computed(() => {
+  const cols = periodColumns.value.filter(
+    c => !hidden.value.includes(c[0]) &&
+      (c[0] !== 'so_amount' || workspaceAdminPreview.value)
+  );
+  if (!colOrder.value.length) return cols;
+  const rank = key => {
+    const i = colOrder.value.indexOf(key);
+    return i === -1 ? 9999 : i;
+  };
+  return [...cols].sort((a, b) => rank(a[0]) - rank(b[0]));
+});
+const activeColumns = computed(() => {
+  const pinned = new Set(pinnedColumnKeys.value);
+
+  return [...unpinnedOrderedColumns.value].sort(
+    (a, b) =>
+      Number(pinned.has(b[0])) -
+      Number(pinned.has(a[0]))
+  );
+});
+function colWidth(key, fallback) {
+  const w = Number(colWidths.value[key] || 0);
+  return (w > 40 ? w : (Number(fallback) || 120)) + 'px';
+}
+function isFrozenColumn(key) {
+  return pinnedColumnKeys.value.includes(key);
+}
+
+function frozenColumnStyle(key) {
+  if (!isFrozenColumn(key)) return {};
+
+  let left = 0;
+
+  for (const col of activeColumns.value) {
+    if (col[0] === key) break;
+
+    if (isFrozenColumn(col[0])) {
+      left += parseFloat(colWidth(col[0], col[2]));
+    }
+  }
+
+  return {
+    position: 'sticky',
+    left: left + 'px',
+    zIndex: 6
+  };
+}
+let dragColKey = '';
+function onColDragStart(key, ev) {
+  dragColKey = key;
+  if (ev.dataTransfer) {
+    ev.dataTransfer.effectAllowed = 'move';
+    try { ev.dataTransfer.setData('text/plain', key); } catch (e) {}
+  }
+}
+function onColDrop(key) {
+  if (!dragColKey || dragColKey === key) { dragColKey = ''; return; }
+  const keys = activeColumns.value.map(c => c[0]);
+  const from = keys.indexOf(dragColKey);
+  const to = keys.indexOf(key);
+  dragColKey = '';
+  if (from < 0 || to < 0) return;
+  keys.splice(to, 0, keys.splice(from, 1)[0]);
+  colOrder.value = keys;
+  persistColumnPrefs();
+}
+function startColResize(key, startWidth, ev) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const x0 = ev.clientX;
+  const base = Number(colWidths.value[key] || startWidth || 120);
+  const move = e => {
+    const next = Math.max(60, base + (e.clientX - x0));
+    colWidths.value = { ...colWidths.value, [key]: next };
+  };
+  const up = () => {
+    window.removeEventListener('mousemove', move);
+    window.removeEventListener('mouseup', up);
+    persistColumnPrefs();
+  };
+  window.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', up);
+}
+function resetColumnLayout() {
+  colOrder.value = [];
+  colWidths.value = {};
+  persistColumnPrefs();
+}
 // NMTG_DISPATCH_COMBINED_CARRY_V3
 // NMTG_EXPANDABLE_CARRY_V4
 const carryExpanded = ref(false);
@@ -1313,8 +2022,10 @@ function normalizedCarryRow(row) {
 
   return {
     ...row,
-    plan_type: carried ? 'Carry Forward' : 'Current Plan',
-    overdue_days: carried ? overdue : 0
+    plan_type: period.value === 'advance'
+      ? (!row.allocation_id ? 'Advance Plan' : 'Needs SO Delivery Date')
+      : (carried ? 'Carry Forward' : 'Current Plan'),
+    overdue_days: period.value === 'advance' ? 0 : (carried ? overdue : 0)
   };
 }
 
@@ -1335,48 +2046,134 @@ const currentTableRows = computed(() =>
 );
 
 // NMTG_CARRY_EXCLUSIVE_DD_GROUP_V5
-const displayRows = computed(() => {
-  if (!carryExpanded.value) {
-    return currentTableRows.value;
+// NMTG_DUE_HEAT_V1
+function dueHeatClass(row) {
+  if (tab.value === 'dispatched') return '';
+  if (Number(row.is_dispatched || 0) === 1) return '';
+  const d = Number(row.overdue_days || 0);
+  if (d <= 0) return '';
+  if (d <= 7) return 'nmtg-due-soft';
+  if (d <= 15) return 'nmtg-due-warn';
+  return 'nmtg-due-hot';
+}
+
+// NMTG_DISPATCH_SO_AMOUNT_DEV_V1
+function nmtgSoAmount(row) {
+  // NMTG_EXISTING_SO_AMOUNT_MATCH_V1
+  const excelAmount = row.so_source_amount;
+
+  if (excelAmount !== null &&
+      excelAmount !== undefined &&
+      String(excelAmount).trim() !== '') {
+    const amount = Number(excelAmount);
+    if (Number.isFinite(amount)) return amount;
   }
+  if (row.allocation_kind === 'Advance Plan') return null;
 
-  const result = [];
+  const rate = row.unit_rate;
+  const qty = Number(
+    row.allocation_id
+      ? row.allocation_qty
+      : row.calculated_fg_qty
+  );
 
-  const overdueRows = [...carryTableRows.value].sort((a, b) => {
-    const dateOrder = String(a.delivery_date || '')
-      .localeCompare(String(b.delivery_date || ''));
+  if (rate === null || rate === undefined ||
+      String(rate).trim() === '') return null;
 
-    if (dateOrder !== 0) return dateOrder;
+  const price = Number(rate);
 
-    return String(a.so_no || '')
-      .localeCompare(String(b.so_no || ''), undefined, {numeric:true});
+  if (!Number.isFinite(price) ||
+      !Number.isFinite(qty) ||
+      qty < 0 || price < 0) return null;
+
+  return Math.round((price * qty + Number.EPSILON) * 100) / 100;
+}
+
+function formatNmtgSoAmount(value) {
+  if (value === null || value === undefined ||
+      value === '') return '—';
+
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '—';
+
+  return '₹ ' + amount.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
   });
-
-  let previousDate = null;
-
-  for (const row of overdueRows) {
-    const deliveryDate = String(row.delivery_date || '').slice(0, 10);
-
-    if (deliveryDate !== previousDate) {
-      const groupCount = overdueRows.filter(item =>
-        String(item.delivery_date || '').slice(0, 10) === deliveryDate
-      ).length;
-
-      result.push({
-        __section: 'Delivery Date: ' + formatDispatchDate(deliveryDate)
-          + ' | ' + groupCount + ' pending records',
-        item_id: '__carry_dd_' + deliveryDate,
-        __carryDate: true
-      });
-
-      previousDate = deliveryDate;
-    }
-
-    result.push(row);
-  }
-
-  return result;
+}
+const displayRows = computed(() => {
+  const byDate = (a, b) => {
+    const d = String(a.delivery_date || '')
+      .localeCompare(String(b.delivery_date || ''));
+    if (d !== 0) return d;
+    return String(a.so_no || '')
+      .localeCompare(String(b.so_no || ''), undefined,
+        { numeric: true });
+  };
+  return [
+    ...[...currentTableRows.value].sort(byDate),
+    ...[...carryTableRows.value].sort(byDate)
+  ];
 });
+
+// NMTG_DP_FILTERED_RATE_TOTAL_V2
+const filteredRateEntries = computed(() =>
+  displayRows.value
+    .filter(r =>
+      !r.__section &&
+      r.so_amount !== null &&
+      r.so_amount !== undefined &&
+      String(r.so_amount).trim() !== ''
+    )
+    .map(r =>
+      Number(String(r.so_amount).replace(/[₹,\s]/g, ''))
+    )
+    .filter(n => Number.isFinite(n))
+);
+
+const filteredRateTotal = computed(() =>
+  filteredRateEntries.value.reduce((sum, rate) => sum + rate, 0)
+);
+
+const formattedRateTotal = computed(() =>
+  new Intl.NumberFormat('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(filteredRateTotal.value)
+);
+
+// NMTG_DP_PAGED_RENDER_V4
+// Only the visible window mounts PrimeVue status controls; the full result
+// remains in memory for header filters, sorting and Export CSV.
+const pagerSize = ref(50);
+const pagerPage = ref(1);
+const planningTableScroll = ref(null);
+const pagerPages = computed(() =>
+  Math.max(1, Math.ceil(displayRows.value.length / pagerSize.value))
+);
+const pagerActualPage = computed(() =>
+  Math.max(1, Math.min(pagerPage.value, pagerPages.value))
+);
+const pagerStart = computed(() =>
+  displayRows.value.length ? (pagerActualPage.value - 1) * pagerSize.value + 1 : 0
+);
+const pagerEnd = computed(() =>
+  Math.min(displayRows.value.length, pagerActualPage.value * pagerSize.value)
+);
+const pagedRows = computed(() =>
+  displayRows.value.slice(pagerStart.value ? pagerStart.value - 1 : 0, pagerEnd.value)
+);
+function goPager(target) {
+  const page = Math.max(1, Math.min(Number(target) || 1, pagerPages.value));
+  if (page === pagerPage.value) return;
+  pagerPage.value = page;
+  nextTick(() => {
+    if (planningTableScroll.value) planningTableScroll.value.scrollTop = 0;
+  });
+}
+watch([filters, sortField, sortAsc, tab, period, selectedDate], () => {
+  pagerPage.value = 1;
+}, { deep: true });
 
 const oldestCarryDate = computed(() => {
   const dates = carryForwardRows.value
@@ -1387,7 +2184,7 @@ const oldestCarryDate = computed(() => {
   return dates.length ? dates[0] : '';
 });
 
-const label = computed(() => tab.value === 'production' ? 'In Production' : 'Completed');
+const label = computed(() => tab.value === 'production' ? 'In Production' : (tab.value === 'dispatched' ? 'Dispatched' : 'Completed'));
 // NMTG_DISPATCH_COLUMN_DROPDOWN_FILTER_V1
 function columnFilterValue(row, key) {
   if (key === 'sr') return '';
@@ -1414,8 +2211,27 @@ function columnFilterOptions(key) {
   );
 }
 
+// NMTG_ADVANCE_PERIOD_V6: Advance shows only unreserved balances, plus
+// older SO assignments that need a delivery date before they can be planned.
+function rowInPeriod(row) {
+  if (period.value === 'advance') {
+    return row.allocation_kind === 'Advance Plan'
+      || (!!row.allocation_id && !String(row.allocation_date || '').trim());
+  }
+  if (row.allocation_kind === 'Advance Plan') return false;
+  if (!row.allocation_id) return true; // Original SO: Flask already date-filtered.
+  const due = String(row.allocation_date || '').slice(0, 10);
+  if (!due) return false;
+  if (String(search.value || '').trim()) return true; // Existing global search semantics.
+  const start = planningPeriodStart().split('-').map(Number);
+  const limit = new Date(Date.UTC(start[0], start[1] - 1, start[2]));
+  if (period.value === 'weekly') limit.setUTCDate(limit.getUTCDate() + 7);
+  else if (period.value === 'monthly') limit.setUTCMonth(limit.getUTCMonth() + 1);
+  else limit.setUTCDate(limit.getUTCDate() + 1);
+  return due < limit.toISOString().slice(0, 10); // Includes carry-forward.
+}
 const filtered = computed(() => {
-  let data = rows.value.filter(r => activeColumns.value.every(([key]) =>
+  let data = rows.value.filter(r => rowInPeriod(r) && activeColumns.value.every(([key]) =>
     !filters.value[key] ||
     (Array.isArray(filters.value[key])
       ? filters.value[key].includes(columnFilterValue(r, key))
@@ -1443,24 +2259,47 @@ const filtered = computed(() => {
 
   return data;
 });
+// NMTG_DP_PAGED_RENDER_V4_1: filtered is now initialized before this watcher.
+watch(pagerPages, maxPages => {
+  if (pagerPage.value > maxPages) pagerPage.value = maxPages;
+});
+// NMTG_DP_PAGED_RENDER_V4: prevent stale parallel browser requests.
+// NMTG_DP_REQ_REUSE_V5: identical in-flight loads share the same fetch.
+// A changed tab, period, date or search still aborts the obsolete request.
 let seq=0;
+let rowsAbortController = null;
+let rowsRequestKey = null;
 async function load() {
-  const id=++seq; loading.value=true;error.value='';notice.value='';
   const args = new URLSearchParams({tab:tab.value,period:period.value,date:selectedDate.value,search:search.value});
+  const requestKey = args.toString();
+  if (rowsAbortController && rowsRequestKey === requestKey) return;
+  const id=++seq;
+  if (rowsAbortController) rowsAbortController.abort();
+  const controller = new AbortController();
+  rowsAbortController = controller;
+  rowsRequestKey = requestKey;
+  loading.value=true;error.value='';notice.value='';
   try {
-    const resp=await fetch('/api/dispatch-planning/rows?'+args,{credentials:'same-origin'});
+    const resp=await fetch('/api/dispatch-planning/rows?'+args,{credentials:'same-origin', signal:controller.signal});
     const type=resp.headers.get('content-type')||'';
     if (!type.includes('application/json')) throw Error('API returned HTML instead of JSON (HTTP '+resp.status+'). Check Flask login/logs.');
     const json=await resp.json();
     if (!resp.ok || !json.success) throw Error(json.error||'Could not load records');
     if(id!==seq)return;
-    rows.value=(json.data||[]).map(normalizedCarryRow);
+    rows.value=expandSoPlanningRows(json.data||[]).map(normalizedCarryRow).map(r => ({ ...r, so_amount: nmtgSoAmount(r) }));
+    soAllocationEditable.value=!!json.so_allocation_editable;
     carryExpanded.value=false;
     permissions.value=json.editable||{};
     productionDateEditable.value=!!json.production_date_editable;
     if(json.truncated)notice.value='Showing first 10,000 records. Narrow your search or date.';
   } catch(e) {if(id===seq){rows.value=[];error.value=e.message;}}
-  finally{if(id===seq)loading.value=false;}
+  finally{
+    if (rowsAbortController === controller) {
+      rowsAbortController = null;
+      rowsRequestKey = null;
+    }
+    if(id===seq)loading.value=false;
+  }
 }
 // NMTG_DISPATCH_TOAST_COMPACT_V3
 // NMTG_DISPATCH_NATIVE_TOAST_FIXED_V2
@@ -2228,29 +3067,37 @@ watch(
     </div>
     <template v-else-if="!fgJourneyPreview">
    <nav class="dvv-tabs dispatch-main-tabs">
-   <button type="button" :class="{active:tab==='production'}" @click="tab='production'"><i class="pi pi-cog"></i> In Production</button>
-   <button type="button" :class="{active:tab==='completed'}" @click="tab='completed'"><i class="pi pi-check-circle"></i> Completed</button>
-  </nav>
+   <button type="button" :class="{active:!unallocatedTabOpen && tab==='production'}" @click="unallocatedTabOpen=false;tab='production'"><i class="pi pi-cog"></i> In Production</button>
+   <button type="button" :class="{active:!unallocatedTabOpen && tab==='completed'}" @click="unallocatedTabOpen=false;tab='completed'"><i class="pi pi-check-circle"></i> Completed</button><button type="button" :class="{active:tab==='dispatched'}" @click="tab='dispatched'"><i class="pi pi-send"></i> Dispatched</button>
+     <button type="button" :class="{active:unallocatedTabOpen}" @click="unallocatedTabOpen=true"><i class="pi pi-list"></i> Unallocated SOs</button>
+</nav>
+  <UnallocatedSalesOrders
+    v-if="unallocatedTabOpen"
+    @allocation-saved="onUnallocatedWoSaved"
+  />
+  <template v-else>
+
   <section class="dvv-toolbar dispatch-v2-toolbar">
    <div class="dvv-search-wrap"><i class="pi pi-search"></i><InputText v-model="search" class="dvv-search" placeholder="Search SO, WO, customer, assembly..." @keyup.enter="load" /><button v-if="search" class="dvv-clear-search" @click="search='';load()" title="Clear search"><i class="pi pi-times"></i></button></div>
    <div class="dvv-toolbar-actions">
-    <div class="period-select"><button v-for="p in ['daily','weekly','monthly']" :key="p" :class="{active:period===p}" @click="period=p">
+    <!-- NMTG_ADVANCE_PERIOD_V6 -->
+    <div class="period-select"><button v-for="p in ['daily','weekly','monthly','advance']" :key="p" :class="{active:period===p}" @click="period=p">
       <i
         :class="{
           'pi pi-calendar': p==='daily',
           'pi pi-calendar-plus': p==='weekly',
           'pi pi-calendar-clock': p==='monthly',
+          'pi pi-inbox': p==='advance',
           'pi pi-history': p==='overdue'
         }"
         aria-hidden="true"
         style="margin-right:5px;font-size:12px"
       ></i>
-      {{ p==='overdue'
-        ? 'Carry Fwd'
-        : p[0].toUpperCase()+p.slice(1)
+      {{ p==='advance' ? 'Advance Plan'
+        : (p==='overdue' ? 'Carry Fwd' : p[0].toUpperCase()+p.slice(1))
       }}
     </button></div>
-    <label class="dispatch-date"><!-- NMTG_DISPATCH_CARRY_FORWARD_V2 -->
+    <label v-if="period!=='advance'" class="dispatch-date"><!-- NMTG_DISPATCH_CARRY_FORWARD_V2 -->
     <span>{{ period==='overdue' ? 'Overdue as of' : 'Delivery date' }}</span><span style="position:relative;display:inline-flex;align-items:center;gap:9px;padding:7px 11px;border:1px solid #dce5ef;border-radius:6px;white-space:nowrap">
   <span>{{formatDispatchDate(selectedDate)}}</span>
   <i class="pi pi-calendar"></i>
@@ -2263,78 +3110,68 @@ watch(
 </span></label>
     <Button label="Search" icon="pi pi-search" size="small" @click="load" />
     <Button label="Clear" icon="pi pi-filter-slash" severity="secondary" outlined size="small" @click="clearFilters" />
-    <div class="columns-wrap"><Button label="Columns" icon="pi pi-table" severity="secondary" outlined size="small" @click="visibleCols=!visibleCols" /><div v-if="visibleCols" class="columns-menu"><label v-for="c in periodColumns" :key="c[0]"><input type="checkbox" :checked="!hidden.includes(c[0])" @change="hidden=$event.target.checked?hidden.filter(k=>k!==c[0]):[...hidden,c[0]]" /> {{c[1]}}</label></div></div>
+    <div class="columns-wrap"><Button label="Columns" icon="pi pi-table" severity="secondary" outlined size="small" @click="visibleCols=!visibleCols" /><div v-if="visibleCols" class="columns-menu"><label v-for="c in periodColumns.filter(c => c[0] !== 'so_amount' || workspaceAdminPreview)" :key="c[0]"><input type="checkbox" :checked="!hidden.includes(c[0])" @change="hidden=$event.target.checked?hidden.filter(k=>k!==c[0]):[...hidden,c[0]]" /> {{c[1]}}</label></div></div>
     <Button label="Export CSV" icon="pi pi-download" severity="secondary" outlined size="small" @click="exportCsv" />
+    <DispatchSoTwoFileUpload v-if="soAllocationEditable" @applied="load" />
    </div>
   </section>
   
   
-  <!-- NMTG_DISPATCH_COMBINED_CARRY_V3 -->
-  <section
-    v-if="!loading"
-    class="nmtg-carry-summary"
-    aria-label="Dispatch planning carry-forward summary"
-  >
-    <div class="nmtg-carry-summary-main">
-      <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
-      <div>
-        <strong>Pending Carry Forward</strong>
-        <span>
-          Previous delivery dates awaiting actual dispatch
-        </span>
-      </div>
-    </div>
-
-    <div class="nmtg-carry-summary-stats">
-      <div>
-        <strong>{{ carryForwardRows.length }}</strong>
-        <span>Carry Forward</span>
-      </div>
-      <div>
-        <strong>{{ currentPlanRows.length }}</strong>
-        <span>Current Plan</span>
-      </div>
-      <div>
-        <strong>{{ oldestCarryDate
-          ? formatDispatchDate(oldestCarryDate)
-          : '-' }}</strong>
-        <span>Oldest Pending DD</span>
-      </div>
-    </div>
-  
-    <button
-      type="button"
-      class="nmtg-carry-view-button"
-      :aria-expanded="carryExpanded"
-      @click="carryExpanded = !carryExpanded"
-    >
-      <i
-        :class="carryExpanded
-          ? 'fa fa-chevron-up'
-          : 'fa fa-chevron-down'"
-        aria-hidden="true"
-      ></i>
-      {{ carryExpanded ? 'Back to Current Plan' : 'View Carry Forward' }}
-    </button>
-</section>
 
   <section class="dvv-table-card">
+   <div v-if="period==='advance' && rows.some(r => r.allocation_id && !r.allocation_date)" class="nmtg-so-info">
+    Some previously assigned SOs have no delivery date. Use the Edit pencil to set a date; they will then appear under the dated plans.
+   </div>
    <div class="dvv-table-info"><div><strong>
-      {{ carryExpanded
-        ? 'Carry Forward Records - Grouped by Delivery Date'
-        : label + ' - Current Plan Records'
-      }}
-    </strong><span>{{(carryExpanded ? carryTableRows.length : currentTableRows.length).toLocaleString('en-IN')}} records</span></div><div class="dvv-table-info-right"><!-- NMTG_FG_STAGE_QTY_LEGEND_V1 --><span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#15803d"></span>Completed and moved on<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#b4232a;margin-left:12px"></span>Remaining at stage</span><span>{{activeColumns.length}} columns visible</span><span>Click headers to sort; use column filters</span></div></div>
-   <div class="dvv-table-scroll dispatch-v2-scroll"><table class="dvv-table dispatch-v2-table">
+      {{ period==='advance' ? 'Advance Plan - Available WO Qty' : label + ' - Delivery Plan' }}
+    </strong><span>{{displayRows.length.toLocaleString('en-IN')}} records</span></div><div class="dvv-table-info-right"><!-- NMTG_FG_STAGE_QTY_LEGEND_V2 --><span style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:700;color:#0f172a;letter-spacing:.2px"><span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#15803d"></span>Completed and moved on<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#b4232a;margin-left:16px"></span>Remaining at stage<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#0f172a;margin-left:16px"></span>Total Qty</span></div></div>
+   <!-- NMTG_DP_PAGED_RENDER_V4: all records still support filtering and CSV export. -->
+   <div class="nmtg-dp-pager" aria-label="Planning table pagination">
+     <span>Showing <b>{{ pagerStart }}–{{ pagerEnd }}</b> of <b>{{ displayRows.length.toLocaleString('en-IN') }}</b></span>
+     <div class="nmtg-dp-pager-controls">
+       <label>Rows per page
+         <select v-model.number="pagerSize" @change="goPager(1)" aria-label="Rows per page">
+           <option :value="25">25</option><option :value="50">50</option><option :value="100">100</option>
+         </select>
+       </label>
+       <button type="button" title="First page" aria-label="First page" :disabled="loading || pagerActualPage===1" @click="goPager(1)"><i class="pi pi-angle-double-left"></i></button>
+       <button type="button" title="Previous page" aria-label="Previous page" :disabled="loading || pagerActualPage===1" @click="goPager(pagerActualPage-1)"><i class="pi pi-angle-left"></i></button>
+       <span class="nmtg-dp-page-number">Page {{ pagerActualPage }} / {{ pagerPages }}</span>
+       <button type="button" title="Next page" aria-label="Next page" :disabled="loading || pagerActualPage===pagerPages" @click="goPager(pagerActualPage+1)"><i class="pi pi-angle-right"></i></button>
+       <button type="button" title="Last page" aria-label="Last page" :disabled="loading || pagerActualPage===pagerPages" @click="goPager(pagerPages)"><i class="pi pi-angle-double-right"></i></button>
+     </div>
+   </div>
+   <div ref="planningTableScroll" class="dvv-table-scroll dispatch-v2-scroll"><table class="dvv-table dispatch-v2-table">
     <thead>
   <tr>
     <th
       v-for="[key,title,width] in activeColumns"
       :key="key"
-      :style="{width:width+'px',minWidth:width+'px'}"
-      class="nmtg-header-filter-th"
+      :style="{width:colWidth(key,width),minWidth:colWidth(key,width),position:'relative',...frozenColumnStyle(key)}"
+      class="nmtg-header-filter-th" :class="{'nmtg-dp-frozen':isFrozenColumn(key)}"
+      draggable="true"
+      @dragstart="onColDragStart(key,$event)"
+      @dragover.prevent
+      @drop="onColDrop(key)"
     >
       <div class="dvv-th-inner nmtg-header-filter-inner">
+      <button
+        type="button"
+        class="nmtg-dp-column-lock"
+        :class="{ 'is-locked': isFrozenColumn(key) }"
+        :title="isFrozenColumn(key) ? 'Unlock ' + title : 'Lock ' + title"
+        :aria-label="isFrozenColumn(key) ? 'Unlock ' + title : 'Lock ' + title"
+        :aria-pressed="isFrozenColumn(key)"
+        draggable="false"
+        @mousedown.stop
+        @dragstart.stop.prevent
+        @click.stop="togglePinnedColumn(key)"
+      >
+        <i
+          :class="isFrozenColumn(key) ? 'pi pi-lock' : 'pi pi-lock-open'"
+          aria-hidden="true"
+        ></i>
+      </button>
         <button
           type="button"
           class="dvv-th-sort"
@@ -2365,6 +3202,13 @@ watch(
           <i class="fa fa-filter" aria-hidden="true"></i>
         </button>
       </div>
+
+      <span
+        class="nmtg-col-resizer"
+        title="Drag to resize"
+        @mousedown="startColResize(key,width,$event)"
+        @click.stop
+      ></span>
 
       <Teleport to="body">
         <template v-if="key!=='sr' && openHeaderFilter===key">
@@ -2464,13 +3308,14 @@ watch(
   </tr>
 </thead>
     <tbody><tr v-if="loading"><td :colspan="activeColumns.length" class="dispatch-empty">Loading records...</td></tr>
-    <tr v-else-if="(carryExpanded ? carryTableRows.length===0 : currentTableRows.length===0)"><td :colspan="activeColumns.length" class="dispatch-empty">{{ period==='overdue'
-      ? 'No overdue undispatched records found for this selection.'
-      : 'No matching records for this delivery period. Try another date or planning period.'
+    <tr v-else-if="displayRows.length===0"><td :colspan="activeColumns.length" class="dispatch-empty">{{ period==='advance'
+      ? 'No advance WO balances found for this selection.'
+      : (period==='overdue' ? 'No overdue undispatched records found for this selection.'
+      : 'No matching records for this delivery period. Try another date or planning period.')
     }}</td></tr>
     <template
-      v-for="(row,i) in (loading?[]:displayRows)"
-      :key="row.item_id"
+      v-for="(row,i) in (loading?[]:pagedRows)"
+      :key="row.view_key || row.item_id"
     >
       <tr
         v-if="row.__section"
@@ -2488,13 +3333,39 @@ watch(
       </tr>
       <tr
         v-else
-        class="dispatch-clickable-row"
         :class="{
-          'nmtg-carry-overdue-record':row.plan_type==='Carry Forward'
+          'dispatch-clickable-row': !row.allocation_split,
+          'nmtg-so-readonly-row': row.allocation_split,
+          'nmtg-due-soft': dueHeatClass(row)==='nmtg-due-soft',
+          'nmtg-due-warn': dueHeatClass(row)==='nmtg-due-warn',
+          'nmtg-due-hot': dueHeatClass(row)==='nmtg-due-hot'
         }"
-        @click="openAssembly(row)"
-      ><td v-for="[key] in activeColumns" :key="key" :class="{'dispatch-number':key==='calculated_fg_qty'}">
-      <template v-if="key==='sr'">{{i+1}}</template>
+        :title="row.allocation_split ? 'WO-wide stage quantities shown for reference. SO-specific stage actions are locked in this draft.' : ''"
+        @click="!row.allocation_split && openAssembly(row)"
+      ><td v-for="[key] in activeColumns" :key="key" :class="{'dispatch-number':key==='calculated_fg_qty','nmtg-dp-frozen':isFrozenColumn(key)}" :style="frozenColumnStyle(key)">
+      <template v-if="key==='sr'">{{pagerStart + i}}</template>
+      <template v-else-if="key==='so_no'">
+        <div class="nmtg-so-inline" @click.stop>
+          <strong>{{ row.so_no || '-' }}</strong>
+          <button v-if="soAllocationEditable && row.allocation_kind==='Advance Plan'
+                        && Number(row.allocation_qty)>0 && !row.allocation_error"
+                  type="button" class="nmtg-so-assign"
+                  @click.stop="openSoAllocation(row)">+ Assign SO</button>
+          <button v-if="soAllocationEditable && row.allocation_id"
+                  type="button" class="nmtg-so-edit" title="Edit SO allocation"
+                  aria-label="Edit SO allocation" @click.stop="openEditSoAllocation(row)">
+                  <i class="pi pi-pencil"></i></button>
+          <button v-if="soAllocationEditable && row.allocation_id"
+                  type="button" class="nmtg-so-remove" title="Undo SO allocation"
+                  @click.stop="removeSoAllocation(row)"><i class="pi pi-times"></i></button>
+          <span v-if="row.allocation_error" class="nmtg-so-error-text" :title="row.allocation_error">Check qty</span>
+        </div>
+      </template>
+      <template v-else-if="key==='allocation_kind'">
+        <span class="nmtg-so-kind" :class="row.allocation_kind==='Advance Plan' ? 'is-advance' : 'is-so'">
+         {{ row.allocation_kind || 'Existing SO' }}
+        </span>
+      </template>
       <template v-else-if="key==='calculated_fg_qty'">
   <span
     v-if="row.calculated_fg_qty !== null && row.calculated_fg_qty !== undefined"
@@ -2521,7 +3392,7 @@ watch(
   <div class="nmtg-pd-compact-cell" @click.stop>
     <span>{{ formatDispatchDate(row.production_date || row.delivery_date) }}</span>
 <button
-      v-if="productionDateEditable"
+      v-if="productionDateEditable && !row.allocation_split"
       type="button"
       class="nmtg-pd-calendar-button"
       title="Edit Production Date"
@@ -2550,7 +3421,7 @@ watch(
   <div class="nmtg-pd-compact-cell" @click.stop>
     <span>{{ formatDispatchDate(row.delivery_date) }}</span>
     <button
-      v-if="permissions['dispatch_note']"
+      v-if="permissions['dispatch_note'] && !row.allocation_split"
       type="button"
       class="nmtg-pd-calendar-button"
       title="Edit Delivery Date"
@@ -2618,21 +3489,26 @@ watch(
   <!-- NMTG_FG_STAGE_QTY_UI_V1 -->
   <div
     class="nmtg-approval-cell nmtg-approval-select-v2"
+    :title="row.allocation_split && stageQtyFor(row, key)?.allocationScoped
+      ? 'Allocation-based stage share, not separate SO production. WO recorded: ' + stageQtyFor(row, key).woDone + ' / ' + stageQtyFor(row, key).woTotal + ' Nos.'
+      : ''"
     @click.stop
     :style="qtyOnlyStage(key)
       ? 'display:flex;flex-direction:row;align-items:center;justify-content:center;gap:10px;white-space:nowrap'
       : ''"
   >
-    <span
-      v-if="stageQtyFor(row, key)"
-      style="font-size:15px;font-weight:800;line-height:1.4;white-space:nowrap"
-    ><span style="color:#15803d">{{ stageQtyFor(row, key).done }}</span><span style="color:#9aa7b4;margin:0 4px">/</span><span :style="{ color: stageQtyFor(row, key).remaining > 0 ? '#b4232a' : '#9aa7b4' }">{{ stageQtyFor(row, key).remaining }}</span></span>
+    <span v-if="stageQtyFor(row, key)" class="nmtg-rpt">
+      <span class="nmtg-rpt-box r"><b>{{ stageQtyFor(row, key).done }}</b></span>
+      <span class="nmtg-rpt-box p"><b>{{ stageQtyFor(row, key).remaining }}</b></span>
+      <span class="nmtg-rpt-box t"><b>{{ stageQtyFor(row, key).total }}</b></span>
+      <span v-if="stageQtyFor(row, key).date" class="nmtg-rpt-date">{{ formatDispatchDate(stageQtyFor(row, key).date) }}</span>
+    </span>
     <Select
       v-if="!qtyOnlyStage(key)"
       :key="row.item_id + '_' + key + '_' + approvalSelectVersion"
       :modelValue="approvalStatus(row,key)"
       :options="departmentActions"
-      :disabled="!permissions[key] || (key==='dispatch_note' && Number(row.is_dispatched)===1) || (key==='store_note' && period!=='daily') || !!saving[row.item_id+'_'+key]"
+      :disabled="row.allocation_split || !permissions[key] || (key==='dispatch_note' && Number(row.is_dispatched)===1) || (key==='store_note' && period==='monthly') || !!saving[row.item_id+'_'+key] || storeLocked(row, key)"
       filter
       filterPlaceholder="Search status..."
       appendTo="body"
@@ -2723,6 +3599,13 @@ watch(
       </template>
     </Teleport>
 
+  </div>
+  <!-- NMTG_BILLING_DISPATCH_DATES_V1 -->
+  <div
+    v-if="key === 'dispatch_note' && Number(row.is_dispatched) === 1 && row.actual_dispatch_date"
+    class="nmtg-rpt-date"
+  >
+    {{ formatDispatchDate(row.actual_dispatch_date) }}
   </div>
 
 <Teleport to="body">
@@ -2850,11 +3733,14 @@ watch(
   </Teleport>
 </template>
 <template v-else-if="key === 'sales_status'">
-  <div class="nmtg-approval-cell nmtg-approval-select-v2" @click.stop>
+  <div class="nmtg-approval-cell nmtg-approval-select-v2"
+    :title="row.allocation_split && stageQtyFor(row, key)?.allocationScoped
+      ? 'Allocation-based stage share, not separate SO production. WO recorded: ' + stageQtyFor(row, key).woDone + ' / ' + stageQtyFor(row, key).woTotal + ' Nos.'
+      : ''" @click.stop>
     <Select
       :modelValue="row.sales_status || 'Not Done'"
       :options="salesStatuses"
-      :disabled="!permissions.sales_status || !!saving[row.item_id+'_sales_status']"
+      :disabled="row.allocation_split || !permissions.sales_status || !!saving[row.item_id+'_sales_status']"
       appendTo="body"
       :showClear="false"
       class="nmtg-approval-prime-select"
@@ -2883,13 +3769,209 @@ watch(
       </template>
     </Select>
   </div>
+  <!-- NMTG_BILLING_DISPATCH_DATES_V1 -->
+  <div
+    v-if="row.sales_status === 'Done' && row.sales_updated_at"
+    class="nmtg-rpt-date"
+  >
+    {{ formatDispatchDate(String(row.sales_updated_at).slice(0, 10)) }}
+  </div>
 </template>
 <template v-else>{{key === 'delivery_date' ? formatDispatchDate(row[key]) : (row[key] ?? '-')}}</template>
     </td></tr></template></tbody>
-   </table></div>
+   <tfoot
+  v-if="!loading && workspaceAdminPreview && activeColumns.some(c => c[0] === 'so_amount')"
+  class="nmtg-dp-rate-total-footer"
+>
+  <tr>
+    <td
+      v-for="[key,title,width] in activeColumns"
+      :key="key"
+      :style="{
+        width: colWidth(key,width),
+        minWidth: colWidth(key,width),
+        ...frozenColumnStyle(key)
+      }"
+      :class="{ 'nmtg-dp-frozen': isFrozenColumn(key) }"
+    >
+      <strong v-if="key === 'so_amount'">
+        {{ filteredRateEntries.length ? '₹ ' + formattedRateTotal : '—' }}
+      </strong>
+      <span v-else-if="key === activeColumns[0][0]">
+        Total SO Amount ({{ filteredRateEntries.length }} rows)
+      </span>
+    </td>
+  </tr>
+</tfoot>
+</table></div>
+   <div v-if="displayRows.length > pagerSize" class="nmtg-dp-pager nmtg-dp-pager-bottom" aria-label="Planning table pagination bottom">
+     <span>Showing <b>{{ pagerStart }}–{{ pagerEnd }}</b> of <b>{{ displayRows.length.toLocaleString('en-IN') }}</b></span>
+     <div class="nmtg-dp-pager-controls">
+       <button type="button" title="First page" aria-label="First page" :disabled="loading || pagerActualPage===1" @click="goPager(1)"><i class="pi pi-angle-double-left"></i></button>
+       <button type="button" title="Previous page" aria-label="Previous page" :disabled="loading || pagerActualPage===1" @click="goPager(pagerActualPage-1)"><i class="pi pi-angle-left"></i></button>
+       <span class="nmtg-dp-page-number">Page {{ pagerActualPage }} / {{ pagerPages }}</span>
+       <button type="button" title="Next page" aria-label="Next page" :disabled="loading || pagerActualPage===pagerPages" @click="goPager(pagerActualPage+1)"><i class="pi pi-angle-right"></i></button>
+       <button type="button" title="Last page" aria-label="Last page" :disabled="loading || pagerActualPage===pagerPages" @click="goPager(pagerPages)"><i class="pi pi-angle-double-right"></i></button>
+     </div>
+   </div>
   </section>
+  </template>
    </template>
  </main>
+
+ <DispatchSoBatchAllocator
+  v-if="soBatchTarget"
+  :item-id="Number(soBatchTarget.item_id)"
+  :preferred-wo="String(soBatchTarget.work_order_no || '')"
+  :available-qty="Number(soBatchTarget.allocation_qty || 0)"
+  :existing-source-line-ids="(soBatchTarget.so_allocations || []).map(a => a.source_line_id).filter(id => id != null)"
+  :existing-manual-so-nos="(soBatchTarget.so_allocations || []).filter(a => a.source_line_id == null).map(a => a.so_no)"
+  @close="soBatchTarget = null"
+  @saved="onSoBatchSaved"
+/>
+<!-- NMTG_ADV_SO_ALLOC_V1: Planning SO split entry (not dispatch). -->
+ <!-- NMTG_SO_MODAL_INTERACTION_FIX_V6_1: close only with X / Cancel -->
+ <div v-if="soAllocationDialog" class="nmtg-so-overlay">
+  <div class="nmtg-so-modal" role="dialog" aria-modal="true" aria-label="Sales Order allocation" @click.stop>
+   <div class="nmtg-so-modal-head">
+    <div><small>ADVANCE PLAN · SO ALLOCATION</small><h3>{{ soAllocationIsEdit ? 'Edit Sales Order' : 'Assign Sales Order' }}</h3></div>
+    <button type="button" title="Close" @click="closeSoAllocation"><i class="pi pi-times"></i></button>
+   </div>
+   <p><b>WO {{ soAllocationDialog.work_order_no }}</b> · {{ soAllocationDialog.assembly_name }}</p>
+   <p class="nmtg-so-balance">{{ soAllocationIsEdit ? 'Maximum allowed for this SO:' : 'Available to allocate:' }} <b>{{ soAllocationMaxQty }} Nos.</b></p>
+   <div class="nmtg-so-modal-main" :class="{ 'nmtg-so-modal-main--edit': soAllocationIsEdit }">
+   <div v-if="!soAllocationIsEdit" class="nmtg-so-source-panel">
+    <div class="nmtg-so-source-heading">
+     <div>
+      <span class="nmtg-so-eyebrow">STEP 1 · SOURCE MATCH</span>
+      <h4>Matching Sales Orders</h4>
+      <p>Exact FG model and size from your uploaded Excel file</p>
+     </div>
+     <span class="nmtg-so-match-count">{{ soSourceRows.length }} match{{ soSourceRows.length === 1 ? '' : 'es' }}</span>
+    </div>
+    <div class="nmtg-so-identity" title="FG item code / model / size">{{ soSourceContext }}</div>
+    <div v-if="soSourceBusy || soSourceUploadBusy" class="nmtg-so-state" role="status">
+     <i class="pi pi-spin pi-spinner"></i> Loading SO records…
+    </div>
+    <p v-if="soSourceError" class="nmtg-so-error" role="alert">{{ soSourceError }}</p>
+    <template v-if="soSourceRows.length">
+     <label for="nmtg-so-search" class="nmtg-so-search-label">Search by SO or customer</label>
+     <input id="nmtg-so-search" v-model.trim="soSourceSearch" type="search"
+      class="nmtg-so-search" placeholder="Search SO number or customer…" autocomplete="off" />
+     <div class="nmtg-so-option-list" role="group" aria-label="Matching Sales Order lines">
+      <button v-for="entry in soSourceFilteredRows" :key="entry.id"
+       type="button" class="nmtg-so-option"
+       :class="{ 'is-selected': String(soSourceSelected) === String(entry.id) }"
+       :aria-pressed="String(soSourceSelected) === String(entry.id)"
+       :disabled="soSourceBusy || soAllocationBusy"
+       @click="soSourceSelected = String(entry.id); chooseSoSourceLine()">
+       <span class="nmtg-so-option-top">
+        <strong>{{ entry.so_no }}</strong>
+        <span class="nmtg-so-option-row">Excel row {{ entry.source_row }}</span>
+        <i :class="String(soSourceSelected) === String(entry.id) ? 'pi pi-check-circle' : 'pi pi-circle'" aria-hidden="true"></i>
+       </span>
+       <span class="nmtg-so-option-customer">{{ entry.customer_name }}</span>
+       <span class="nmtg-so-option-bottom">
+        <span>Available <b>{{ entry.available_qty }}</b> / Due {{ entry.due_qty }}</span>
+        <span>DD {{ entry.delivery_date }}</span>
+        <!-- NMTG_HIDE_SO_RATE_IN_MODAL_V1 -->
+       </span>
+      </button>
+      <div v-if="!soSourceFilteredRows.length" class="nmtg-so-no-filter-match">
+       No matching SO or customer for this search.
+      </div>
+     </div>
+    </template>
+    <p v-else-if="!soSourceBusy && !soSourceUploadBusy" class="nmtg-so-empty">
+     {{ soSourceInfo || 'No exact SO match from the imported Excel. Manual assignment remains available.' }}
+    </p>
+    <p v-if="soSourceRows.length" class="nmtg-so-source-summary">{{ soSourceInfo }}</p>
+    <details class="nmtg-so-replace-source">
+     <summary><i class="pi pi-file-excel" aria-hidden="true"></i> Replace imported SO Excel</summary>
+     <label>Sales Order Due with rate.xlsx
+      <input type="file" accept=".xlsx" :disabled="soSourceUploadBusy || soAllocationBusy"
+       @change="uploadSoSourceExcel" />
+     </label>
+     <small>Replacing source data affects available suggestions. It does not assign any WO automatically.</small>
+    </details>
+   </div>
+   <div class="nmtg-so-workflow-side">
+     <section v-if="!soAllocationIsEdit && soSourceSelected" class="nmtg-so-wo-picker" aria-label="Choose eligible work order">
+      <div class="nmtg-so-wo-heading">
+       <div>
+        <span class="nmtg-so-step-tag">STEP 2 Â· WORK ORDER</span>
+        <h4>Choose Work Order</h4>
+       </div>
+       <div v-if="soWoRemaining !== null" class="nmtg-so-remaining-pill">
+        <strong>{{ soWoRemaining }}</strong> Nos. remaining
+       </div>
+      </div>
+      <p class="nmtg-so-wo-intro">Select one eligible WO for this Sales Order. No allocation is saved until you confirm.</p>
+      <p v-if="soWoBusy" class="nmtg-so-wo-loading" role="status"><i class="pi pi-spin pi-spinner"></i> Finding eligible work orders...</p>
+      <p v-if="soWoError" class="nmtg-so-error" role="alert">{{ soWoError }}</p>
+      <div v-if="soWoSuggestions.length" class="nmtg-so-wo-options" role="group" aria-label="Work Order alternatives">
+       <button v-for="wo in soWoSuggestions" :key="wo.fg_item_id" type="button"
+        class="nmtg-so-wo-card" :class="{ 'is-selected': soWoSelected === String(wo.fg_item_id) }"
+        :aria-pressed="soWoSelected === String(wo.fg_item_id)"
+        :disabled="soWoBusy || soAllocationBusy" @click="selectSuggestedWo(wo)">
+        <span class="nmtg-so-wo-radio" aria-hidden="true"><i v-if="soWoSelected === String(wo.fg_item_id)" class="pi pi-check"></i></span>
+        <span class="nmtg-so-wo-card-id"><strong>{{ wo.work_order_no }}</strong><small>{{ wo.fg_item_code }}</small></span>
+        <span class="nmtg-so-wo-card-stat"><small>Available</small><strong>{{ wo.wo_available_qty }}</strong></span>
+        <span class="nmtg-so-wo-card-stat nmtg-so-wo-card-stat--suggest"><small>Can allocate</small><strong>{{ wo.suggested_qty }}</strong></span>
+       </button>
+      </div>
+      <p v-if="!soWoBusy && !soWoError && soWoSuggestions.length && !selectedSoWo" class="nmtg-so-wo-hint">Select a WO above to enter the allocation quantity.</p>
+      <p v-if="selectedSoWo" class="nmtg-so-wo-confirmation"><i class="pi pi-check-circle"></i> Selected: <b>{{ selectedSoWo.work_order_no }}</b></p>
+     </section>
+    <div class="nmtg-so-modal-fields">
+    <div class="nmtg-so-fields-title"><strong>Allocation Details</strong><span>{{ soSourceSelected && !soAllocationIsEdit ? 'STEP 3' : 'STEP 2' }}</span></div>
+    <label>Sales Order No.<input v-model.trim="soAllocationNo" :readonly="!!soSourceSelected" required maxlength="64" placeholder="e.g. 999" autofocus /></label>
+    <label>Allocation Qty<input v-model="soAllocationQty" required type="number" min="1" step="1" :max="!soAllocationIsEdit && soSourceSelected ? soEffectiveMaxQty : soAllocationMaxQty" placeholder="e.g. 25" /></label>
+    <div class="nmtg-so-customer-field">
+     <label for="nmtg-so-customer">Customer Name <span class="nmtg-so-required">*</span></label>
+     <Select inputId="nmtg-so-customer" v-model="soCustomerName"
+       :options="soCustomerOptions" filter :loading="soCustomerLoading" :disabled="!!soSourceSelected"
+       filterPlaceholder="Type to find a customer..." placeholder="Select customer"
+       appendTo="self" class="nmtg-so-customer-select"
+       @filter="filterSoCustomers" />
+     <span v-if="soCustomerError" class="nmtg-so-error" role="alert">{{ soCustomerError }}</span>
+     <small class="nmtg-so-customer-hint">Search existing customers by typing their name.</small>
+    </div>
+    <div class="nmtg-so-delivery">
+  <label for="nmtg-so-delivery-date">
+    SO Delivery Date
+  </label>
+
+  <DatePicker
+    inputId="nmtg-so-delivery-date"
+    v-model="soAllocationCalendarValue"
+    dateFormat="dd-mm-yy"
+    :manualInput="false"
+    :disabled="soAllocationBusy || !!soSourceSelected"
+    appendTo="body"
+    showIcon
+    iconDisplay="input"
+    showButtonBar
+    class="nmtg-so-prime-datepicker"
+    panelClass="nmtg-so-prime-calendar-panel"
+  />
+
+  <small>
+    Used to place the assigned quantity in Daily / Weekly / Monthly plans.
+  </small>
+</div>
+   </div>
+    </div> <!-- /nmtg-so-workflow-side -->
+   </div>
+   <div v-if="soAllocationError" class="nmtg-so-error" role="alert">{{ soAllocationError }}</div>
+   <div class="nmtg-so-foot">
+    <button type="button" @click="closeSoAllocation" :disabled="soAllocationBusy">Cancel</button>
+    <button type="button" class="nmtg-so-primary" :disabled="soAllocationBusy || (!!soSourceSelected && (soWoBusy || !!soWoError || !selectedSoWo || soEffectiveMaxQty < 1))" @click="saveSoAllocation">
+      <i class="pi pi-check"></i> {{ soAllocationBusy ? 'Saving...' : (soAllocationIsEdit ? 'Save Changes' : 'Assign SO') }}
+    </button>
+   </div>
+  </div>
+ </div>
 
  <div v-if="drawerOpen" class="dispatch-drawer-overlay" @click.self="closeAssembly">
   <aside class="dispatch-detail-drawer" role="dialog" aria-modal="true" aria-label="Assembly Details">
@@ -4809,6 +5891,18 @@ watch(
 
 /* NMTG_DISPATCH_COMPACT_APPROVAL_V1 */
 
+.nmtg-rpt { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: center; }
+.nmtg-rpt-date { flex-basis: 100%; text-align: center; font-size: 10px; font-weight: 700; color: #64748b; margin-top: 2px; }
+.nmtg-rpt-box { display: inline-flex; flex-direction: column; align-items: center;
+  min-width: 34px; padding: 2px 5px; border: 1px solid #dfe5ec;
+  border-radius: 5px; background: #fff; line-height: 1.15; }
+.nmtg-rpt-box b { font-size: 14px; font-weight: 800; }
+.nmtg-rpt-box i { font-style: normal; font-size: 9px; font-weight: 700;
+  color: #9aa7b4; letter-spacing: .5px; }
+.nmtg-rpt-box.r b { color: #15803d; }
+.nmtg-rpt-box.p b { color: #b4232a; }
+.nmtg-rpt-box.t b { color: #374151; }
+
 .nmtg-approval-cell {
   display: flex;
   align-items: center;
@@ -6583,5 +7677,485 @@ watch(
       "metadata";
     gap: 5px;
   }
+}
+/* NMTG_DUE_HEAT_V1 */
+.dispatch-v2-table tbody tr.nmtg-due-soft > td { background:#fff7cc !important; }
+.dispatch-v2-table tbody tr.nmtg-due-warn > td { background:#ffdfa8 !important; }
+.dispatch-v2-table tbody tr.nmtg-due-hot > td { background:#ffc9c4 !important; color:#7f1d1d; }
+.dispatch-v2-table tbody tr.nmtg-due-hot > td { font-weight:600; }
+/* NMTG_COL_ORDER_RESIZE_V1 */
+.nmtg-col-resizer { position:absolute; top:0; right:0; width:7px; height:100%; cursor:col-resize; user-select:none; }
+.nmtg-col-resizer:hover { background:#93c5fd; }
+.dispatch-v2-table thead th[draggable="true"] { cursor:grab; }
+.dispatch-v2-table thead th[draggable="true"]:active { cursor:grabbing; }
+/* NMTG_SEARCH_SCOPE_V1 */
+.nmtg-fgj-scope { display:flex; gap:6px; margin-bottom:8px; }
+.nmtg-fgj-scope button { padding:5px 13px; border:1px solid #cbd5e1; border-radius:999px; background:#fff; font-size:12px; font-weight:700; color:#475569; cursor:pointer; }
+.nmtg-fgj-scope button.active { background:#1d4ed8; border-color:#1d4ed8; color:#fff; }
+</style>
+
+<!-- NMTG_ADV_SO_ALLOC_V1 -->
+<style>
+.nmtg-so-inline {display:flex;align-items:center;gap:7px;white-space:nowrap;}
+.nmtg-so-inline strong {font-size:12px;color:#142c49;}
+.nmtg-so-assign {border:1px solid #93c5fd;border-radius:6px;padding:5px 8px;
+ background:#eff6ff;color:#1d4ed8;font-size:11px;font-weight:700;cursor:pointer;}
+.nmtg-so-assign:hover {background:#dbeafe;}
+.nmtg-so-remove {border:1px solid #fecaca;background:#fff7f7;color:#b91c1c;
+ border-radius:5px;width:24px;height:24px;cursor:pointer;}
+.nmtg-so-kind {display:inline-block;border-radius:5px;padding:4px 7px;font-weight:700;font-size:11px;
+ background:#e0f2fe;color:#075985;white-space:nowrap;}
+.nmtg-so-kind.is-advance {background:#ffedd5;color:#9a3412;}
+.nmtg-so-readonly-row {cursor:default!important;}
+.nmtg-so-readonly-row .nmtg-approval-cell {opacity:.78;}
+.nmtg-so-info {padding:9px 14px;background:#fff9eb;color:#92400e;
+ font-size:12px;border-bottom:1px solid #fde68a;}
+.nmtg-so-overlay {position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.38);
+ display:flex;align-items:center;justify-content:center;padding:20px;}
+.nmtg-so-modal {width:min(460px,100%);padding:23px;background:#fff;border-radius:12px;
+ box-shadow:0 18px 60px rgba(10,24,46,.27);font:inherit;color:#193452;}
+.nmtg-so-modal-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
+.nmtg-so-modal-head h3 {font-size:21px;margin:3px 0 14px;}
+.nmtg-so-modal-head small {font-size:10px;color:#64748b;letter-spacing:1px;font-weight:700;}
+.nmtg-so-modal-head button {border:0;background:transparent;cursor:pointer;color:#64748b;}
+.nmtg-so-modal p {font-size:13px;line-height:1.5;margin:0 0 10px;}
+.nmtg-so-modal p.nmtg-so-balance {padding:11px 13px;border-radius:7px;
+ background:#eff6ff;border:1px solid #bfdbfe;margin:15px 0;}
+.nmtg-so-modal-fields {display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+.nmtg-so-modal-fields label {display:grid;gap:7px;font-size:12px;font-weight:700;}
+.nmtg-so-modal-fields input {width:100%;box-sizing:border-box;padding:10px;border-radius:7px;
+ border:1px solid #cbd5e1;font:inherit;font-size:13px;}
+.nmtg-so-error {font-size:12px;color:#b91c1c;margin-top:12px;}
+.nmtg-so-error-text {font-size:10px;color:#b91c1c;}
+.nmtg-so-foot {display:flex;gap:10px;justify-content:flex-end;margin-top:22px;}
+.nmtg-so-foot button {padding:9px 17px;border:1px solid #cbd5e1;border-radius:7px;
+ background:white;font:inherit;font-size:13px;cursor:pointer;}
+.nmtg-so-foot button.nmtg-so-primary {color:white;background:#0284c7;border-color:#0284c7;}
+.nmtg-so-foot button:disabled {opacity:.55;cursor:not-allowed;}
+</style>
+
+<!-- NMTG_ADV_SO_EDIT_V3 -->
+<style>
+.nmtg-so-edit {border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;
+ border-radius:5px;width:24px;height:24px;cursor:pointer;}
+.nmtg-so-edit:hover {background:#dbeafe;}
+</style>
+
+<!-- NMTG_ADV_SO_CUSTOMER_V2 -->
+<style>
+.nmtg-so-customer-field { grid-column:1 / -1; display:grid;gap:7px; }
+.nmtg-so-customer-field > label {display:block;font-size:12px;font-weight:700;}
+.nmtg-so-required {color:#dc2626;}
+.nmtg-so-customer-select {width:100%;min-width:0;}
+.nmtg-so-customer-select.p-select {width:100%;}
+.nmtg-so-customer-hint {font-size:11px;color:#64748b;}
+</style>
+
+<!-- NMTG_DP_PAGED_RENDER_V4 -->
+<style scoped>
+.nmtg-dp-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 12px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  color: #334155;
+  font-size: 12px;
+}
+.nmtg-dp-pager-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.nmtg-dp-pager-controls label {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  margin-right: 10px;
+}
+.nmtg-dp-pager-controls select,
+.nmtg-dp-pager-controls button {
+  border: 1px solid #cbd5e1;
+  background: white;
+  color: #0f3558;
+  border-radius: 6px;
+  min-height: 30px;
+  font: inherit;
+}
+.nmtg-dp-pager-controls select { padding: 3px 8px; }
+.nmtg-dp-pager-controls button { width: 32px; cursor: pointer; }
+.nmtg-dp-pager-controls button:hover:not(:disabled) {
+  border-color: #2389e7;
+  background: #eaf4ff;
+}
+.nmtg-dp-pager-controls button:disabled { opacity: .4; cursor: not-allowed; }
+.nmtg-dp-page-number { min-width: 88px; text-align: center; font-weight: 700; }
+.nmtg-dp-pager-bottom { border-top: none; }
+</style>
+
+<!-- NMTG_ADVANCE_PERIOD_V6 -->
+<style>
+.nmtg-so-delivery { grid-column: 1 / -1; display: grid; gap: 7px;
+  font-size: 12px; font-weight: 700; }
+.nmtg-so-delivery input { width: 100%; box-sizing: border-box; padding: 10px;
+  border: 1px solid #cbd5e1; border-radius: 7px; font: inherit; font-size: 13px; }
+.nmtg-so-delivery small { color: #64748b; font-weight: 400; font-size: 11px; }
+</style>
+<!-- NMTG_SO_MODAL_INTERACTION_FIX_V6_1 -->
+<style>
+.nmtg-so-modal { position: relative; overflow: visible !important; isolation: isolate; }
+.nmtg-so-modal .nmtg-so-customer-field { position: relative; z-index: 5; min-width: 0; }
+.nmtg-so-modal .nmtg-so-customer-select .p-select-overlay { z-index: 100 !important; }
+.nmtg-so-modal .nmtg-so-delivery { min-width: 0; }
+.nmtg-so-date-control { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
+.nmtg-so-date-control input[type="date"] {
+  flex: 1; min-width: 0; width: auto; position: relative; z-index: 1;
+  color-scheme: light; background: #fff; cursor: pointer;
+}
+.nmtg-so-date-control input[type="date"]::-webkit-calendar-picker-indicator {
+  opacity: 1; cursor: pointer;
+}
+.nmtg-so-date-control .nmtg-so-calendar-btn {
+  flex: 0 0 42px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid #bfdbfe; border-radius: 7px;
+  color: #1769aa; background: #eff6ff; cursor: pointer; font-size: 16px;
+}
+.nmtg-so-date-control .nmtg-so-calendar-btn:hover { background: #dbeafe; }
+.nmtg-so-date-control .nmtg-so-calendar-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+</style>
+<style>
+/* NMTG_SO_CALENDAR_V6_2_FIX */
+
+.nmtg-so-modal .nmtg-so-prime-datepicker {
+    display: flex !important;
+    width: 100% !important;
+    min-width: 0;
+    position: relative;
+}
+
+.nmtg-so-prime-datepicker .p-datepicker-input {
+    width: 100% !important;
+    min-width: 0 !important;
+    height: 44px;
+    box-sizing: border-box;
+    padding: 10px 43px 10px 12px !important;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    color: #193452;
+    font-size: 14px;
+}
+
+.nmtg-so-prime-datepicker .p-datepicker-input-icon-container {
+    right: 12px !important;
+    cursor: pointer;
+}
+
+.nmtg-so-prime-calendar-panel {
+    z-index: 100100 !important;
+    border-radius: 16px !important;
+    font-family: inherit !important;
+}
+
+.nmtg-so-prime-calendar-panel .p-datepicker-buttonbar {
+    border-top: 1px solid #e2e8f0;
+}
+
+/* Keep Today; hide the extra Clear control */
+.nmtg-so-prime-calendar-panel .p-datepicker-buttonbar button:last-child {
+    display: none !important;
+}
+</style>
+<style>
+/* NMTG_SO_SOURCE_MATCH_V1 */
+.nmtg-so-source-panel { margin:12px 0; padding:12px; border:1px solid #cbd5e1; border-radius:9px; background:#f8fafc; display:grid; gap:8px; font-size:13px; }
+.nmtg-so-source-panel small { color:#475569; }
+.nmtg-so-modal { max-height:92vh; overflow-y:auto; }
+</style>
+
+
+<style>
+/* NMTG_ASSIGN_SO_MODAL_UI_V1 : UI ONLY. No API or allocation logic changes. */
+.nmtg-so-overlay {
+  padding: 16px !important;
+  overflow-y: auto;
+  align-items: safe center;
+}
+.nmtg-so-modal {
+  width: min(920px, 100%) !important;
+  max-height: none !important;
+  overflow: visible !important;
+  padding: 22px 24px 18px !important;
+  border-radius: 17px !important;
+  box-sizing: border-box;
+  margin: auto;
+}
+.nmtg-so-modal-head { align-items: center; margin-bottom: 6px; }
+.nmtg-so-modal-head h3 { margin: 5px 0 8px; font-size: 23px; line-height: 1.15; }
+.nmtg-so-modal-head button { width: 32px; height: 32px; border-radius: 8px; background: #f1f5f9; }
+.nmtg-so-modal > p { margin-bottom: 8px; }
+.nmtg-so-modal > p.nmtg-so-balance { margin: 11px 0 16px; }
+.nmtg-so-modal-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
+  gap: 16px;
+  align-items: start;
+}
+.nmtg-so-modal-main--edit { grid-template-columns: minmax(0, 1fr); }
+.nmtg-so-modal-main > * { min-width: 0; }
+.nmtg-so-modal .nmtg-so-source-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 15px;
+  border: 1px solid #cbdced;
+  background: #f8fbff;
+  border-radius: 12px;
+  min-width: 0;
+}
+.nmtg-so-source-heading { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.nmtg-so-source-heading h4 { font-size: 15px; color: #173b65; margin: 4px 0 4px; }
+.nmtg-so-source-heading p { font-size: 11px !important; color: #64748b; margin: 0 !important; }
+.nmtg-so-eyebrow { font-size: 10px; letter-spacing: .5px; color: #64748b; font-weight: 800; }
+.nmtg-so-match-count { flex-shrink: 0; background: #e0f2fe; color: #075985; padding: 5px 9px; border-radius: 20px; font-size: 11px; font-weight: 800; }
+.nmtg-so-identity { overflow-wrap: anywhere; font-size: 11px; color: #486581; background: #edf2f7; padding: 7px 10px; border-radius: 7px; }
+.nmtg-so-search-label { font-size: 11px; font-weight: 700; color: #344b65; }
+.nmtg-so-search { display: block; width: 100%; box-sizing: border-box; height: 37px; border: 1px solid #cbd5e1; background: #fff; border-radius: 8px; padding: 8px 11px; font: inherit; font-size: 12px; }
+.nmtg-so-search:focus { outline: 2px solid #8bbfff; outline-offset: 1px; }
+.nmtg-so-option-list { display: grid; gap: 7px; max-height: 240px; overflow-y: auto; padding: 2px; scrollbar-width: thin; }
+.nmtg-so-option { width: 100%; text-align: left; padding: 10px 11px; display: flex; flex-direction: column; gap: 5px; background: #fff; border: 1px solid #dae3ef; border-radius: 9px; font: inherit; color: #23384e; cursor: pointer; box-sizing: border-box; }
+.nmtg-so-option:hover:not(:disabled) { border-color: #69a9eb; background: #f0f7ff; }
+.nmtg-so-option:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+.nmtg-so-option.is-selected { border-color: #2563eb; background: #eff6ff; box-shadow: 0 0 0 1px #2563eb; }
+.nmtg-so-option:disabled { cursor: progress; opacity: .65; }
+.nmtg-so-option-top { display: flex; align-items: center; gap: 8px; }
+.nmtg-so-option-top strong { font-size: 13px; color: #0f4b83; }
+.nmtg-so-option-top .pi { margin-left: auto; color: #6b86a4; }
+.nmtg-so-option.is-selected .nmtg-so-option-top .pi { color: #2563eb; }
+.nmtg-so-option-row { font-size: 10px; color: #64748b; padding: 3px 6px; border-radius: 5px; background: #f1f5f9; }
+.nmtg-so-option-customer { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
+.nmtg-so-option-bottom { display: flex; flex-wrap: wrap; gap: 5px 11px; font-size: 11px; color: #52667f; }
+.nmtg-so-option-bottom b { color: #173b65; }
+.nmtg-so-option-rate { color: #047857; font-weight: 700; }
+.nmtg-so-source-summary, .nmtg-so-empty, .nmtg-so-state { font-size: 11px !important; color: #64748b; margin: 0 !important; }
+.nmtg-so-no-filter-match { font-size: 12px; color: #64748b; padding: 12px; }
+.nmtg-so-replace-source { border-top: 1px solid #dce6f2; padding-top: 10px; font-size: 11px; color: #405b78; }
+.nmtg-so-replace-source summary { font-weight: 700; cursor: pointer; }
+.nmtg-so-replace-source label { display: grid; gap: 5px; margin-top: 9px; }
+.nmtg-so-replace-source input[type=file] { width: 100%; font-size: 11px; }
+.nmtg-so-replace-source small { display: block; margin-top: 6px; }
+.nmtg-so-modal-main .nmtg-so-modal-fields { align-content: start; gap: 12px; }
+.nmtg-so-modal-main .nmtg-so-modal-fields label { min-width: 0; }
+.nmtg-so-modal-main .nmtg-so-modal-fields input { min-width: 0; }
+.nmtg-so-fields-title { grid-column: 1/-1; display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 2px; }
+.nmtg-so-fields-title strong { color: #173b65; font-size: 15px; }
+.nmtg-so-fields-title span { font-size: 10px; font-weight: 800; color: #64748b; letter-spacing: .5px; }
+.nmtg-so-modal .nmtg-so-foot { margin-top: 16px; padding-top: 13px; border-top: 1px solid #e2e8f0; }
+.nmtg-so-modal .nmtg-so-foot button { padding: 10px 19px; font-weight: 700; }
+@media (max-width: 720px) {
+  .nmtg-so-overlay { align-items: flex-start; padding: 10px !important; }
+  .nmtg-so-modal { width: 100% !important; padding: 17px 14px !important; margin: 0 auto; }
+  .nmtg-so-modal-main { grid-template-columns: 1fr; }
+  .nmtg-so-option-list { max-height: 200px; }
+}
+@media (max-width: 410px) {
+  .nmtg-so-modal .nmtg-so-modal-fields { grid-template-columns: 1fr; }
+  .nmtg-so-modal .nmtg-so-modal-fields > * { grid-column: 1 / -1; }
+}
+
+/* NMTG_DP_FREEZE_FILTERED_RATE_V2 */
+
+.nmtg-dp-freeze-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 11px;
+    border: 1px solid #d8e3ef;
+    border-radius: 8px;
+    background: #fff;
+    color: #315779;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.nmtg-dp-freeze-picker select {
+    min-width: 46px;
+    padding: 2px;
+    background: #f1f6fc;
+    border: 0;
+    border-radius: 5px;
+    color: #11589f;
+    cursor: pointer;
+}
+
+.dispatch-v2-table thead th.nmtg-dp-frozen {
+    background: #eaf3ff !important;
+    z-index: 15 !important;
+}
+
+.dispatch-v2-table tbody td.nmtg-dp-frozen {
+    background: #fff;
+    z-index: 6 !important;
+    border-right: 1px solid #d8e3ef;
+}
+
+.dispatch-v2-table tbody tr.nmtg-due-soft td.nmtg-dp-frozen {
+    background: #fff7cc !important;
+}
+
+.dispatch-v2-table tbody tr.nmtg-due-warn td.nmtg-dp-frozen {
+    background: #ffdfa8 !important;
+}
+
+.dispatch-v2-table tbody tr.nmtg-due-hot td.nmtg-dp-frozen {
+    background: #ffc9c4 !important;
+}
+
+.dispatch-v2-table tfoot.nmtg-dp-rate-total-footer td {
+    position: sticky;
+    bottom: 0;
+    background: #eaf3ff !important;
+    border-top: 2px solid #8ebcec;
+    color: #164b82;
+    padding: 13px 10px;
+    font-size: 12px;
+    font-weight: 750;
+    white-space: nowrap;
+    z-index: 18;
+}
+
+.dispatch-v2-table tfoot.nmtg-dp-rate-total-footer td.nmtg-dp-frozen {
+    z-index: 20 !important;
+}
+
+.dispatch-v2-table tfoot.nmtg-dp-rate-total-footer strong {
+    color: #084a98;
+    font-size: 14px;
+    font-weight: 800;
+}
+
+/* NMTG_DISPATCH_INDIVIDUAL_COLUMN_LOCK_V3 */
+
+/* Deliberate two-row toolbar instead of crowded wrapping. */
+.dispatch-v2-toolbar {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+    padding: 12px 14px !important;
+}
+
+.dispatch-v2-toolbar .dvv-search-wrap {
+    width: 100% !important;
+    max-width: 480px !important;
+    flex: none !important;
+    min-width: 0 !important;
+    box-sizing: border-box;
+}
+
+.dispatch-v2-toolbar .dvv-toolbar-actions {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 7px !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    overflow-x: auto !important;
+    padding: 1px 0 5px !important;
+    scrollbar-width: thin;
+}
+
+.dispatch-v2-toolbar .dvv-toolbar-actions > * {
+    flex: 0 0 auto !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+}
+
+.dispatch-v2-toolbar .period-select {
+    flex-shrink: 0 !important;
+    white-space: nowrap;
+}
+
+.dispatch-v2-toolbar .period-select button {
+    padding: 7px 9px !important;
+}
+
+.dispatch-v2-toolbar .dispatch-date {
+    white-space: nowrap;
+}
+
+/* Lock button inside individual column headers. */
+.dispatch-v2-table .nmtg-dp-column-lock {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    width: 21px;
+    height: 22px;
+    min-width: 21px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: #94a3b8;
+    cursor: pointer;
+}
+
+.dispatch-v2-table .nmtg-dp-column-lock i {
+    font-size: 11px;
+}
+
+.dispatch-v2-table .nmtg-dp-column-lock:hover {
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+
+.dispatch-v2-table .nmtg-dp-column-lock.is-locked {
+    background: #dbeafe;
+    color: #1459c2;
+}
+
+.dispatch-v2-table thead th.nmtg-dp-frozen {
+    position: sticky !important;
+    background: #eaf3ff !important;
+    z-index: 15 !important;
+    box-shadow: 1px 0 0 #c7d8eb;
+}
+
+.dispatch-v2-table tbody td.nmtg-dp-frozen {
+    position: sticky !important;
+    z-index: 6 !important;
+    box-shadow: 1px 0 0 #d5e1ef;
+}
+
+.dispatch-v2-table tfoot.nmtg-dp-rate-total-footer td.nmtg-dp-frozen {
+    z-index: 21 !important;
+}
+
+@media (max-width: 700px) {
+    .dispatch-v2-toolbar {
+        padding: 10px !important;
+    }
+
+    .dispatch-v2-toolbar .dvv-search-wrap {
+        max-width: none !important;
+    }
+}
+
+/* NMTG_DISPATCH_SO_AMOUNT_DEV_V1 */
+.nmtg-so-amount-value {
+    color: #174b81;
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 </style>

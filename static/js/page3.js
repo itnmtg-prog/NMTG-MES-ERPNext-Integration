@@ -919,10 +919,10 @@ function renderResults(data) {
             ${qtyBadge}
             ${daysBadge}
           </div>
-          ${IS_GAURANG_SPECIAL ? `
+          ${IS_GAURANG_SPECIAL && state === "pending" && !inTime && !["drawing", "raw material", "rm", "quality check", "qc", "store", "assembly", "cutting"].includes(procKey) ? `
           <button
             onclick="event.stopPropagation(); removeProcess('${_jsq(jc.job_card_no)}', '${_jsq(item.item_name)}', '${_jsq(proc)}')"
-            title="Remove this process"
+            title="Remove through shared Process Master"
             style="position:absolute; top:4px; right:4px; background:rgba(239,68,68,0.12); border:none;
                    color:#ef4444; border-radius:4px; width:18px; height:18px; font-size:10px;
                    cursor:pointer; display:flex; align-items:center; justify-content:center;
@@ -2648,6 +2648,7 @@ function closeRemoveProcessModal() {
 async function confirmRemoveProcess() {
   if (!_removeProcessPending) return;
   const { jobCardNo, itemName, processName } = _removeProcessPending;
+  if (!window.confirm("Remove " + processName + " from the shared Process Master? Eligible Job Cards with the same Child Code will also change. Completed or active manufacturing and historical mismatches are protected.")) return;
   const btn = document.getElementById("remove-process-confirm-btn");
   btn.textContent = "Removing...";
   btn.disabled = true;
@@ -2660,6 +2661,7 @@ async function confirmRemoveProcess() {
         job_card_no: jobCardNo,
         item_name: itemName,
         process_name: processName,
+        confirm_master_change: true,
       })
     });
     const data = await res.json();
@@ -4431,6 +4433,7 @@ function operatorOeeIsApplicable(card) {
   // Covers CNC/VMC variants such as:
   // CNC Machining, CNC Machining 1st Side, CNC Machining 2nd Side, etc.
   return (
+    processName === "finish operation" ||
     processName.startsWith("cnc machining") ||
     processName.startsWith("vmc machining")
   );
@@ -5406,6 +5409,7 @@ function operatorCollectOeePayloadV1(card) {
     .toLowerCase();
 
   if (
+    processName !== "finish operation" &&
     !processName.startsWith("cnc machining") &&
     !processName.startsWith("vmc machining")
   ) {

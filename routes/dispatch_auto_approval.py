@@ -262,10 +262,29 @@ def _target_group_keys(cursor, job_card_no=None, assembly_keys=None):
 
 
 def _fetch_target_records(cursor, group_keys):
-    records = []
+    # NMTG_DP_REQ_REUSE_V5: Within the planning rows API only, reuse
+    # hierarchy records already loaded for auto approvals when calculating
+    # FG stage quantities. The cache lives in Flask's request context.
+    # Other endpoints continue to read fresh rows as before.
+    from flask import g, has_request_context
 
-    for offset in range(0, len(group_keys), 100):
-        batch = group_keys[offset:offset + 100]
+    cache = (
+        getattr(g, '_nmtg_dp_group_cache_v5', None)
+        if has_request_context() else None
+    )
+    records = []
+    if cache is None:
+        fetch_keys = group_keys
+    else:
+        # Copy to prevent the stage calculation from modifying cached rows.
+        for key in group_keys:
+            records.extend(dict(row) for row in cache.get(key, ()))
+        fetch_keys = list(dict.fromkeys(
+            key for key in group_keys if key not in cache
+        ))
+
+    for offset in range(0, len(fetch_keys), 100):
+        batch = fetch_keys[offset:offset + 100]
         root_codes = sorted({
             str(key[3]).strip()
             for key in batch
@@ -366,7 +385,21 @@ def _fetch_target_records(cursor, group_keys):
               AND (""" + clauses + """)
             ORDER BY ji.id
         """, tuple(root_codes) + group_params)
-        records.extend(cursor.fetchall() or [])
+        fetched = cursor.fetchall() or []
+        records.extend(fetched)
+        if cache is not None:
+            # Cache only when every returned row matches an exact group key.
+            # If the database collation matches a non-exact spelling, leave
+            # this batch uncached; the original fetched result remains intact.
+            by_key = {key: [] for key in batch}
+            for row in fetched:
+                key = _group_key(row)
+                if key not in by_key:
+                    break
+                by_key[key].append(dict(row))
+            else:
+                for key in batch:
+                    cache[key] = tuple(by_key[key])
 
     return records
 

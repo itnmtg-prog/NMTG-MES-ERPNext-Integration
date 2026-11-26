@@ -35,6 +35,25 @@ def fg_search():
         "_", "\\_"
     ) + "%"
 
+    # NMTG_SEARCH_SCOPE_V1
+    scope = str(request.args.get("scope") or "all").strip().lower()
+    if scope == "wo":
+        match_sql = "jc.work_order_no LIKE %s"
+        match_params = (like,)
+    elif scope == "so":
+        match_sql = "jc.so_no LIKE %s"
+        match_params = (like,)
+    else:
+        match_sql = (
+            "CAST(ji.id AS CHAR) = %s "
+            "OR jc.so_no LIKE %s "
+            "OR jc.work_order_no LIKE %s "
+            "OR jc.customer_name LIKE %s "
+            "OR jc.parent_code LIKE %s "
+            "OR jc.assembly_name LIKE %s"
+        )
+        match_params = (term, like, like, like, like, like)
+
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
 
@@ -53,19 +72,18 @@ def fg_search():
             JOIN job_card_items ji
               ON ji.job_card_no = jc.job_card_no
             WHERE COALESCE(ji.is_deleted, 0) = 0
-              AND NULLIF(TRIM(jc.so_no), '') IS NOT NULL
               AND NULLIF(TRIM(jc.work_order_no), '') IS NOT NULL
               AND NULLIF(TRIM(jc.parent_code), '') IS NOT NULL
-              AND NULLIF(TRIM(jc.assembly_name), '') IS NOT NULL
-              AND jc.assembly_name NOT LIKE 'BOM No.:%'
-              AND jc.assembly_name <> 'WItem Desc'
+              -- NMTG_FG_TRACE_MISSING_ASSEMBLY_V1
               AND (
-                  CAST(ji.id AS CHAR) = %s
-                  OR jc.so_no LIKE %s
-                  OR jc.work_order_no LIKE %s
-                  OR jc.customer_name LIKE %s
-                  OR jc.parent_code LIKE %s
-                  OR jc.assembly_name LIKE %s
+                  NULLIF(TRIM(jc.assembly_name), '') IS NULL
+                  OR (
+                      jc.assembly_name NOT LIKE 'BOM No.:%'
+                      AND TRIM(jc.assembly_name) <> 'WItem Desc'
+                  )
+              )
+              AND (
+                  """ + match_sql + """
               )
             GROUP BY
                 jc.so_no,
@@ -75,9 +93,7 @@ def fg_search():
                 jc.assembly_name
             ORDER BY MIN(ji.id) DESC
             LIMIT 30
-        """, (
-            term, like, like, like, like, like
-        ))
+        """, match_params)
 
         rows = cur.fetchall() or []
 

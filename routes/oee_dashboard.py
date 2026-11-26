@@ -193,9 +193,9 @@ def _access_scope(cursor):
 
 
             if (
-                key.startswith(
+                (key == "finish operation" or key.startswith(
                     "cnc machining"
-                )
+                ))
                 or
                 key.startswith(
                     "vmc machining"
@@ -2278,8 +2278,8 @@ def oee_dashboard_page():
                 WHERE user_id = %s
 
                   AND (
-                        LOWER(TRIM(process_name))
-                            LIKE 'cnc machining%%'
+                        (LOWER(TRIM(process_name))
+                            LIKE 'cnc machining%%' OR LOWER(TRIM(process_name)) = 'finish operation')
 
                         OR
 

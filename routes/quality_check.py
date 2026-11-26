@@ -2007,7 +2007,7 @@ def _update_wip_from_saved_timeline():
         # Optional operator quantity-outcome payload.
         # Existing supervisor/admin requests remain backward compatible.
         outcome_keys_present = (
-            role == "operator"
+            (role == "operator" or (role == "admin" and bool(data.get("machine_oee_completion"))))
             and all(
                 key in data
                 for key in ("ok_qty", "rejected_qty", "hold_qty")
@@ -2298,7 +2298,7 @@ def _update_wip_from_saved_timeline():
         split_oee_secondary_stage = False
 
         if (
-            role == "operator"
+            role in ("operator", "admin")
             and bool(
                 data.get("machine_oee_completion")
             )
@@ -2467,7 +2467,7 @@ def _update_wip_from_saved_timeline():
         )
 
         if (
-            role == "operator"
+            role in ("operator", "admin")
             and bool(
                 data.get("machine_oee_completion")
             )
@@ -2917,7 +2917,7 @@ def _update_wip_from_saved_timeline():
 
         if incoming_receipt:
 
-            if role != "operator":
+            if role not in ("operator", "admin"):
                 return jsonify({
                     "success": False,
                     "error": (
@@ -2939,7 +2939,7 @@ def _update_wip_from_saved_timeline():
             # Previous CNC/VMC stages must use normal OEE
             # completion and cannot be bypassed by receipt.
             if (
-                old_stage_norm.startswith("cnc machining")
+                (old_stage_norm == "finish operation" or old_stage_norm.startswith("cnc machining"))
                 or old_stage_norm.startswith("vmc machining")
             ):
                 return jsonify({
@@ -2952,7 +2952,7 @@ def _update_wip_from_saved_timeline():
 
 
             if not (
-                requested_stage_norm.startswith("cnc machining")
+                (requested_stage_norm == "finish operation" or requested_stage_norm.startswith("cnc machining"))
                 or requested_stage_norm.startswith("vmc machining")
             ):
                 return jsonify({
@@ -2988,13 +2988,9 @@ def _update_wip_from_saved_timeline():
 
             # Operator must actually be assigned to the CNC/VMC
             # process they are receiving.
-            cursor.execute("""
-                SELECT process_name
-                FROM supervisor_process_access
-                WHERE user_id = %s
-            """, (
-                session.get("user_id"),
-            ))
+            _oee_entry_allotment_query_v2(
+                cursor, role, session.get("user_id")
+            )
 
             operator_assigned_processes = {
                 str(
@@ -3154,6 +3150,7 @@ def _update_wip_from_saved_timeline():
 
         # TERMINAL_C_COMPLETION_END
 
+        # OEE_ADMIN_WIP_COMPLETION_V1
         # MACHINE_OEE_OPERATION_COMPLETE_V1_PREP
         #
         # machine_oee_completion=True means:
@@ -3174,7 +3171,7 @@ def _update_wip_from_saved_timeline():
 
         if machine_oee_completion:
 
-            if role != "operator":
+            if role not in ("operator", "admin"):
 
                 return jsonify({
                     "success": False,
@@ -3192,7 +3189,7 @@ def _update_wip_from_saved_timeline():
             )
 
 
-            if not zone_login:
+            if not zone_login and role != "admin":
 
                 return jsonify({
                     "success": False,
@@ -3362,7 +3359,7 @@ def _update_wip_from_saved_timeline():
 
 
             login_zone = str(
-                zone_login.get("zone")
+                (zone_login or {}).get("zone")
                 or ""
             ).strip().upper()
 
@@ -3373,7 +3370,7 @@ def _update_wip_from_saved_timeline():
             ).strip().upper()
 
 
-            if login_zone != machine_zone:
+            if role != "admin" and login_zone != machine_zone:
 
                 return jsonify({
                     "success": False,
@@ -3398,7 +3395,7 @@ def _update_wip_from_saved_timeline():
         oee_required = (
             role == "operator"
             and (
-                normalized_oee_process.startswith("cnc machining")
+                (normalized_oee_process == "finish operation" or normalized_oee_process.startswith("cnc machining"))
                 or normalized_oee_process.startswith("vmc machining")
             )
         )
@@ -6466,299 +6463,71 @@ def merge_revoke():
 
 @quality_check_bp.route("/api/wip/remove_process", methods=["POST"])
 def remove_process():
+    """Remove an unused manufacturing stage only through the shared master writer."""
+    from services.process_route_service import RouteError, SYSTEM_KEYS, load_master_route, process_key
+    from services.process_route_sync import desired_for, plan_suffix, read, update_master_route, sync_message
+
     conn = None
     cursor = None
     try:
-        data = request.json or {}
-        job_card_no = (data.get("job_card_no") or "").strip()
-        item_name = (data.get("item_name") or "").strip()
-        process_name = (data.get("process_name") or "").strip()
-
-        # Only Gaurang (user_id=5) can remove processes
         if not is_gaurang_special_user():
-            return jsonify({
-                "success": False,
-                "error": "You do not have permission to remove processes."
-            }), 403
-
-        if not job_card_no or not process_name:
-            return jsonify({
-                "success": False,
-                "error": "job_card_no and process_name are required."
-            }), 400
-
+            return jsonify({"success": False, "error": "You do not have permission to remove processes."}), 403
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or any(not isinstance(data.get(k), str) or not data[k].strip()
+                for k in ("job_card_no", "item_name", "process_name")):
+            return jsonify({"success": False, "error": "Job Card, item and process are required."}), 400
+        if data.get("confirm_master_change") is not True:
+            return jsonify({"success": False, "error": "Confirm the shared Process Master change first."}), 400
+        job_card_no, item_name, process_name = (data[k].strip() for k in ("job_card_no", "item_name", "process_name"))
+        target_key = process_key(process_name)
+        if target_key in SYSTEM_KEYS or target_key == 'cutting':
+            return jsonify({"success": False, "error": "System stages and Cutting cannot be removed here."}), 409
         conn = get_connection()
+        conn.start_transaction(isolation_level='READ COMMITTED')
         cursor = conn.cursor(dictionary=True)
-
-        actual_job_card_no = _resolve_job_card_no(cursor, job_card_no)
-        if not actual_job_card_no:
-            return jsonify({
-                "success": False,
-                "error": f"Job Card not found: {job_card_no}"
-            }), 404
-        job_card_no = actual_job_card_no
-
-        # Fetch full process sequence ordered by id
-        cursor.execute("""
-            SELECT id, process_name, is_completed, in_time, out_time
-            FROM job_card_process_days
-            WHERE job_card_no = %s
-            ORDER BY id
-        """, (job_card_no,))
-        all_processes = cursor.fetchall()
-
-        # Find the process to remove
-        target = None
-        target_idx = None
-        for idx, row in enumerate(all_processes):
-            if _match_processes(row["process_name"], process_name):
-                target = row
-                target_idx = idx
-                break
-
-        if not target:
-            return jsonify({
-                "success": False,
-                "error": f"Process '{process_name}' not found in job card timeline."
-            }), 404
-
-        # Fetch current wip_status
-        cursor.execute("""
-            SELECT wip_status FROM job_card_items
-            WHERE job_card_no = %s AND TRIM(item_name) = TRIM(%s)
-            LIMIT 1
-        """, (job_card_no, item_name))
-        item_row = cursor.fetchone()
-        current_wip = (item_row.get("wip_status") or "") if item_row else ""
-
-        is_current_wip = _match_processes(current_wip, process_name)
-
-        # PAGE3_REMOVE_PROCESS_MASTER_SYNC_START
-        # New rule:
-        # If the removed process exists in Page2 Process Master routing for this child_code,
-        # remove it from item_processes also. This makes the change apply to all job cards
-        # of the same child_code when they are opened/synced.
-        #
-        # If the process is not part of item_processes, like Quality Check / Assembly / Store,
-        # keep it as a job-card-specific exception.
-        removed_from_process_master = False
-
-        try:
-            removed_process_name = (target.get("process_name") or "").strip()
-            removed_process_key = _norm_process_key(removed_process_name)
-
-            cursor.execute("""
-                SELECT
-                    TRIM(jc.child_code) AS child_code,
-                    ji.item_name
-                FROM job_cards jc
-                JOIN job_card_items ji
-                  ON ji.job_card_no = jc.job_card_no
-                WHERE (
-                    jc.job_card_no = %s
-                    OR (
-                        TRIM(jc.job_card_no) REGEXP '^[0-9]+$'
-                        AND CAST(TRIM(jc.job_card_no) AS UNSIGNED) = CAST(%s AS UNSIGNED)
-                    )
-                )
-                  AND COALESCE(ji.is_deleted, 0) = 0
-                ORDER BY ji.id
-                LIMIT 1
-            """, (job_card_no, job_card_no,))
-            item_row_for_master_remove = cursor.fetchone()
-
-            item_code_for_master_remove = ""
-            if item_row_for_master_remove:
-                item_code_for_master_remove = (
-                    item_row_for_master_remove.get("child_code") or "").strip()
-                item_name_for_master_remove = (
-                    item_row_for_master_remove.get("item_name") or "").strip()
-
-                if not item_code_for_master_remove and item_name_for_master_remove:
-                    cursor.execute("""
-                        SELECT item_code
-                        FROM items
-                        WHERE TRIM(item_description) = TRIM(%s)
-                        ORDER BY item_code
-                        LIMIT 1
-                    """, (item_name_for_master_remove,))
-                    found_item_for_master_remove = cursor.fetchone()
-                    if found_item_for_master_remove:
-                        item_code_for_master_remove = (
-                            found_item_for_master_remove.get("item_code") or ""
-                        ).strip()
-
-            process_id_for_master_remove = None
-            if removed_process_name:
-                cursor.execute("""
-                    SELECT id
-                    FROM processes
-                    WHERE LOWER(TRIM(process_name)) = LOWER(TRIM(%s))
-                    ORDER BY id
-                    LIMIT 1
-                """, (removed_process_name,))
-                process_row_for_master_remove = cursor.fetchone()
-                if process_row_for_master_remove:
-                    process_id_for_master_remove = process_row_for_master_remove.get(
-                        "id")
-
-            if item_code_for_master_remove and process_id_for_master_remove:
-                cursor.execute("""
-                    DELETE FROM item_processes
-                    WHERE item_code = %s
-                      AND process_id = %s
-                """, (item_code_for_master_remove, process_id_for_master_remove))
-
-                removed_from_process_master = cursor.rowcount > 0
-
-                if removed_from_process_master:
-                    _resequence_item_processes(
-                        cursor, item_code_for_master_remove)
-
-                    # Remove old job-card exceptions for this same child_code + process.
-                    # This avoids old exceptions blocking the process if it is added again later.
-                    try:
-                        _ensure_job_card_process_exclusions_table(cursor)
-                        cursor.execute("""
-                            DELETE e
-                            FROM job_card_process_exclusions e
-                            JOIN job_cards jc
-                              ON jc.job_card_no = e.job_card_no
-                            WHERE TRIM(jc.child_code) = TRIM(%s)
-                              AND e.process_name_norm = %s
-                        """, (item_code_for_master_remove, removed_process_key))
-                    except Exception as ex:
-                        print("Warning: old process exclusions cleanup failed:", ex)
-
-                    print(
-                        "Page3 process removed from Process Master:",
-                        job_card_no,
-                        item_code_for_master_remove,
-                        removed_process_name
-                    )
-
-        except Exception as ex:
-            print("Warning: process master remove failed:", ex)
-
-        if not removed_from_process_master:
-            # Process not found in item_processes.
-            # Keep old behavior: remove only from this job card as exception.
-            try:
-                _ensure_job_card_process_exclusions_table(cursor)
-                removed_process_name = (
-                    target.get("process_name") or "").strip()
-                removed_process_key = _norm_process_key(removed_process_name)
-
-                try:
-                    removed_by = (
-                        session.get("username")
-                        or session.get("user")
-                        or session.get("full_name")
-                        or "system"
-                    )
-                except Exception:
-                    removed_by = "system"
-
-                if removed_process_name and removed_process_key:
-                    cursor.execute("""
-                        INSERT INTO job_card_process_exclusions
-                        (
-                            job_card_no,
-                            process_name,
-                            process_name_norm,
-                            removed_by,
-                            removed_at
-                        )
-                        VALUES (%s, %s, %s, %s, NOW())
-                        ON DUPLICATE KEY UPDATE
-                            process_name = VALUES(process_name),
-                            removed_by = VALUES(removed_by),
-                            removed_at = NOW()
-                    """, (
-                        job_card_no,
-                        removed_process_name,
-                        removed_process_key,
-                        removed_by
-                    ))
-            except Exception as ex:
-                print("Warning: process exclusion save failed:", ex)
-        # PAGE3_REMOVE_PROCESS_MASTER_SYNC_END
-
-        # Delete the process from timeline
-        cursor.execute("""
-            DELETE FROM job_card_process_days
-            WHERE id = %s
-        """, (target["id"],))
-
-        # If removed process was current WIP â†’ move to next process
-        if is_current_wip:
-            remaining = [
-                p for p in all_processes if p["id"] != target["id"]
-            ]
-            # Find next process after removed one
-            next_process = None
-            for p in remaining:
-                if p["id"] > target["id"]:
-                    next_process = p
-                    break
-            # If no next, take previous
-            if not next_process and remaining:
-                next_process = remaining[-1]
-
-            if next_process:
-                new_wip = next_process["process_name"]
-
-                # Open next process â€” set in_time if not set
-                cursor.execute("""
-                    UPDATE job_card_process_days
-                    SET in_time = COALESCE(in_time, NOW()),
-                        out_time = NULL,
-                        is_completed = 0,
-                        actual_days = NULL,
-                        end_date = NULL
-                    WHERE id = %s
-                """, (next_process["id"],))
-
-                # Update wip_status
-                cursor.execute("""
-                    UPDATE job_card_items
-                    SET wip_status = %s, wip_stage_days = 0
-                    WHERE job_card_no = %s AND TRIM(item_name) = TRIM(%s)
-                """, (new_wip, job_card_no, item_name))
-
-        # If removed process was first (Drawing) and had in_time set
-        # â†’ pass in_time to next process
-        elif target_idx == 0 and target.get("in_time"):
-            remaining = [
-                p for p in all_processes if p["id"] != target["id"]
-            ]
-            if remaining:
-                first_remaining = remaining[0]
-                cursor.execute("""
-                    UPDATE job_card_process_days
-                    SET in_time = COALESCE(in_time, %s)
-                    WHERE id = %s
-                """, (target["in_time"], first_remaining["id"]))
-
-        # Audit trail
-        changed_by = session.get("full_name") or session.get(
-            "username") or "Gaurang"
-        cursor.execute("""
-            INSERT INTO audit_trail
-            (job_card_no, item_name, old_stage, new_stage, changed_by, changed_at)
-            VALUES (%s, %s, %s, %s, %s, NOW())
-        """, (job_card_no, item_name, process_name, "Removed", changed_by))
-
+        # Match the central writer's lock order: item -> master steps -> JC -> items -> stages.
+        cards = read(cursor, 'SELECT job_card_no,child_code FROM job_cards WHERE job_card_no=%s', (job_card_no,))
+        if len(cards) != 1:
+            raise RouteError('Job Card not found or ambiguous.')
+        job_card_no = cards[0]['job_card_no']
+        code = str(cards[0].get('child_code') or '').strip()
+        if not code or not read(cursor, 'SELECT item_code FROM items WHERE item_code=%s FOR UPDATE', (code,)):
+            raise RouteError('Job Card has no verified Child Code in Process Master.')
+        read(cursor, 'SELECT id FROM item_processes WHERE item_code=%s ORDER BY step_no,id FOR UPDATE', (code,))
+        master = load_master_route(cursor, code)
+        cards = read(cursor, 'SELECT job_card_no,child_code,final_status FROM job_cards WHERE job_card_no=%s FOR UPDATE', (job_card_no,))
+        if len(cards) != 1 or str(cards[0].get('child_code') or '').strip() != code:
+            raise RouteError('Job Card changed; refresh before retrying.')
+        items = read(cursor, 'SELECT * FROM job_card_items WHERE job_card_no=%s AND COALESCE(is_deleted,0)=0 ORDER BY id FOR UPDATE', (job_card_no,))
+        if sum(str(r.get('item_name') or '').strip() == item_name for r in items) != 1:
+            raise RouteError('Requested item is missing or ambiguous.')
+        stages = read(cursor, 'SELECT * FROM job_card_process_days WHERE job_card_no=%s ORDER BY id FOR UPDATE', (job_card_no,))
+        old = tuple(s.process_name for s in master.steps)
+        if sum(process_key(n) == target_key for n in old) != 1 or sum(process_key(r['process_name']) == target_key for r in stages) != 1:
+            raise RouteError('Process must exist exactly once in both approved master and JC timeline. Legacy exceptions are not edited here.')
+        new = tuple(n for n in old if process_key(n) != target_key)
+        if not any(process_key(n) not in SYSTEM_KEYS for n in new):
+            raise RouteError('Cannot remove the last manufacturing process.')
+        names = [r['item_name'] for r in items]
+        plan = plan_suffix(desired_for(code,old,names), desired_for(code,new,names), stages, items, cards[0]['final_status'])
+        if plan['status'] != 'sync':
+            raise RouteError('This JC is completed, already matching, or has a historical route mismatch. No change saved.')
+        result = update_master_route(cursor, code, list(new),
+            actor=session.get('username') or session.get('full_name') or 'System',
+            remark='Traceability removal of '+process_name+' requested from JC '+job_card_no,
+            origin='TRACEABILITY_REMOVE')
+        if job_card_no not in result['synced']:
+            raise RouteError('Requested JC was not synchronized. No change saved.')
         conn.commit()
-        return jsonify({
-            "success": True,
-            "message": f"Process '{process_name}' removed successfully."
-        })
-
+        return jsonify({'success': True, 'message': sync_message(result), 'sync': result})
+    except RouteError as e:
+        if conn:
+            conn.rollback()
+        return jsonify({'success': False, 'error': str(e)}), 409
     except Exception as e:
         if conn:
             conn.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        return jsonify({'success': False, 'error': str(e)}), 500
     finally:
         if cursor:
             cursor.close()
@@ -7467,7 +7236,7 @@ def operator_job_cards():
         user_id = session.get("user_id")
 
         if (
-            role != "operator"
+            role not in ("operator", "admin")
             and not is_gaurang_special_user()
         ):
             return jsonify({
@@ -7518,13 +7287,23 @@ def operator_job_cards():
         # ASSIGNED PROCESSES
         # ==============================================
 
-        cursor.execute("""
-            SELECT process_name
-            FROM supervisor_process_access
-            WHERE user_id = %s
-        """, (
-            user_id,
-        ))
+        # OEE_ADMIN_JC_QUEUE_V1
+        # Operator process assignments stay unchanged.
+        if role == "admin":
+            cursor.execute("""
+                SELECT DISTINCT TRIM(spa.process_name) AS process_name
+                FROM supervisor_process_access spa
+                JOIN oee_zone_logins zl
+                  ON zl.user_id = spa.user_id AND zl.is_active = 1
+                WHERE TRIM(COALESCE(spa.process_name,'')) <> ''
+                ORDER BY process_name
+            """)
+        else:
+            cursor.execute("""
+                SELECT process_name
+                FROM supervisor_process_access
+                WHERE user_id = %s
+            """, (user_id,))
 
         assigned = [
             r["process_name"]
@@ -7554,7 +7333,7 @@ def operator_job_cards():
 
 
         has_cnc_vmc_assignment = any(
-            p.startswith("cnc machining")
+            (p == "finish operation" or p.startswith("cnc machining"))
             or
             p.startswith("vmc machining")
             for p in assigned_norm
@@ -8030,9 +7809,9 @@ def operator_job_cards():
             # ==========================================
 
             next_is_cnc_vmc = (
-                next_process_norm.startswith(
+                (next_process_norm == "finish operation" or next_process_norm.startswith(
                     "cnc machining"
-                )
+                ))
                 or
                 next_process_norm.startswith(
                     "vmc machining"
@@ -8757,7 +8536,7 @@ def oee_machine_selection_v1():
         # ONLY OPERATOR VIEW
         # ----------------------------------------------------
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
 
             return jsonify({
                 "success": True,
@@ -8836,9 +8615,11 @@ def oee_machine_selection_v1():
             WHERE user_id = %s
 
               AND (
-                    LOWER(
+                    (LOWER(
                         TRIM(process_name)
-                    ) LIKE 'cnc machining%%'
+                    ) LIKE 'cnc machining%%' OR LOWER(
+                        TRIM(process_name)
+                    ) = 'finish operation')
 
                     OR
 
@@ -8859,8 +8640,8 @@ def oee_machine_selection_v1():
         )
 
 
-        is_cnc_vmc_operator = bool(
-            cnc_vmc_assignments
+        is_cnc_vmc_operator = (
+            role == "admin" or bool(cnc_vmc_assignments)
         )
 
 
@@ -9054,7 +8835,7 @@ def _machine_oee_operator_page_impl_v1(
         ).strip().lower()
 
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
 
             return (
                 "This page is available only "
@@ -9085,14 +8866,26 @@ def _machine_oee_operator_page_impl_v1(
             _zcursor = _zconn.cursor(dictionary=True)
             try:
                 _zone = _get_oee_zone_login_v1(_zcursor)
-                if _zone:
-                    _zone_name = (_zone.get("zone") or "").strip().upper()
-                    _zcursor.execute(
-                        "SELECT id FROM oee_machines"
-                        " WHERE UPPER(TRIM(zone)) = %s AND is_active = 1"
-                        " ORDER BY machine_no LIMIT 1",
-                        (_zone_name,)
-                    )
+                if _zone or role == "admin":
+                    if role == "admin":
+                        # Admin has no zone binding. Default to the first
+                        # active CNC/VMC machine; the existing machine tabs
+                        # allow switching to any other active machine.
+                        _zcursor.execute(
+                            "SELECT id FROM oee_machines"
+                            " WHERE is_active = 1"
+                            " AND UPPER(TRIM(machine_category)) IN ('CNC','VMC')"
+                            " ORDER BY FIELD(UPPER(TRIM(zone)),"
+                            " 'A','B','C','D','E'), machine_no LIMIT 1"
+                        )
+                    else:
+                        _zone_name = (_zone.get("zone") or "").strip().upper()
+                        _zcursor.execute(
+                            "SELECT id FROM oee_machines"
+                            " WHERE UPPER(TRIM(zone)) = %s AND is_active = 1"
+                            " ORDER BY machine_no LIMIT 1",
+                            (_zone_name,)
+                        )
                     _first = _zcursor.fetchone()
                     if _first:
                         return redirect(
@@ -9185,9 +8978,11 @@ def _machine_oee_operator_page_impl_v1(
             WHERE user_id = %s
 
               AND (
-                    LOWER(
+                    (LOWER(
                         TRIM(process_name)
-                    ) LIKE 'cnc machining%%'
+                    ) LIKE 'cnc machining%%' OR LOWER(
+                        TRIM(process_name)
+                    ) = 'finish operation')
 
                     OR
 
@@ -9207,6 +9002,7 @@ def _machine_oee_operator_page_impl_v1(
         )
 
 
+        # OEE_ADMIN_PAGE_ACCESS_V1
         # OEE_ZONE_MACHINE_PAGE_ACCESS_V1
         zone_login = (
             _get_oee_zone_login_v1(
@@ -9218,6 +9014,7 @@ def _machine_oee_operator_page_impl_v1(
         if (
             not cnc_vmc_access
             and not zone_login
+            and role != "admin"
         ):
 
             return (
@@ -9360,6 +9157,18 @@ def _machine_oee_operator_page_impl_v1(
 
             zone_machines_list = cursor.fetchall()
 
+        elif role == "admin":
+            # Admin gets the same machine tab strip, across all zones.
+            cursor.execute("""
+                SELECT id, machine_no, machine_name, machine_category, zone
+                FROM oee_machines
+                WHERE is_active = 1
+                  AND UPPER(TRIM(machine_category)) IN ('CNC', 'VMC')
+                ORDER BY FIELD(UPPER(TRIM(zone)), 'A','B','C','D','E'),
+                         machine_no
+            """)
+            zone_machines_list = cursor.fetchall() or []
+
         else:
             zone_machines_list = [{
                 "id":               machine.get("id"),
@@ -9460,7 +9269,7 @@ def machine_oee_pending_check_v1(machine_id):
         ).strip().lower()
 
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -9707,7 +9516,7 @@ def machine_oee_start_run_v1():
             or ""
         ).strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -9913,7 +9722,8 @@ def machine_oee_start_run_v1():
         )
 
 
-        if zone_login:
+        # OEE_ADMIN_ZONE_PARITY_V3: shared Zone and Admin select an actual operator.
+        if zone_login or role == "admin":
 
             requested_master_id = (
                 data.get(
@@ -10583,15 +10393,8 @@ def machine_oee_start_run_v1():
                         }), 409
 
                     # Operator must be allotted.
-                    cursor.execute(
-                        """
-                        SELECT process_name
-                        FROM supervisor_process_access
-                        WHERE user_id = %s
-                        """,
-                        (
-                            session.get("user_id"),
-                        ),
+                    _oee_entry_allotment_query_v2(
+                        cursor, role, session.get("user_id")
                     )
 
                     _pc_allotted = {
@@ -10873,15 +10676,8 @@ def machine_oee_start_run_v1():
                     # Reuse allotted set if change_current
                     # already fetched it; otherwise fetch now.
                     if "_pc_allotted" not in locals():
-                        cursor.execute(
-                            """
-                            SELECT process_name
-                            FROM supervisor_process_access
-                            WHERE user_id = %s
-                            """,
-                            (
-                                session.get("user_id"),
-                            ),
+                        _oee_entry_allotment_query_v2(
+                            cursor, role, session.get("user_id")
                         )
 
                         _pc_allotted = {
@@ -11118,9 +10914,9 @@ def machine_oee_start_run_v1():
         #
         # required_category is still derived because the run record
         # and the logs read better with it, but it decides nothing.
-        if current_process_lower.startswith(
+        if (current_process_lower == "finish operation" or current_process_lower.startswith(
             "cnc machining"
-        ):
+        )):
             required_category = "CNC"
 
         elif current_process_lower.startswith(
@@ -11136,21 +10932,9 @@ def machine_oee_start_run_v1():
         # OPERATOR MUST BE ASSIGNED TO THIS EXACT PROCESS
         # ----------------------------------------------------
 
-        cursor.execute("""
-            SELECT
-                1 AS allowed
-
-            FROM supervisor_process_access
-
-            WHERE user_id = %s
-              AND LOWER(TRIM(process_name))
-                  = LOWER(TRIM(%s))
-
-            LIMIT 1
-        """, (
-            user_id,
-            current_process,
-        ))
+        _oee_entry_allotment_query_v2(
+            cursor, role, user_id, current_process
+        )
 
 
         if not cursor.fetchone():
@@ -11963,7 +11747,7 @@ def machine_oee_void_run_v1(run_id):
     try:
         role = str(session.get("role") or "").strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
             return jsonify({
                 "success": False,
                 "error": "Operator access required."
@@ -12094,7 +11878,7 @@ def machine_oee_run_production_v1(run_id):
         ).strip().lower()
 
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -12652,7 +12436,7 @@ def machine_oee_activity_run_losses_v87(activity_run_id):
     conn = None
     cursor = None
     try:
-        if str(session.get("role") or "").strip().lower() != "operator":
+        if str(session.get("role") or "").strip().lower() not in ("operator", "admin"):
             return jsonify({"success": False, "error": "Operator access required."}), 403
 
         conn = get_connection()
@@ -12849,7 +12633,7 @@ def machine_oee_activity_run_complete_v86():
         if str(
             session.get("role")
             or ""
-        ).strip().lower() != "operator":
+        ).strip().lower() not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -13193,7 +12977,7 @@ def machine_oee_activity_run_start_v85():
         if str(
             session.get("role")
             or ""
-        ).strip().lower() != "operator":
+        ).strip().lower() not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -13459,7 +13243,7 @@ def machine_oee_activity_run_start_v85():
         )
 
 
-        if zone_login:
+        if zone_login or str(session.get("role") or "").strip().lower() == "admin":
 
             requested_master_id = (
                 data.get(
@@ -13727,7 +13511,7 @@ def machine_oee_tooling_master_v3():
         if str(
             session.get("role")
             or ""
-        ).strip().lower() != "operator":
+        ).strip().lower() not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -14141,7 +13925,7 @@ def machine_oee_tooling_entries_v4():
             or ""
         ).strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
             return jsonify({
                 "success": False,
                 "error": "Operator access required."
@@ -14472,7 +14256,7 @@ def machine_oee_tooling_entries_v4():
                 or ""
             ).strip()
 
-            if zone_login:
+            if zone_login or role == "admin":
                 if (
                     not requested_master_id
                     and not requested_employee_no
@@ -15186,7 +14970,7 @@ def machine_oee_tooling_history_v124e():
             or ""
         ).strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -15326,7 +15110,7 @@ def machine_oee_tooling_history_v124e():
         ]
 
 
-        if zone_login:
+        if zone_login or role == "admin":
 
             if operator_master_id <= 0:
 
@@ -16887,7 +16671,7 @@ def machine_oee_activity_master_v84():
         if str(
             session.get("role")
             or ""
-        ).strip().lower() != "operator":
+        ).strip().lower() not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -17036,7 +16820,7 @@ def machine_oee_loss_master_v1():
         if str(
             session.get("role")
             or ""
-        ).strip().lower() != "operator":
+        ).strip().lower() not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -17145,7 +16929,7 @@ def machine_oee_run_losses_v1(run_id):
     conn = None
     cursor = None
     try:
-        if str(session.get("role") or "").strip().lower() != "operator":
+        if str(session.get("role") or "").strip().lower() not in ("operator", "admin"):
             return jsonify({"success": False, "error": "Operator access required."}), 403
 
         conn = get_connection()
@@ -17408,7 +17192,7 @@ def machine_oee_delete_run_loss_v1(run_id, event_id):
     conn = None
     cursor = None
     try:
-        if str(session.get("role") or "").strip().lower() != "operator":
+        if str(session.get("role") or "").strip().lower() not in ("operator", "admin"):
             return jsonify({"success": False, "error": "Operator access required."}), 403
 
         conn = get_connection()
@@ -17470,7 +17254,7 @@ def machine_oee_live_session_calc_v1(session_id):
     conn = None
     cursor = None
     try:
-        if str(session.get("role") or "").strip().lower() != "operator":
+        if str(session.get("role") or "").strip().lower() not in ("operator", "admin"):
             return jsonify({"success": False, "error": "Operator access required."}), 403
 
         conn = get_connection()
@@ -17624,7 +17408,7 @@ def machine_oee_typed_kpi_preview_v1():
 
         if str(
             session.get("role") or ""
-        ).strip().lower() != "operator":
+        ).strip().lower() not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -17924,7 +17708,7 @@ def machine_oee_current_session_kpi_v1(machine_id):
     conn = None
     cursor = None
     try:
-        if str(session.get("role") or "").strip().lower() != "operator":
+        if str(session.get("role") or "").strip().lower() not in ("operator", "admin"):
             return jsonify({"success": False, "error": "Operator access required."}), 403
 
         shift_name = str(request.args.get("shift_name") or "").strip()
@@ -18263,7 +18047,7 @@ def oee_zone_machine_workspace_v1():
         ).strip().lower()
 
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -18277,6 +18061,28 @@ def oee_zone_machine_workspace_v1():
             dictionary=True
         )
 
+
+        # OEE_ADMIN_ALL_ZONE_MACHINES_V1
+        # Only the Admin role can bypass the zone filter. Zone logins
+        # continue through the original branch below, unchanged.
+        if role == "admin":
+            cursor.execute("""
+                SELECT id, machine_no, machine_name, machine_category, zone
+                FROM oee_machines
+                WHERE is_active = 1
+                  AND UPPER(TRIM(machine_category)) IN ('CNC', 'VMC')
+                ORDER BY FIELD(UPPER(TRIM(zone)), 'A','B','C','D','E'),
+                         machine_no
+            """)
+            machines = cursor.fetchall() or []
+            return jsonify({
+                "success": True,
+                "is_zone_oee_login": False,
+                "is_admin_oee_login": True,
+                "zone": "ALL",
+                "machine_count": len(machines),
+                "machines": machines,
+            })
 
         zone_login = (
             _get_oee_zone_login_v1(
@@ -18726,7 +18532,7 @@ def oee_actual_operator_options_v1():
         if str(
             session.get("role")
             or ""
-        ).strip().lower() != "operator":
+        ).strip().lower() not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -18921,7 +18727,7 @@ def machine_oee_run_completion_context_v2(run_id):
         ).strip().lower()
 
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -20005,8 +19811,8 @@ def _oee_v13_machine_access(
             FROM supervisor_process_access
             WHERE user_id = %s
               AND (
-                    LOWER(process_name)
-                        LIKE 'cnc machining%%'
+                    (LOWER(process_name)
+                        LIKE 'cnc machining%%' OR LOWER(process_name) = 'finish operation')
                  OR LOWER(process_name)
                         LIKE 'vmc machining%%'
               )
@@ -20417,7 +20223,13 @@ def machine_oee_machine_losses_v13(machine_id):
             data.get("operator_employee_no") or data.get("employee_no") or ""
         ).strip()
 
-        if zone_login and (requested_master_id or requested_employee_no):
+        if role == "admin" and not (requested_master_id or requested_employee_no):
+            return jsonify({
+                "success": False,
+                "error": "Please select the Actual Operator before saving losses.",
+            }), 400
+
+        if (zone_login or role == "admin") and (requested_master_id or requested_employee_no):
             master_operator = _oee_operator_master_resolve_v24(
                 cursor, requested_master_id, requested_employee_no
             )
@@ -20670,7 +20482,7 @@ def oee_machine_summary_page_v1():
                 FROM supervisor_process_access
                 WHERE user_id = %s
                   AND (
-                    LOWER(TRIM(process_name)) LIKE 'cnc machining%%'
+                    (LOWER(TRIM(process_name)) LIKE 'cnc machining%%' OR LOWER(TRIM(process_name)) = 'finish operation')
                     OR LOWER(TRIM(process_name)) LIKE 'vmc machining%%'
                   )
                 LIMIT 1
@@ -21983,6 +21795,51 @@ def machine_oee_shift_capacity_v1(machine_id):
 # Read-only. Writes nothing.
 # ============================================================
 
+# OEE_ADMIN_PROCESS_ACCESS_V2
+# One source of truth for entry process allotments.
+# Operator/Zone: only their personal User Management process access.
+# Admin: union of active OEE zone accounts, exactly as the existing
+# /api/oee-machine/oee-allowed-processes endpoint defines OEE processes.
+# Read-only; never changes JC routes, movements, quantities or OEE formulas.
+def _oee_entry_allotment_query_v2(cursor, role, user_id, process_name=None):
+    if role == "admin":
+        if process_name is None:
+            cursor.execute("""
+                SELECT DISTINCT TRIM(spa.process_name) AS process_name
+                FROM supervisor_process_access spa
+                JOIN oee_zone_logins ozl
+                  ON ozl.user_id = spa.user_id
+                 AND ozl.is_active = 1
+                WHERE TRIM(COALESCE(spa.process_name, '')) <> ''
+                ORDER BY process_name
+            """)
+        else:
+            cursor.execute("""
+                SELECT 1 AS allowed
+                FROM supervisor_process_access spa
+                JOIN oee_zone_logins ozl
+                  ON ozl.user_id = spa.user_id
+                 AND ozl.is_active = 1
+                WHERE LOWER(TRIM(spa.process_name)) = LOWER(TRIM(%s))
+                LIMIT 1
+            """, (process_name,))
+    else:
+        if process_name is None:
+            cursor.execute("""
+                SELECT process_name
+                FROM supervisor_process_access
+                WHERE user_id = %s
+            """, (user_id,))
+        else:
+            cursor.execute("""
+                SELECT 1 AS allowed
+                FROM supervisor_process_access
+                WHERE user_id = %s
+                  AND LOWER(TRIM(process_name)) = LOWER(TRIM(%s))
+                LIMIT 1
+            """, (user_id, process_name))
+
+
 @quality_check_bp.route(
     "/api/oee-machine/process-change-options",
     methods=["GET"],
@@ -21998,7 +21855,7 @@ def oee_machine_process_change_options_v1():
             or ""
         ).strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
             return jsonify({
                 "success": False,
                 "error": "Operator login required.",
@@ -22018,13 +21875,8 @@ def oee_machine_process_change_options_v1():
         conn = get_connection()
         cursor = conn.cursor(dictionary=True)
 
-        cursor.execute(
-            """
-            SELECT process_name
-            FROM supervisor_process_access
-            WHERE user_id = %s
-            """,
-            (session.get("user_id"),),
+        _oee_entry_allotment_query_v2(
+            cursor, role, session.get("user_id")
         )
 
         allotted = []
@@ -22284,7 +22136,7 @@ def oee_machine_jc_previous_entries_v1():
             or ""
         ).strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
 
             return jsonify({
                 "success": False,
@@ -23355,7 +23207,7 @@ def oee_external_jc_start_run_v1():
             session.get("role") or ""
         ).strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
             return jsonify({
                 "success": False,
                 "error": "Operator access required.",
@@ -23543,7 +23395,7 @@ def oee_external_jc_start_run_v1():
 
         zone_login = _get_oee_zone_login_v1(cursor)
 
-        if zone_login:
+        if zone_login or role == "admin":
 
             master = _oee_operator_master_resolve_v24(
                 cursor,
@@ -23558,14 +23410,14 @@ def oee_external_jc_start_run_v1():
             )
 
             login_zone = str(
-                zone_login.get("zone") or ""
+                (zone_login or {}).get("zone") or ""
             ).strip().upper()
 
             machine_zone = str(
                 machine.get("zone") or ""
             ).strip().upper()
 
-            if login_zone != machine_zone:
+            if zone_login and login_zone != machine_zone:
                 conn.rollback()
                 return jsonify({
                     "success": False,
@@ -23586,16 +23438,8 @@ def oee_external_jc_start_run_v1():
             }), 401
 
         # ---- allotment -------------------------------------
-        cursor.execute(
-            """
-            SELECT 1
-            FROM supervisor_process_access
-            WHERE user_id = %s
-              AND LOWER(TRIM(process_name))
-                  = LOWER(TRIM(%s))
-            LIMIT 1
-            """,
-            (user_id, process_name),
+        _oee_entry_allotment_query_v2(
+            cursor, role, user_id, process_name
         )
 
         if not cursor.fetchone():
@@ -23740,7 +23584,7 @@ def oee_external_jc_complete_v1(_payload=None):
         # job card to this function in-process. That caller has
         # already checked the role, so the operator-only gate
         # applies to direct HTTP calls only.
-        if role != "operator" and _payload is None:
+        if role not in ("operator", "admin") and _payload is None:
             return jsonify({
                 "success": False,
                 "error": "Operator access required.",
@@ -23998,7 +23842,7 @@ def oee_route_add_process_v1():
 
         role = str(session.get("role") or "").strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
             return jsonify({
                 "success": False,
                 "error": "Operator access required.",
@@ -24035,13 +23879,8 @@ def oee_route_add_process_v1():
 
         job_card_no = actual_jc
 
-        cursor.execute(
-            """
-            SELECT process_name
-            FROM supervisor_process_access
-            WHERE user_id = %s
-            """,
-            (session.get("user_id"),),
+        _oee_entry_allotment_query_v2(
+            cursor, role, session.get("user_id")
         )
 
         allotted = {
@@ -24243,7 +24082,7 @@ def oee_only_start_run_v1():
 
         role = str(session.get("role") or "").strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
             return jsonify({
                 "success": False,
                 "error": "Operator access required.",
@@ -24423,7 +24262,7 @@ def oee_only_start_run_v1():
 
         zone_login = _get_oee_zone_login_v1(cursor)
 
-        if zone_login:
+        if zone_login or role == "admin":
 
             master = _oee_operator_master_resolve_v24(
                 cursor,
@@ -24438,14 +24277,14 @@ def oee_only_start_run_v1():
             )
 
             login_zone = str(
-                zone_login.get("zone") or ""
+                (zone_login or {}).get("zone") or ""
             ).strip().upper()
 
             machine_zone = str(
                 machine.get("zone") or ""
             ).strip().upper()
 
-            if login_zone != machine_zone:
+            if zone_login and login_zone != machine_zone:
                 conn.rollback()
                 return jsonify({
                     "success": False,
@@ -24465,16 +24304,8 @@ def oee_only_start_run_v1():
                 ),
             }), 401
 
-        cursor.execute(
-            """
-            SELECT 1
-            FROM supervisor_process_access
-            WHERE user_id = %s
-              AND LOWER(TRIM(process_name))
-                  = LOWER(TRIM(%s))
-            LIMIT 1
-            """,
-            (user_id, process_name),
+        _oee_entry_allotment_query_v2(
+            cursor, role, user_id, process_name
         )
 
         if not cursor.fetchone():
@@ -24593,7 +24424,7 @@ def oee_vue_active_run_v1(machine_id):
 
         role = str(session.get("role") or "").strip().lower()
 
-        if role != "operator":
+        if role not in ("operator", "admin"):
             return jsonify({
                 "success": False,
                 "error": "Operator access required.",

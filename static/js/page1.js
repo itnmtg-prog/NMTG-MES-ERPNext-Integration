@@ -172,80 +172,59 @@ function onItemNameKeydown(e) {
 }
 
 // ── Process / autofill ────────────────────────────────────────────────────────
+let approvedManualKey = "";
+let manualRouteRequest = 0;
+function manualRouteKey() {
+  return JSON.stringify([document.getElementById("child_code_manual").value.trim(), document.getElementById("item_name").value.trim()]);
+}
 function fillItemDetails(item) {
   document.getElementById("item-autofill").style.display = "block";
   document.getElementById("af_material").value = item.material || "";
   document.getElementById("af_size").value = item.size || "";
   document.getElementById("af_part_name").value = item.part_name || "";
+  void loadApprovedManualRoute();
+}
+function fillItemDetailsFromBom(data) { fillItemDetails(data); }
+function removeBomProcess() { showToast("Change the approved route in Process Master.", "error"); }
+function addBomProcess() { showToast("Change the approved route in Process Master.", "error"); }
+function renderAddProcessRow() { /* Process Master owns the route. */ }
+async function loadApprovedManualRoute() {
+  const key = manualRouteKey();
+  const [child, item] = JSON.parse(key);
+  const serial = ++manualRouteRequest;
+  approvedManualKey = "";
+  bomProcessList = [];
   const grid = document.getElementById("process-days-grid");
-  grid.innerHTML = "";
-  const processes = [];
-  for (let i = 1; i <= PROCESS_STAGE_COUNT; i++) { const p = item["p" + i]; if (p) processes.push(p); }
-  processes.forEach((proc, idx) => {
-    const normProc = (proc || "").trim().toLowerCase();
-    const defDays = Object.prototype.hasOwnProperty.call(defaultDays, normProc) ? defaultDays[normProc] : 0;
-    const div = document.createElement("div");
-    div.className = "process-day-item";
-    div.innerHTML = `<label>P${idx + 1}: ${proc}</label><input type="number" id="pdays_${idx}" placeholder="Days" min="0" value="${defDays}" oninput="updateTotalDays()" data-process="${proc}" />`;
-    grid.appendChild(div);
-  });
+  grid.replaceChildren();
   updateTotalDays();
-}
-
-function fillItemDetailsFromBom(data) {
-  document.getElementById("item-autofill").style.display = "block";
-  document.getElementById("af_material").value = data.material || "";
-  document.getElementById("af_size").value = data.size || "";
-  document.getElementById("af_part_name").value = data.part_name || "";
-  const grid = document.getElementById("process-days-grid");
-  grid.innerHTML = "";
-  bomProcessList.forEach((proc, idx) => {
-    const normProc = (proc.process_name || "").trim().toLowerCase();
-    const defDays = Object.prototype.hasOwnProperty.call(defaultDays, normProc) ? defaultDays[normProc] : 0;
-    const div = document.createElement("div");
-    div.className = "process-day-item";
-    div.dataset.idx = idx;
-    div.innerHTML = `
-      <label>P${idx + 1}: <span class="proc-label">${proc.process_name}</span>
-        <button type="button" onclick="removeBomProcess(${idx})" title="Remove" style="margin-left:6px;background:none;border:none;color:#ef4444;cursor:pointer;font-size:13px;line-height:1;">✕</button>
-      </label>
-      <input type="number" id="pdays_${idx}" placeholder="Days" min="0" value="${defDays}" oninput="updateTotalDays()" data-process="${proc.process_name}" />`;
-    grid.appendChild(div);
-  });
-  renderAddProcessRow();
-  updateTotalDays();
-}
-
-function removeBomProcess(idx) {
-  bomProcessList.splice(idx, 1);
-  fillItemDetailsFromBom({
-    material: document.getElementById("af_material").value,
-    size: document.getElementById("af_size").value,
-    part_name: document.getElementById("af_part_name").value,
-  });
-}
-
-function renderAddProcessRow() {
-  const grid = document.getElementById("process-days-grid");
-  const addRow = document.createElement("div");
-  addRow.className = "process-day-item"; addRow.id = "add-process-row"; addRow.style.gridColumn = "1/-1";
-  addRow.innerHTML = `<div style="display:flex;gap:8px;align-items:center;margin-top:6px;">
-    <input type="text" id="new-process-input" placeholder="Add process name..." style="flex:1;padding:6px 10px;border:1px solid var(--border);border-radius:4px;font-size:13px;font-family:'IBM Plex Sans',sans-serif;" />
-    <button type="button" onclick="addBomProcess()" style="padding:6px 14px;background:var(--accent);color:#fff;border:none;border-radius:4px;font-size:13px;cursor:pointer;">+ Add</button>
-  </div>`;
-  grid.appendChild(addRow);
-}
-
-function addBomProcess() {
-  const input = document.getElementById("new-process-input");
-  const name = (input?.value || "").trim();
-  if (!name) { showToast("Enter a process name to add.", "error"); return; }
-  bomProcessList.push({ step_no: bomProcessList.length + 1, process_name: name });
-  fillItemDetailsFromBom({
-    material: document.getElementById("af_material").value,
-    size: document.getElementById("af_size").value,
-    part_name: document.getElementById("af_part_name").value,
-  });
+  if (!child || !item) return false;
+  try {
+    const res = await fetch(`/api/job_card/manual_route/${encodeURIComponent(child)}?item_name=${encodeURIComponent(item)}`);
+    const data = await res.json();
+    if (serial !== manualRouteRequest || key !== manualRouteKey()) return false;
+    if (!res.ok || !data.success || !Array.isArray(data.processes)) {
+      showToast(data.error || "Approved Process Master route required.", "error");
+      return false;
+    }
+    bomProcessList = data.processes;
+    document.getElementById("item-autofill").style.display = "block";
+    data.processes.forEach((p, idx) => {
+      const div = document.createElement("div");
+      div.className = "process-day-item";
+      const label = document.createElement("label");
+      label.textContent = `P${idx + 1}: ${p.process_name}`;
+      const input = document.createElement("input");
+      input.type = "number"; input.id = `pdays_${idx}`; input.readOnly = true;
+      input.value = p.days; input.dataset.process = p.process_name;
+      div.append(label, input); grid.appendChild(div);
+    });
+    approvedManualKey = key;
+    updateTotalDays();
+    return true;
+  } catch (e) {
+    if (serial === manualRouteRequest) showToast("Unable to load approved Process Master route.", "error");
+    return false;
+  }
 }
 
 function updateTotalDays() {
@@ -258,7 +237,7 @@ function updateTotalDays() {
 }
 
 function clearAutofill() {
-  selectedItemId = null; bomProcessList = [];
+  selectedItemId = null; bomProcessList = []; approvedManualKey = ""; manualRouteRequest++;
   const el = document.getElementById("item-autofill");
   if (el) el.style.display = "none";
   ["af_material", "af_size", "af_part_name"].forEach(id => { const e = document.getElementById(id); if (e) e.value = ""; });
@@ -560,6 +539,11 @@ async function submitJobCard() {
   const total_days = parseInt(document.getElementById("total-days-display").textContent) || 0;
   const customer_name = document.getElementById("customer_name").value.trim();
 
+  if (!child_code || !item_name) { showToast("Child Code and item name are required.", "error"); return; }
+  if (approvedManualKey !== manualRouteKey()) {
+    if (await loadApprovedManualRoute()) showToast("Approved route loaded. Verify it and click Save again.", "success");
+    return;
+  }
   const processDays = {};
   document.querySelectorAll("[id^='pdays_']").forEach(inp => {
     processDays[inp.dataset.process] = { days: parseInt(inp.value) || 0, lead_date: null };
@@ -643,6 +627,9 @@ document.addEventListener("DOMContentLoaded", function () {
     parentCode.addEventListener("input", function () { this.value = this.value.replace(/[^a-zA-Z0-9]/g, ""); });
     parentCode.addEventListener("blur", function () { lookupParentCode(this.value.trim()); });
   }
+
+  const manualChild = document.getElementById("child_code_manual");
+  if (manualChild) manualChild.addEventListener("blur", () => { if (manualRouteKey() !== approvedManualKey) void loadApprovedManualRoute(); });
 
   // Customer autocomplete
   const customerInput = document.getElementById("customer_name");

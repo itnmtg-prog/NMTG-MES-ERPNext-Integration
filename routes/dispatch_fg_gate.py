@@ -217,6 +217,10 @@ def _nmtg_billing_qty_reasons(rows, family, planned):
 
 
 def _nmtg_auto_internal_billing(cur, item_id, group, actor):
+    # NMTG_ADV_SO_ALLOC_V1: Internal auto billing is whole-WO.
+    from routes.dispatch_planning import _advance_has_so_reservations
+    if _advance_has_so_reservations(cur, item_id):
+        return False, 'SO allocation exists; WO-wide auto billing skipped'
     from routes.dispatch_fg_product_flow import (
         resolve_fg_product_flow
     )

@@ -1,0 +1,723 @@
+/* The OEE Summary table stylesheet is reused; overrides are scoped to this screen. */
+#cnc-intake-vue{width:100%;min-width:0}.cnc-page{min-height:0;padding:22px 24px;font-family:"IBM Plex Sans","Segoe UI",sans-serif}.cnc-page .dvv-title-row h1{font-size:26px}.cnc-page .dvv-header p{font-size:14px}.cnc-page .dvv-breadcrumb{font-size:12px}.cnc-page .dvv-tabs button{font-size:14px;padding:10px 14px}.cnc-count{background:var(--dvv-surface-soft);border:1px solid var(--dvv-border);padding:2px 6px;border-radius:4px;font-size:12px}.cnc-page .dvv-table-info strong{font-size:14px}.cnc-page .dvv-table-info span{font-size:12px}.cnc-page .dvv-table-scroll{max-height:calc(100vh - 295px);min-height:220px;overflow:auto}.cnc-table{font-size:14px!important;table-layout:fixed!important}.cnc-table th{font-size:13px!important;height:40px!important;position:relative}.cnc-table td{font-size:14px;height:48px;padding:5px 8px!important;line-height:1.2!important;cursor:default;overflow:hidden;text-overflow:ellipsis;max-width:240px}.cnc-table th:first-child,.cnc-table td:first-child{position:sticky;left:0;z-index:2;box-shadow:2px 0 4px #00000008}.cnc-table th:first-child{z-index:15}.cnc-table thead{z-index:20}.cnc-page .dvv-th-filter{width:27px;height:28px;flex-basis:27px}.cnc-page .dvv-th-filter i{font-size:12px}.cnc-page .dvv-th-sort{font-size:13px}.cnc-table .cnc-process{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cnc-table small{display:block;font-size:11px;color:var(--dvv-muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cnc-jc{font-weight:600;color:var(--dvv-blue-dark)}.cnc-urgent{color:#c1513b;margin-left:6px;font-size:11px}.cnc-table .cnc-current{color:var(--dvv-blue-dark)}.cnc-table .cnc-previous{color:var(--dvv-orange)}.cnc-select{width:100%;height:33px;font-size:13px!important;min-width:0}.cnc-select .p-select-label{padding:7px 8px;font-size:13px;overflow:hidden;text-overflow:ellipsis}.cnc-select .p-select-dropdown{width:26px}.cnc-table .p-button{font-size:12px;white-space:nowrap;padding:6px 9px}.cnc-actions{display:flex;gap:6px}.cnc-actions button{width:30px;height:30px;border:1px solid var(--dvv-border);border-radius:5px;background:var(--dvv-surface);color:var(--dvv-blue-dark);cursor:pointer}.cnc-actions button:hover:not(:disabled){background:var(--dvv-blue-soft)}.cnc-actions .cnc-delete{color:var(--dvv-red)}.cnc-actions button:disabled{opacity:.35;cursor:default}.cnc-resize{position:absolute;right:0;top:0;bottom:0;width:5px;cursor:col-resize}.cnc-resize:hover{background:#0288f7}.cnc-ellipsis{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.cnc-pages{display:flex;gap:8px;align-items:center;font-size:13px}.cnc-page .dvv-pagination{padding:9px 12px;min-height:48px}.cnc-page .dvv-page-count{font-size:13px}.cnc-link{border:0;background:none;color:var(--dvv-blue-dark);font:inherit;font-size:12px;cursor:pointer}.cnc-message{padding:11px 13px;border:1px solid var(--dvv-border);background:var(--dvv-surface);border-radius:6px;margin:10px 0;font-size:14px}.cnc-message.error{color:var(--dvv-red);background:var(--dvv-red-soft)}.cnc-message.success{color:var(--dvv-green);background:var(--dvv-green-soft)}.cnc-message button{border:0;background:none;text-decoration:underline;color:inherit;cursor:pointer}.cnc-note{font-size:12px;line-height:1.6;color:var(--dvv-muted);margin:12px 0}.cnc-empty{padding:40px!important;text-align:center;font-size:14px!important}.cnc-filter-sort{display:flex;gap:8px;margin-bottom:12px}.cnc-filter-select{display:flex;justify-content:space-between;margin:10px 0}.cnc-filter-select button{background:none;border:0;color:#0967ad;font-size:12px;cursor:pointer}.cnc-filter-values{max-height:260px;overflow:auto;border-top:1px solid #e2e6ea;border-bottom:1px solid #e2e6ea;padding:6px 0}.cnc-filter-values label{display:flex;align-items:center;gap:9px;padding:8px 4px;font-size:14px;cursor:pointer;overflow-wrap:anywhere}.cnc-filter-values input{accent-color:#0288f7;width:15px;height:15px;flex-shrink:0}.cnc-filter-dialog .p-dialog-title{font-size:16px}.cnc-filter-dialog .p-dialog-footer{gap:8px}.cnc-page button:focus-visible{outline:2px solid #0288f7;outline-offset:2px}@media(max-width:800px){.cnc-page{padding:16px 10px}.cnc-page .dvv-table-info-right>span{display:none}.cnc-page .dvv-table-info{flex-wrap:wrap}.cnc-page .dvv-tabs{overflow:auto}.cnc-page .dvv-tabs button{white-space:nowrap;padding:9px}.cnc-page .dvv-table-scroll{max-height:65vh}.cnc-page .dvv-pagination{flex-wrap:wrap}}
+
+/* WO tree uses the existing table cells, widths and grid. */
+.cnc-table .cnc-wo-row td{height:42px;background:var(--dvv-surface)!important;border-bottom:1px solid var(--dvv-border)}
+.cnc-wo-toggle{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:0;background:transparent;color:var(--dvv-blue-dark);padding:4px 0;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.cnc-wo-toggle strong{overflow:hidden;text-overflow:ellipsis}.cnc-wo-toggle i{font-size:10px;flex-shrink:0}.cnc-wo-toggle:hover strong{text-decoration:underline}
+.cnc-wo-count{font-size:13px;font-weight:600;color:var(--dvv-text-2)}.cnc-wo-hint{font-size:12px;color:var(--dvv-muted)}
+.cnc-table .cnc-jc-child td:first-child{padding-left:23px!important}.cnc-jc-child td:first-child:before{content:'';position:absolute;left:8px;top:0;height:50%;width:9px;border-left:1px solid var(--dvv-border-strong);border-bottom:1px solid var(--dvv-border-strong)}
+.cnc-page .dvv-table-info-right{flex-wrap:wrap;justify-content:flex-end}
+
+/* Match prototype What to Plan: shared first-column hierarchy and subtle WO rows. */
+.cnc-table .cnc-wo-row td{background:#eef4fb!important;border-top:2px solid var(--dvv-surface);border-bottom:1px solid #d5e2f0;cursor:pointer;height:54px}
+.cnc-table .cnc-wo-row:hover td{background:#e3edf9!important}
+.cnc-table .cnc-parent-count{margin-left:17px}.cnc-wo-toggle{font-size:14px;gap:7px}
+.cnc-table .cnc-jc-child td:first-child{padding-left:36px!important}
+.cnc-jc-child td:first-child:before{content:none}
+
+/* Compact hierarchy and multiple-record planning. */
+.cnc-page{padding:14px 16px}.cnc-page .dvv-header{margin-bottom:12px}.cnc-page .dvv-header p{margin:4px 0}.cnc-page .dvv-tabs{margin-bottom:10px}.cnc-table td{height:40px;padding:4px 7px!important}.cnc-table .cnc-wo-row td{height:34px;border-top:1px solid #d5e2f0}.cnc-parent-summary{display:flex;align-items:center;gap:12px;white-space:nowrap}.cnc-parent-summary>span,.cnc-group-summary{font-size:13px}.cnc-table .cnc-jc-child td:first-child{padding-left:24px!important}.cnc-row-check{margin-right:9px}.cnc-page input[type=checkbox]{width:16px;height:16px;accent-color:#0288f7;vertical-align:middle;cursor:pointer}.cnc-bulk{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid #d5e2f0;background:#f7faff;font-size:13px}.cnc-bulk label{display:flex;align-items:center;gap:6px;white-space:nowrap}.cnc-bulk .p-select{width:180px;font-size:13px}.cnc-bulk .p-select-label{padding:7px 8px}.cnc-bulk small{width:100%;color:#607080}.cnc-bulk .p-button{font-size:13px}.cnc-page .dvv-table-scroll{max-height:calc(100vh - 320px)}
+
+/* Current-stage colour key replaces repeated labels in each job row. */
+.cnc-stage-legend{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid #d5e2f0;font-size:13px;color:#334155;background:#fff}.cnc-stage-legend strong{font-weight:600}.cnc-stage-legend span{display:inline-flex;align-items:center;gap:6px}.cnc-swatch{display:inline-block;width:13px;height:13px;border-radius:3px;border:1px solid}.cnc-swatch-current{background:#e4f1ff;border-color:#4385bd}.cnc-swatch-previous{background:#fff0d5;border-color:#b87a24}.cnc-table th.cnc-stage-header{background:#dceaf8!important;border-top:3px solid #4385bd}.cnc-table th.cnc-stage-header .dvv-th-sort{color:#174e7c}.cnc-table td.cnc-stage-current{background:#e4f1ff!important;color:#174e7c!important;box-shadow:inset 3px 0 #4385bd}.cnc-table td.cnc-stage-previous{background:#fff0d5!important;color:#785016!important;box-shadow:inset 3px 0 #b87a24}
+
+/* WO list stays within the viewport; only expanded JC tables scroll sideways. */
+.cnc-order-list{max-height:calc(100vh - 335px);min-height:220px;overflow-y:auto;overflow-x:hidden;background:#fff}.cnc-order{min-width:0;border-bottom:1px solid #dde5ee}.cnc-order-summary{display:flex;align-items:center;gap:10px;padding:0 12px;min-height:48px;background:#fff}.cnc-order-summary:hover{background:#f7faff}.cnc-order-open>.cnc-order-summary{background:#eef5fc}.cnc-order-summary>input{flex-shrink:0}.cnc-order-toggle{display:grid;grid-template-columns:14px minmax(220px,1fr) 150px 220px 105px;align-items:center;gap:12px;width:100%;min-width:0;border:0;background:transparent;text-align:left;padding:12px 0;font:inherit;font-size:13px;color:#475569;cursor:pointer}.cnc-order-toggle>i{font-size:11px;color:#0967ad}.cnc-order-name{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}.cnc-order-name strong{color:#0967ad;font-size:14px;overflow-wrap:anywhere}.cnc-order-count{color:#64748b;white-space:nowrap}.cnc-order-date,.cnc-order-stages,.cnc-order-assigned{white-space:nowrap}.cnc-order-assigned{text-align:right}.cnc-order-details{padding:0 12px 12px;background:#f8fbff;min-width:0}.cnc-page .cnc-child-scroll{min-height:0;max-height:420px;width:100%;overflow:auto;border:1px solid #d5e2f0;border-radius:5px;background:white}.cnc-child-scroll .cnc-table{margin:0;width:max-content;min-width:100%}.cnc-child-scroll .cnc-table th:first-child{z-index:25}.cnc-child-scroll .cnc-jc-child td:first-child{padding-left:10px!important}.cnc-child-scroll .cnc-table td:first-child{background:white}.cnc-child-scroll .cnc-table .dvv-row-urgent td:first-child{background:#fff0f1}@media(max-width:1200px){.cnc-order-toggle{grid-template-columns:14px minmax(170px,1fr) 145px 105px}.cnc-order-stages{grid-column:2 / -1;font-size:12px}.cnc-order-assigned{grid-column:4;grid-row:1}}@media(max-width:700px){.cnc-order-toggle{grid-template-columns:14px minmax(0,1fr);gap:8px}.cnc-order-date,.cnc-order-stages,.cnc-order-assigned{grid-column:2;grid-row:auto;text-align:left}.cnc-order-list{max-height:65vh}}
+
+.cnc-view-bar{display:flex;align-items:center;gap:14px;padding:12px;border-bottom:1px solid #d5e2f0;flex-wrap:wrap}.cnc-view-bar input{width:340px;max-width:100%;height:40px;border:1px solid #bdcddd;border-radius:6px;padding:8px 12px;font:inherit;font-size:14px;box-sizing:border-box}.cnc-view-options{display:flex;gap:6px;flex-wrap:wrap}.cnc-view-options button{border:1px solid #bdcddd;background:#fff;border-radius:20px;padding:8px 13px;color:#334155;cursor:pointer;font-size:13px}.cnc-view-options button.active{background:#174e7c;color:white;border-color:#174e7c}.cnc-readiness{display:flex;gap:5px;flex-wrap:wrap}.cnc-chip{display:inline-flex;align-items:center;justify-content:center;border:1px solid #cbd5e1;border-radius:4px;padding:4px 6px;font:inherit;font-size:12px;line-height:1.2;min-width:28px;background:#f1f5f9;color:#64748b}.cnc-readiness button{cursor:pointer}.cnc-readiness button:disabled{cursor:default;opacity:.7}.cnc-chip.state-available{background:#e2f4e8;color:#176534;border-color:#a5d7b6}.cnc-chip.state-partial{background:#fff1ce;color:#845400;border-color:#e9c66a}.cnc-chip.state-unavailable{background:#fee9e7;color:#9c2722;border-color:#e8aaa5}.cnc-readiness-key{font-size:12px;flex-basis:100%}.key-green{color:#176534}.key-amber{color:#845400}.key-red{color:#9c2722}
+
+/* Compact planning toolbar; styling scoped to this section. */
+.cnc-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid #e2e8f0;background:#fff}.cnc-panel-title,.cnc-panel-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.cnc-panel-title strong{font-size:15px;color:#263445}.cnc-total-pill{font-size:12px;font-weight:600;background:#edf4fc;color:#205d96;padding:4px 8px;border-radius:14px}.cnc-group-count,.cnc-sort-note{font-size:12px;color:#64748b}.cnc-sort-note{display:flex;align-items:center;gap:6px}.cnc-expand-tools{display:flex;border:1px solid #d8e2ed;border-radius:6px;overflow:hidden}.cnc-expand-tools button,.cnc-filter-clear{background:white;border:0;font:inherit;font-size:12px;color:#286393;padding:6px 9px;cursor:pointer}.cnc-expand-tools button+button{border-left:1px solid #d8e2ed}.cnc-expand-tools button:hover{background:#f0f6fc}.cnc-filter-clear{display:flex;align-items:center;gap:5px}.cnc-filter-clear:disabled{color:#8996a7;cursor:default}.cnc-bulk.cnc-bulk-polished{display:flex;align-items:center;gap:20px;padding:14px 16px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0}.cnc-bulk-polished.has-selection{background:#f2f7ff}.cnc-bulk-selection{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.cnc-bulk-selection label{font-size:13px;gap:8px}.cnc-selection-count{background:#e9eef5;color:#465b72;border-radius:12px;padding:4px 8px;font-size:12px;font-weight:600}.has-selection .cnc-selection-count{background:#dceaff;color:#174e7c}.cnc-bulk-fields{display:flex;gap:12px;flex:1;min-width:300px;max-width:510px}.cnc-bulk-field{flex:1;min-width:0}.cnc-bulk-field>label{display:block;margin-bottom:5px;font-size:11px;font-weight:600;letter-spacing:.03em;color:#52657a}.cnc-bulk-polished .p-select{width:100%;min-width:0;height:36px;background:#fff}.cnc-bulk-polished .p-select.p-disabled{background:#f0f3f7;opacity:1;color:#8190a2;border-color:#dfe6ef}.cnc-bulk-polished .p-select-label{font-size:13px;padding:8px 10px}.cnc-bulk-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:19px}.cnc-bulk-polished .p-button{height:36px;border-radius:6px;font-size:13px;padding:7px 12px}.cnc-bulk-polished .p-button:not(.p-button-outlined){background:#185b96;border-color:#185b96;color:white}.cnc-bulk-polished .p-button.p-button-outlined{color:#185b96;border-color:#b6cde2;background:white}.cnc-bulk-polished .p-button:disabled{background:#e8edf3!important;border-color:#dbe3ed!important;color:#8796a8!important;opacity:1}.cnc-bulk-hint{display:flex;gap:6px;align-items:center;flex-basis:100%;font-size:12px;color:#728196;margin-top:-7px}.cnc-bulk-hint i{font-size:12px}.cnc-legends{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;padding:10px 16px;background:white;border-bottom:1px solid #e2e8f0}.cnc-legend-group{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;font-size:12px;color:#64748b}.cnc-legend-group strong{font-size:11px;letter-spacing:.03em;color:#465b72}.cnc-legend-group>span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.cnc-status-dot{width:8px;height:8px;display:inline-block;border-radius:50%}.cnc-status-dot.available{background:#2a8951}.cnc-status-dot.partial{background:#d49b22}.cnc-status-dot.unavailable{background:#c4554e}.cnc-status-dot.unchecked{background:#98a5b4}@media(max-width:800px){.cnc-panel-tools{width:100%}.cnc-bulk-fields{min-width:0;flex-basis:100%;max-width:none}.cnc-bulk-buttons{padding-top:0}.cnc-bulk.cnc-bulk-polished{gap:14px}.cnc-bulk-hint{line-height:1.5;margin-top:0}}
+
+/* Single-save plan controls */
+.cnc-plan-inputs{display:flex;align-items:center;gap:5px}.cnc-plan-inputs input,.cnc-bulk-field>input{height:34px;border:1px solid #cbd5e1;border-radius:5px;padding:5px 7px;min-width:0;font:inherit;font-size:13px;background:#fff;color:#334155;box-sizing:border-box}.cnc-plan-inputs input[type=date]{width:132px}.cnc-plan-inputs input[type=number]{width:62px}.cnc-plan-inputs .p-select{width:105px;height:34px;font-size:13px}.cnc-plan-inputs .p-select-label{padding:6px}.cnc-plan-inputs input:disabled{background:#f1f5f9;color:#64748b}.cnc-bulk-polished>.cnc-bulk-field{flex:0 1 145px}.cnc-bulk-field>input{width:100%}
+
+/* Single planning panel v13 */
+.cnc-panel-selection{display:flex;align-items:center;gap:18px;padding:14px 18px;background:#f5f8fc;border-bottom:1px solid #dae4ef}.cnc-panel-selection label{display:flex;align-items:center;gap:8px}.cnc-panel-selection>.p-button{margin-left:auto}.cnc-muted{color:#718096}
+.cnc-planning-form{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:12px 0 22px}.cnc-planning-form label{display:flex;flex-direction:column;gap:8px;font-weight:600}.cnc-planning-form input{font:inherit;padding:11px;border:1px solid #cbd5e1;border-radius:7px;width:100%}.cnc-panel-order{list-style:none;padding:0;margin:12px 0;max-height:300px;overflow:auto}.cnc-panel-order li{display:flex;gap:14px;align-items:center;padding:13px 5px;border-bottom:1px solid #e2e8f0}.cnc-panel-order li>div{flex:1;min-width:0}.cnc-panel-order small{display:block;color:#64748b;margin-top:4px}.cnc-order-number{display:grid;place-items:center;background:#eaf2fb;color:#17558c;border-radius:6px;min-width:30px;height:30px;font-weight:700}.cnc-panel-error{color:#a12121;background:#fff1f1;padding:12px;border-radius:6px}.cnc-panel-note{color:#64748b;font-size:13px;line-height:1.6}.cnc-plan-dialog .p-dialog-content{padding-top:0}@media(max-width:650px){.cnc-planning-form{grid-template-columns:1fr}.cnc-panel-selection{flex-wrap:wrap;gap:10px}}
+
+.cnc-item-name{display:block;white-space:normal;line-height:1.4}.cnc-table .cnc-actions{margin-top:7px}.cnc-table .cnc-actions button{width:auto;min-width:30px;padding:4px 9px;white-space:nowrap}.cnc-planning-form input{box-sizing:border-box}.cnc-panel-selection .p-button,.cnc-plan-dialog .p-button:not(.p-button-outlined):not(.p-button-text){background:#185b96;border-color:#185b96;color:white}.cnc-table .cnc-readiness{gap:4px;flex-wrap:wrap}
+
+
+/* cnc-flat-polish-v14 */
+
+/* One scroll area for the flat table. */
+.cnc-flat-view .cnc-order-list {
+    max-height:none;
+    min-height:0;
+    overflow:visible;
+}
+.cnc-flat-view .cnc-order-details {
+    padding:0;
+    background:#fff;
+}
+.cnc-flat-view .cnc-order {
+    border:0;
+}
+.cnc-flat-view .cnc-child-scroll {
+    max-height:58vh;
+    min-height:240px;
+    border:0;
+    border-radius:0;
+    overflow:auto;
+}
+.cnc-flat-view .cnc-table {
+    width:100%;
+    min-width:1120px;
+    border-collapse:separate;
+    border-spacing:0;
+}
+.cnc-flat-view .cnc-table thead {
+    position:sticky;
+    top:0;
+    z-index:20;
+}
+
+/* Clear, left-aligned headings and rows. */
+.cnc-flat-view .cnc-table th {
+    height:42px!important;
+    background:#f5f7fa!important;
+    border-top:0!important;
+    border-right:0!important;
+    text-align:left!important;
+}
+.cnc-flat-view .dvv-th-sort {
+    justify-content:flex-start;
+    text-align:left;
+}
+.cnc-flat-view .dvv-th-inner {
+    justify-content:space-between;
+}
+.cnc-flat-view .cnc-table td {
+    height:76px;
+    padding:10px 14px!important;
+    text-align:left!important;
+    vertical-align:middle;
+    font-weight:400;
+    line-height:1.4!important;
+    border-right:0!important;
+    border-bottom:1px solid #e8edf3;
+    background:#fff;
+}
+.cnc-flat-view .cnc-table td:first-child {
+    padding-left:16px!important;
+}
+.cnc-flat-view .cnc-row-check {
+    margin-right:10px;
+    vertical-align:middle;
+}
+.cnc-flat-view .cnc-table td:first-child small {
+    margin-left:29px;
+}
+.cnc-flat-view .cnc-table small {
+    font-size:11px;
+    font-weight:400;
+    color:#7a8798;
+    margin-top:5px;
+}
+.cnc-flat-view .cnc-item-name {
+    font-size:13px;
+    font-weight:500;
+    line-height:1.45;
+    overflow-wrap:anywhere;
+}
+.cnc-flat-view .cnc-table td:nth-child(3) {
+    text-align:right!important;
+    font-variant-numeric:tabular-nums;
+    font-weight:600;
+}
+.cnc-flat-view .cnc-table td:nth-child(4) {
+    font-size:12px;
+    white-space:nowrap;
+}
+
+/* Softer stage colours, retaining the existing legend. */
+.cnc-flat-view .cnc-table td.cnc-stage-current {
+    background:#f5faff!important;
+    box-shadow:inset 2px 0 #82b3df;
+}
+.cnc-flat-view .cnc-table td.cnc-stage-previous {
+    background:#fffaf1!important;
+    box-shadow:inset 2px 0 #dfb76c;
+}
+
+/* Consistent three-by-two readiness layout. */
+.cnc-flat-view .cnc-readiness {
+    display:grid;
+    grid-template-columns:repeat(3,max-content);
+    gap:5px;
+    justify-content:start;
+}
+.cnc-flat-view .cnc-chip {
+    min-width:36px;
+    text-align:center;
+    font-size:11px;
+    padding:4px 6px;
+    border-radius:5px;
+    line-height:1.2;
+}
+
+/* Align plan status and actions. */
+.cnc-flat-view .cnc-table td:last-child {
+    font-size:12px;
+}
+.cnc-flat-view .cnc-muted {
+    font-size:12px;
+    color:#8a97a8;
+    font-weight:400;
+}
+.cnc-flat-view .cnc-actions {
+    justify-content:flex-start;
+    margin-top:6px;
+    gap:7px;
+}
+.cnc-flat-view .cnc-actions button {
+    height:29px;
+    font-size:12px;
+    padding:4px 10px;
+    border-color:#ccdae9;
+    background:#fff;
+}
+.cnc-flat-view .cnc-table tbody tr:hover
+td:not(.cnc-stage-current):not(.cnc-stage-previous) {
+    background:#f7faff;
+}
+.cnc-flat-view .cnc-table .dvv-row-urgent td:first-child {
+    background:#fff2f2;
+    border-left:3px solid #ce5555;
+}
+
+/* Compact toolbar spacing. */
+.cnc-flat-view .cnc-panel-heading {
+    padding:12px 16px;
+}
+.cnc-flat-view .cnc-panel-selection {
+    padding:10px 16px;
+    gap:16px;
+    font-size:13px;
+}
+.cnc-flat-view .cnc-panel-selection .p-button {
+    font-size:13px;
+    padding:9px 14px;
+}
+.cnc-flat-view .cnc-legends {
+    padding:9px 16px;
+}
+
+/* end cnc-flat-polish-v14 */
+
+
+/* cnc-flat-density-v15 */
+
+/* Compact rows and single-line primary text. */
+.cnc-flat-view .cnc-table td {
+    height:64px!important;
+    padding:5px 10px!important;
+    box-sizing:border-box;
+    font-size:12px;
+    line-height:1.25!important;
+}
+.cnc-flat-view .cnc-table th {
+    height:36px!important;
+}
+.cnc-flat-view .cnc-table .cnc-item-name,
+.cnc-flat-view .cnc-table .cnc-process {
+    display:block;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    font-size:12px;
+    line-height:1.3;
+}
+.cnc-flat-view .cnc-table small {
+    font-size:10px;
+    line-height:1.3;
+    margin-top:3px;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+}
+
+/* Prevent the urgent flag from adding another line. */
+.cnc-flat-view .cnc-table td:first-child {
+    padding-left:12px!important;
+    padding-right:22px!important;
+}
+.cnc-flat-view .cnc-table td:first-child .cnc-urgent {
+    position:absolute;
+    right:7px;
+    top:12px;
+    font-size:10px;
+    margin:0;
+}
+.cnc-flat-view .cnc-row-check {
+    width:15px;
+    height:15px;
+    margin-right:7px;
+}
+.cnc-flat-view .cnc-table td:first-child small {
+    margin-left:24px;
+}
+
+/* All six readiness chips on one line. */
+.cnc-flat-view .cnc-readiness {
+    display:flex;
+    flex-wrap:nowrap;
+    gap:3px;
+    align-items:center;
+    justify-content:flex-start;
+}
+.cnc-flat-view .cnc-chip {
+    min-width:0;
+    flex:0 0 auto;
+    padding:4px;
+    font-size:10px;
+    line-height:1;
+    border-radius:4px;
+}
+
+/* Actions beside saved-plan information. */
+.cnc-flat-view .cnc-table td:last-child {
+    position:relative;
+    padding-right:94px!important;
+}
+.cnc-flat-view .cnc-table td:last-child>strong {
+    display:block;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    font-size:12px;
+}
+.cnc-flat-view .cnc-table td:last-child .cnc-actions {
+    position:absolute;
+    right:10px;
+    top:50%;
+    transform:translateY(-50%);
+    margin:0;
+    display:flex;
+    flex-direction:column;
+    align-items:stretch;
+    gap:4px;
+}
+.cnc-flat-view .cnc-table .cnc-actions button {
+    height:23px;
+    min-width:26px;
+    padding:2px 7px;
+    font-size:11px;
+    line-height:1.2;
+}
+.cnc-flat-view .cnc-table .cnc-actions .cnc-delete {
+    align-self:flex-end;
+    height:22px;
+    padding:2px 6px;
+}
+
+/* Reduce space above the table. */
+.cnc-flat-view .cnc-panel-heading {
+    padding:9px 14px;
+}
+.cnc-flat-view .cnc-panel-selection {
+    padding:8px 14px;
+}
+.cnc-flat-view .cnc-view-bar {
+    padding:10px 14px;
+}
+.cnc-flat-view .cnc-view-bar input {
+    height:38px;
+    padding:7px 10px;
+}
+.cnc-flat-view .cnc-legends {
+    padding:7px 14px;
+}
+
+/* end cnc-flat-density-v15 */
+
+
+/* cnc-columns-v16 */
+
+/* Separate columns with a single horizontal scroll area. */
+.cnc-flat-view .cnc-table {
+    width:max-content!important;
+    min-width:100%;
+    table-layout:fixed!important;
+}
+
+/* Single-line rows. Override earlier stacked-layout rules. */
+.cnc-flat-view .cnc-table td,
+.cnc-flat-view .cnc-table td:nth-child(3),
+.cnc-flat-view .cnc-table td:nth-child(4),
+.cnc-flat-view .cnc-table td:last-child {
+    height:44px!important;
+    padding:6px 10px!important;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    font-size:12px;
+    text-align:left!important;
+    font-weight:400;
+}
+.cnc-flat-view .cnc-table td.cnc-number {
+    text-align:right!important;
+    font-variant-numeric:tabular-nums;
+}
+
+/* Plan/Edit and Delete on the same line. */
+.cnc-flat-view .cnc-table td:last-child .cnc-actions {
+    position:static!important;
+    transform:none!important;
+    display:flex!important;
+    flex-direction:row!important;
+    align-items:center!important;
+    justify-content:flex-start;
+    gap:6px;
+    margin:0!important;
+}
+.cnc-flat-view .cnc-table .cnc-actions button,
+.cnc-flat-view .cnc-table .cnc-actions .cnc-delete {
+    height:27px;
+    align-self:auto;
+    padding:4px 8px;
+    white-space:nowrap;
+}
+.cnc-flat-view .cnc-table td:first-child .cnc-urgent {
+    position:static;
+    margin-left:7px;
+    vertical-align:middle;
+}
+.cnc-flat-view .cnc-readiness {
+    display:flex;
+    flex-wrap:nowrap;
+    gap:3px;
+}
+
+/* Keep actions accessible while scrolling horizontally. */
+.cnc-flat-view .cnc-table th:last-child {
+    position:sticky;
+    right:0;
+    z-index:26;
+    background:#f5f7fa!important;
+}
+.cnc-flat-view .cnc-table td:last-child {
+    position:sticky!important;
+    right:0;
+    z-index:3;
+    box-shadow:-2px 0 4px #0000000a;
+    background:#fff;
+}
+
+/* end cnc-columns-v16 */
+
+/* cnc-machine-view-v22 */
+.cnc-machine-picker{padding:16px 18px;border-bottom:1px solid #d8e3ef;background:#f8fafd}
+.cnc-machine-picker-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.cnc-machine-picker-top input{max-width:280px;width:100%;border:1px solid #bfd0e5;border-radius:7px;padding:9px 12px;font:inherit;background:white}
+.cnc-machine-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;max-height:230px;overflow:auto}
+.cnc-machine-grid button{display:flex;flex-direction:column;gap:4px;text-align:left;background:white;border:1px solid #d5e1ee;border-radius:8px;padding:10px 12px;cursor:pointer;font:inherit;color:#233c57}
+.cnc-machine-grid button.active{border-color:#17649d;background:#eaf4ff;box-shadow:inset 3px 0 #17649d}
+.cnc-machine-grid button:focus-visible{outline:2px solid #17649d;outline-offset:2px}
+.cnc-machine-grid span,.cnc-machine-grid small{font-size:12px;color:#637893}
+.cnc-machine-capabilities{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding-top:12px}
+.cnc-machine-capabilities span{font-size:12px;background:#edf2f7;border:1px solid #d2deeb;border-radius:5px;padding:4px 7px}
+
+/* cnc-machine-drawer-v23 */
+.cnc-machine-flat-list{
+ max-height:65vh;
+ overflow:auto;
+ background:white;
+}
+.cnc-machine-list-head{
+ display:flex;
+ justify-content:space-between;
+ padding:15px 20px;
+ border-bottom:1px solid #dae3ee;
+ background:#f6f9fc;
+}
+.cnc-machine-list-head span{
+ color:#718199;
+ font-size:13px;
+}
+.cnc-machine-list-row{
+ width:100%;
+ display:grid;
+ grid-template-columns:145px minmax(0,1fr) 20px;
+ align-items:center;
+ gap:16px;
+ border:0;
+ border-bottom:1px solid #e3eaf2;
+ background:white;
+ padding:15px 20px;
+ text-align:left;
+ font:inherit;
+ cursor:pointer;
+ color:#24405e;
+}
+.cnc-machine-list-row strong{
+ color:#12629a;
+}
+.cnc-machine-list-row span{
+ overflow:hidden;
+ text-overflow:ellipsis;
+ white-space:nowrap;
+ color:#687b91;
+}
+.cnc-machine-list-row:hover{
+ background:#f0f7ff;
+}
+.cnc-machine-list-row:focus-visible{
+ outline:2px solid #1574ba;
+ outline-offset:-3px;
+}
+.cnc-machine-list-row:disabled{
+ opacity:.55;
+ cursor:wait;
+}
+.cnc-machine-drawer.p-drawer{
+ width:min(1500px,96vw)!important;
+ max-width:100vw;
+ padding:0!important;
+ min-height:0;
+ font-family:"IBM Plex Sans","Segoe UI",sans-serif;
+}
+.cnc-machine-drawer .p-drawer-header{
+ padding:18px 22px;
+ border-bottom:1px solid #dce6f1;
+ background:#f5f9fd;
+}
+.cnc-machine-drawer .p-drawer-title{
+ font-size:20px;
+ color:#193c60;
+}
+.cnc-machine-drawer .p-drawer-content{
+ padding:0;
+ display:flex;
+ flex-direction:column;
+ overflow:hidden;
+ min-height:0;
+}
+.cnc-drawer-controls{
+ display:flex;
+ align-items:center;
+ gap:12px;
+ padding:14px 18px;
+ border-bottom:1px solid #dce6f1;
+ flex-shrink:0;
+}
+.cnc-drawer-controls input{
+ flex:1;
+ min-width:120px;
+ padding:10px 12px;
+ border:1px solid #bfd0e5;
+ border-radius:7px;
+ font:inherit;
+}
+.cnc-machine-drawer .cnc-order-list{
+ flex:1;
+ min-height:0;
+ max-height:none;
+ overflow:auto;
+}
+.cnc-machine-drawer .cnc-child-scroll{
+ max-height:none!important;
+ overflow:visible!important;
+}
+.cnc-machine-drawer .cnc-order-details{
+ overflow:visible;
+}
+.cnc-machine-drawer .cnc-panel-heading,
+.cnc-machine-drawer .cnc-panel-selection,
+.cnc-machine-drawer .cnc-legends,
+.cnc-machine-drawer .dvv-pagination{
+ flex-shrink:0;
+}
+.cnc-machine-drawer .dvv-pagination{
+ border-top:1px solid #dae3ee;
+ background:white;
+ padding:12px 18px;
+}
+@media(max-width:700px){
+ .cnc-machine-list-row{
+  grid-template-columns:95px minmax(0,1fr) 16px;
+  gap:10px;
+  padding:12px;
+ }
+ .cnc-drawer-controls{
+  flex-wrap:wrap;
+ }
+ .cnc-machine-drawer .cnc-legends{
+  display:none;
+ }
+}
+
+/* Daily machine plan and compact JC drawer */
+.daily-head{
+ display:flex;align-items:center;justify-content:space-between;
+ padding:12px 16px;border-bottom:1px solid #dce4ed
+}
+.daily-head label{display:flex;align-items:center;gap:8px}
+.daily-head input{
+ font:inherit;padding:5px;border:1px solid #bacbdd;border-radius:5px
+}
+.daily-board{
+ border-collapse:separate;border-spacing:0;width:100%;
+ font:inherit;font-size:13px
+}
+.daily-board :is(th,td){
+ text-align:left;padding:9px 10px;border-bottom:1px solid #e0e7ef
+}
+.daily-board th{
+ position:sticky;top:0;background:#edf3f9;color:#254665;white-space:nowrap
+}
+.daily-board tbody tr{cursor:pointer}
+.daily-board tbody tr:hover{background:#eff7ff}
+.daily-board button{
+ border:0;background:transparent;color:#0965a3;font:inherit;
+ font-weight:600;white-space:nowrap;cursor:pointer
+}
+.daily-idle{color:#758396}
+.cnc-machine-drawer.p-drawer{width:min(970px,97vw)!important}
+.cnc-machine-drawer .cnc-table{width:100%!important}
+.cnc-machine-drawer .cnc-table :is(th,td):last-child{
+ position:static!important;box-shadow:none
+}
+
+/* cnc-item-alignment-v25 */
+.daily-board {
+  min-width: 1240px;
+}
+.daily-board thead th,
+.daily-board tbody td {
+  box-sizing: border-box;
+  padding-inline: 10px;
+  text-align: left;
+  vertical-align: middle;
+}
+.daily-board .daily-item-name {
+  min-width: 175px;
+  width: 20%;
+  max-width: 315px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.cnc-machine-drawer.p-drawer {
+  width: min(1150px, 97vw) !important;
+}
+.cnc-machine-drawer .cnc-table {
+  min-width: 1065px !important;
+}
+.cnc-machine-drawer .cnc-table thead th,
+.cnc-machine-drawer .cnc-table tbody td[data-field] {
+  box-sizing: border-box;
+  padding-inline: 10px !important;
+  text-align: left !important;
+  vertical-align: middle;
+}
+.cnc-machine-drawer .cnc-table thead .dvv-th-inner {
+  padding-inline: 0;
+  width: 100%;
+}
+.cnc-machine-drawer .cnc-table thead .dvv-th-sort {
+  justify-content: flex-start !important;
+  text-align: left !important;
+  padding-inline: 0 !important;
+}
+.cnc-machine-drawer .cnc-table thead th:first-child .dvv-th-inner {
+  box-sizing: border-box;
+  padding-left: 24px;
+}
+.cnc-machine-drawer .cnc-table tbody td[data-field="job_card_no"] .cnc-row-check {
+  box-sizing: border-box;
+  width: 16px;
+  margin: 0 8px 0 0;
+  vertical-align: middle;
+}
+.cnc-machine-drawer .cnc-table tbody td[data-field="item_name"] {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  line-height: 1.35 !important;
+}
+.cnc-machine-drawer .cnc-table tbody td[data-field="job_card_quantity"],
+.cnc-machine-drawer .cnc-table tbody td[data-field="cycle"],
+.cnc-machine-drawer .cnc-table tbody td[data-field="setup"] {
+  text-align: left !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* cnc-drawer-header-v26 */
+.cnc-machine-drawer .cnc-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.cnc-machine-drawer .cnc-table thead th,
+.cnc-machine-drawer .cnc-table tbody td {
+  box-sizing: border-box;
+  border-inline-end: 1px solid var(--dvv-border, #dce4ed);
+}
+
+.cnc-machine-drawer .cnc-table thead th {
+  height: auto !important;
+  padding: 5px 10px !important;
+  vertical-align: top !important;
+}
+
+.cnc-machine-drawer .cnc-table thead th .dvv-th-inner {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 20px;
+  align-items: start;
+  justify-items: start;
+  align-content: start;
+  gap: 2px;
+  width: 100%;
+  height: auto !important;
+  box-sizing: border-box;
+  padding: 0;
+}
+
+.cnc-machine-drawer .cnc-table thead th:first-child .dvv-th-inner {
+  padding-inline-start: 24px;
+}
+
+.cnc-machine-drawer .cnc-table thead th .dvv-th-sort {
+  grid-row: 1;
+  display: flex;
+  justify-content: flex-start !important;
+  align-items: flex-start;
+  width: 100%;
+  height: auto !important;
+  min-width: 0;
+  gap: 3px;
+  padding: 0 !important;
+  text-align: left !important;
+}
+
+.cnc-machine-drawer .cnc-table thead th .dvv-th-sort span {
+  display: block;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  line-height: 1.2;
+}
+
+.cnc-machine-drawer .cnc-table thead th .dvv-th-filter {
+  grid-row: 2;
+  position: static !important;
+  justify-self: start;
+  align-self: end;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+}
+
+.cnc-machine-drawer .cnc-table tbody td[data-field] {
+  padding-inline: 10px !important;
+  text-align: left !important;
+  vertical-align: middle !important;
+}
+
+.cnc-machine-drawer .cnc-table tbody td[data-field="actual_qty"] {
+  background-color: rgba(122, 144, 168, .045);
+}
