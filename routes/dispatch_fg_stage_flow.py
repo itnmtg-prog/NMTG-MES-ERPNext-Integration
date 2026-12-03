@@ -1475,6 +1475,188 @@ def stage_revert():
         conn.close()
 
 
+
+# NMTG_ASSEMBLY_AUTO_ENTRY_DRAFT_V1
+# Read-only stage-quantity and QC reconciliation proposal. No writes.
+# This is deliberately separate from the current Assembly POST gate;
+# nothing may fabricate a Quality Check decision or OEE event.
+
+@bp.get("/api/dispatch-fg-stage/auto-entry-preview/<int:item_id>")
+def assembly_auto_entry_draft_preview(item_id):
+    if not _signed_in():
+        return jsonify(success=False, error="Login required"), 401
+    if not _stage_permission("assembly"):
+        return jsonify(success=False, error="Permission denied"), 403
+
+    raw_qty = str(request.args.get("qty") or "").strip()
+    if not raw_qty.isdecimal():
+        return jsonify(success=False, error="Positive whole Assembly Qty required"), 400
+    assembly_qty = int(raw_qty)
+    if not 1 <= assembly_qty <= 1000000:
+        return jsonify(success=False, error="Assembly Qty outside valid range"), 400
+
+    from routes.dispatch_planning import assembly_details, _dispatch_fg_batch
+    from routes.dispatch_fg_derived_status import explain_fg_clearance
+
+    # The existing drawer query provides the actual JC process flags and
+    # quantity ledger. It is intentionally reused rather than reconstructing
+    # 'Done' from the WIP pointer.
+    details_response = assembly_details(item_id)
+    if isinstance(details_response, tuple):
+        return details_response
+    details = details_response.get_json(silent=True) or {}
+    if not details.get("success"):
+        return jsonify(success=False, error="FG detail unavailable"), 409
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        group = _fg_identity(cur, item_id)
+        approval = _approval_row(cur, item_id)
+        cur.execute(
+            "SELECT COALESCE(is_dispatched, 0) AS dispatched "
+            "FROM dispatch_planning_approvals "
+            "WHERE job_card_item_id=%s",
+            (item_id,),
+        )
+        dispatched = bool(int((cur.fetchone() or {}).get("dispatched") or 0))
+
+        key = tuple(str(group.get(k) or "").strip() for k in (
+            "so_no", "work_order_no", "parent_code"
+        ))
+        batch = _dispatch_fg_batch(cur, [dict(group)]).get(key) or {}
+        raw_plan = batch.get("calculated_fg_qty")
+        planned_qty = int(raw_plan) if raw_plan is not None and str(raw_plan).isdigit() else None
+
+        # Existing Level-1 BOM eligibility logic decides which JCs are
+        # definitely direct SFGs. When it cannot identify them, show
+        # candidates for review; never guess which to auto-complete.
+        clearance = explain_fg_clearance(cur, item_id)
+        linked = {
+            str(v.get("job_card_no") or "").strip()
+            for v in clearance.get("sfg", [])
+        }
+        verified_mapping = bool(linked)
+        components = details.get("components") or []
+        if verified_mapping:
+            components = [
+                c for c in components
+                if str(c.get("job_card_no") or "").strip() in linked
+            ]
+
+        blockers = []
+        if planned_qty is None or planned_qty <= 0:
+            blockers.append("Verified FG quantity not available")
+        elif assembly_qty > planned_qty:
+            blockers.append("Assembly Qty exceeds calculated FG quantity")
+        if dispatched:
+            blockers.append("FG has already been dispatched")
+        if not verified_mapping:
+            blockers.append("Direct Level-1 SFG/BOM mapping needs verification")
+        if not components:
+            blockers.append("No linked SFG Job Card detail available")
+
+        seen = set()
+        rows = []
+        for c in components:
+            jc_no = str(c.get("job_card_no") or "").strip()
+            item_key = c.get("component_item_id")
+            unique = (jc_no, str(item_key))
+            if unique in seen:
+                continue
+            seen.add(unique)
+            timeline = c.get("process_timeline") or []
+            qc_matches = [
+                ix for ix, p in enumerate(timeline)
+                if str(p.get("process_name") or "").strip().casefold()
+                == "quality check"
+            ]
+            qc_idx = qc_matches[0] if len(qc_matches) == 1 else None
+            warnings = []
+            if qc_idx is None:
+                warnings.append("QC process missing or ambiguous")
+
+            pending = []
+            upstream_available = 0
+            for ix, p in enumerate(timeline):
+                if qc_idx is not None and ix > qc_idx:
+                    break
+                if int(p.get("is_completed") or 0) == 1:
+                    continue
+                st = p.get("stage_quantity") or {}
+                available = st.get("qty_available")
+                hold = st.get("qty_hold")
+                rejected = st.get("qty_rejected")
+                available_num = int(available or 0) if available is not None else None
+                if qc_idx is None or ix < qc_idx:
+                    if available_num is not None:
+                        upstream_available += max(0, available_num)
+                pending.append({
+                    "process": str(p.get("process_name") or ""),
+                    "kind": "QC" if qc_idx is not None and ix == qc_idx else "Production",
+                    "available": available_num,
+                    "hold": int(hold or 0) if hold is not None else None,
+                    "rejected": int(rejected or 0) if rejected is not None else None,
+                    "recorded_complete": False,
+                    "requires_authorization": qc_idx is not None and ix == qc_idx,
+                })
+                if int(hold or 0) > 0 or int(rejected or 0) > 0:
+                    warnings.append("Hold or rejected material needs separate review")
+
+            if not c.get("has_stage_qty_records"):
+                warnings.append("No stage-quantity ledger recorded")
+            if not jc_no:
+                warnings.append("Unidentified Job Card")
+
+            rows.append({
+                "job_card_no": jc_no,
+                "child_code": str(c.get("child_code") or ""),
+                "item_name": str(c.get("item_name") or ""),
+                "component_item_id": item_key,
+                "planned_jc_qty": c.get("jc_planned_qty"),
+                "wip_status": str(c.get("wip_status") or ""),
+                "upstream_available": upstream_available,
+                "pending": pending,
+                "warnings": sorted(set(warnings)),
+                # BOM ratio and per-JC allocation cannot be inferred from
+                # WIP, actual_qty, or a standalone JC plan.
+                "required_qty": None,
+                "allocation_status": "BOM ratio / JC allocation required",
+            })
+
+        return jsonify(
+            success=True,
+            read_only=True,
+            auto_write_enabled=False,
+            item_id=item_id,
+            work_order_no=group.get("work_order_no"),
+            parent_code=group.get("parent_code"),
+            assembly_qty=assembly_qty,
+            planned_fg_qty=planned_qty,
+            mapping_verified=verified_mapping,
+            ppc_status=approval.get("ppc_status") or "Pending",
+            quality_status=approval.get("quality_status") or "Pending",
+            blockers=blockers,
+            components=rows,
+            excluded_component_count=len(clearance.get("excluded") or []),
+            note=(
+                "Draft report only. Outstanding stage balances are observed "
+                "quantities, not an authorization to complete them. "
+                "BOM ratios, per-JC allocations, and physical QC evidence "
+                "must be verified before automatic writes are enabled."
+            ),
+        )
+    except ValueError as exc:
+        return jsonify(success=False, error=str(exc)), 409
+    except Exception:
+        current_app.logger.exception("Assembly auto entry draft preview failed")
+        return jsonify(success=False, error="Auto entry preview unavailable"), 500
+    finally:
+        conn.rollback()
+        cur.close()
+        conn.close()
+
+
 # NMTG_DEV_FGPQ05A_ASSEMBLY_PREVIEW
 # LOCAL read-only eligibility preview.
 # Does not initialize a ledger or complete an operation.
