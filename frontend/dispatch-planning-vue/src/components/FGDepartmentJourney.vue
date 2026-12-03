@@ -1735,6 +1735,126 @@ const stageQty = ref('');
 const qc2Decision = ref('');
 const stageRevertMode = ref(false);
 
+ 
+// NMTG_ASSEMBLY_AUTO_ENTRY_UI_DRAFT_V1
+// Safe, read-only proposal: no implicit SFG/QC approvals or stage writes.
+const autoEntryLoading = ref(false);
+const autoEntryError = ref('');
+const autoEntryPreview = ref(null);
+let autoEntryRequestSequence = 0;
+const autoEntryVisible = computed(() =>
+  stageKey.value === 'assembly' && stageCanNext.value
+);
+const autoEntryPendingCount = computed(() =>
+  (autoEntryPreview.value?.components || []).reduce(
+    (total, c) => total + (c.pending || []).length, 0
+  )
+);
+function resetAutoEntryPreview() {
+  autoEntryRequestSequence += 1;
+  autoEntryLoading.value = false;
+  autoEntryError.value = '';
+  autoEntryPreview.value = null;
+}
+watch(
+  [() => props.fg.item_id, selectedDepartment, stageQty],
+  resetAutoEntryPreview
+);
+async function loadAutoEntryPreview() {
+  const itemId = Number(props.fg.item_id);
+  const qtyString = String(stageQty.value ?? '').trim();
+  const quantity = Number(qtyString);
+  autoEntryError.value = '';
+  autoEntryPreview.value = null;
+  if (!autoEntryVisible.value) return;
+  if (!/^[1-9]\d*$/.test(qtyString) ||
+      !Number.isSafeInteger(quantity) ||
+      quantity > 1000000) {
+    autoEntryError.value = 'Enter a valid Assembly quantity first.';
+    return;
+  }
+  const requestSequence = ++autoEntryRequestSequence;
+  autoEntryLoading.value = true;
+  try {
+    const response = await fetch(
+      '/api/dispatch-fg-stage/auto-entry-preview/' +
+        encodeURIComponent(itemId) + '?qty=' + encodeURIComponent(quantity),
+      { credentials: 'same-origin', cache: 'no-store' }
+    );
+    const data = await response.json();
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || 'Auto-entry preview unavailable.');
+    }
+    if (requestSequence !== autoEntryRequestSequence ||
+        Number(props.fg.item_id) !== itemId ||
+        Number(stageQty.value) !== quantity) return;
+    autoEntryPreview.value = data;
+  } catch (err) {
+    if (requestSequence === autoEntryRequestSequence) {
+      autoEntryError.value = err.message || 'Could not load preview.';
+    }
+  } finally {
+    if (requestSequence === autoEntryRequestSequence) {
+      autoEntryLoading.value = false;
+    }
+  }
+}
+// Make the generated CSV unambiguously a PROPOSAL, not proof of completion.
+// Guard spreadsheet formula injection from arbitrary production descriptions.
+function autoEntryCsvCell(value) {
+  const text = String(value ?? '').replace(/[\r\n\t]+/g, ' ');
+  const safe = /^[\s]*[=+\-@]/.test(text) ? "'" + text : text;
+  return '"' + safe.replace(/"/g, '""') + '"';
+}
+function exportAutoEntryPreviewCsv() {
+  const preview = autoEntryPreview.value;
+  if (!preview?.read_only) return;
+  const report = [[
+    'Report Type', 'Work Order', 'FG', 'Assembly Qty', 'SFG Child',
+    'JC No', 'Stage', 'Stage Type', 'Recorded Complete',
+    'Stage Available Qty', 'Hold Qty', 'Rejected Qty',
+    'Allocation Status', 'Warnings'
+  ]];
+  for (const c of preview.components || []) {
+    const stages = c.pending?.length ? c.pending : [{
+      process: 'No outstanding stage detected',
+      kind: 'Existing progress', available: '',
+      hold: '', rejected: '', recorded_complete: true
+    }];
+    for (const stage of stages) {
+      report.push([
+        'DRAFT - NOT RECORDED', preview.work_order_no,
+        preview.parent_code, preview.assembly_qty,
+        c.child_code, c.job_card_no,
+        stage.process, stage.kind, stage.recorded_complete,
+        stage.available, stage.hold, stage.rejected,
+        c.allocation_status, (c.warnings || []).join('; ')
+      ]);
+    }
+  }
+  for (const blocker of preview.blockers || []) {
+    report.push([
+      'REVIEW BLOCKER', preview.work_order_no, preview.parent_code,
+      preview.assembly_qty, '', '', '', '', '', '', '', '', '', blocker
+    ]);
+  }
+  const csv = '\ufeff' + report.map(row =>
+    row.map(autoEntryCsvCell).join(',')
+  ).join('\r\n');
+  const url = URL.createObjectURL(new Blob(
+    [csv], { type: 'text/csv;charset=utf-8;' }
+  ));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'JMS_Auto_Entry_Draft_FG_' +
+    String(preview.item_id).replace(/[^0-9]/g, '') + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+
 const STAGE_PERMISSION_KEY = {
   ppc: 'ppc',
   quality: 'quality',
@@ -2788,6 +2908,72 @@ function valueOrDash(value) {
 </div>
                 </template>
 
+                <!-- NMTG_ASSEMBLY_AUTO_ENTRY_UI_DRAFT_V1 -->
+                <section
+                  v-if="autoEntryVisible"
+                  style="border:1px solid #cbd5e1;border-radius:10px;padding:14px;margin:12px 0;background:#f8fafc"
+                  aria-label="SFG auto-entry draft preview"
+                >
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                    <strong style="font-size:14px">SFG Production &amp; QC Auto Entry — Draft</strong>
+                    <span style="font-size:11px;font-weight:700;color:#92400e">REVIEW ONLY</span>
+                  </div>
+                  <p style="font-size:12px;color:#475569;margin:6px 0 12px">
+                    Inspect real stage balances and missing records before Assembly.
+                    This preview does not save any SFG Production or QC entries.
+                  </p>
+                  <button
+                    type="button"
+                    class="nmtg-fgj-operation-button"
+                    :disabled="stageBusy || autoEntryLoading"
+                    @click="loadAutoEntryPreview"
+                  >
+                    {{ autoEntryLoading ? 'Checking...' : 'Preview Auto Entries' }}
+                  </button>
+                  <p v-if="autoEntryError" role="alert" style="color:#b91c1c;font-size:12px;margin:8px 0">{{ autoEntryError }}</p>
+                  <div v-if="autoEntryPreview" style="margin-top:12px;font-size:12px">
+                    <div style="display:flex;gap:12px;flex-wrap:wrap;font-weight:700;margin-bottom:8px">
+                      <span>Assembly: {{ autoEntryPreview.assembly_qty }} Nos.</span>
+                      <span>JCs: {{ autoEntryPreview.components.length }}</span>
+                      <span>Open stages: {{ autoEntryPendingCount }}</span>
+                    </div>
+                    <p v-if="autoEntryPreview.blockers?.length" style="color:#b45309;font-weight:700">
+                      Review needed: {{ autoEntryPreview.blockers.join('; ') }}
+                    </p>
+                    <div
+                      v-for="component in autoEntryPreview.components"
+                      :key="String(component.component_item_id) + ':' + component.job_card_no"
+                      style="border-top:1px solid #e2e8f0;padding:9px 0"
+                    >
+                      <strong>JC {{ component.job_card_no }} · {{ component.child_code || 'SFG' }}</strong>
+                      <div style="color:#64748b">WIP: {{ component.wip_status || '-' }} · Stage stock: {{ component.upstream_available }} Nos.</div>
+                      <div style="color:#92400e">{{ component.allocation_status }}</div>
+                      <div
+                        v-for="(process, index) in component.pending"
+                        :key="index"
+                        style="padding:3px 0;color:#334155"
+                      >
+                        {{ process.process }} · {{ process.kind }}
+                        · Available {{ process.available == null ? 'unknown' : process.available }} Nos.
+                        <span v-if="process.hold || process.rejected" style="color:#b91c1c">
+                          · Hold {{ process.hold || 0 }} · Reject {{ process.rejected || 0 }}
+                        </span>
+                      </div>
+                      <div v-if="!component.pending.length" style="color:#047857">No pending stage flags detected</div>
+                      <div v-if="component.warnings.length" style="color:#b45309">
+                        {{ component.warnings.join('; ') }}
+                      </div>
+                    </div>
+                    <p style="color:#64748b">{{ autoEntryPreview.note }}</p>
+                    <button
+                      type="button"
+                      class="nmtg-fgj-operation-button"
+                      @click="exportAutoEntryPreviewCsv"
+                    >
+                      Export Draft Report (CSV)
+                    </button>
+                  </div>
+                </section>
                 <label for="fg-stage-remark">
                   {{ stageKey === 'assembly_qc'
                     ? (qc2Decision === 'Approved'
