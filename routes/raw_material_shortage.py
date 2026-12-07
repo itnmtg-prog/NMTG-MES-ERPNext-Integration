@@ -995,7 +995,7 @@ def _attach_active_erp_stock_display(rows):
 
                 row["erp_stock_display"] = (
                     _format_shortage_qty(
-                        stock
+                        stock_by_material[stock_key]
                     )
                 )
 
@@ -2072,7 +2072,7 @@ def _load_raw_material_shortage(cutting_rows=None):
 
                 row["erp_stock_display"] = (
                     _format_shortage_qty(
-                        adjusted_erp_stock
+                        base_erp_stock
                     )
                 )
 
