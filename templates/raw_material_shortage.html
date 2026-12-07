@@ -810,7 +810,7 @@
                                 <div class="planning-view-v6">
 
                                     <span class="planning-stock-value-v6">
-                                        {{ row.erp_stock if row.erp_stock is not none else 0 }}
+                                        {{ row.erp_stock_base if row.erp_stock_base is not none else 0 }}
                                     </span>
 
                                     {% if row.stock_editable %}
