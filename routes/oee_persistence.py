@@ -228,8 +228,9 @@ def save_oee_entry(
     process_name = _clean_text(process_name)
     normalized_process_name = process_name.lower()
 
-    if not normalized_process_name.startswith(
-        OEE_PROCESS_PREFIXES
+    if not (
+        normalized_process_name == "finish operation"
+        or normalized_process_name.startswith(OEE_PROCESS_PREFIXES)
     ):
         raise ValueError(
             "OEE entry is allowed only for "

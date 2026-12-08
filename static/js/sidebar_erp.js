@@ -2133,3 +2133,1062 @@
         initialize();
     }
 })();
+// JMS_OEE_NOTIFICATIONS_REVIEW_DRAWER_V1
+// Additive enhancement. Existing delivery notifications remain unchanged.
+(function () {
+    "use strict";
+
+    const API = "/api/oee";
+    const OPEN = new Set([
+        "pending_review", "clarification_required",
+        "approved_pending_reconciliation", "reconciliation_required"
+    ]);
+
+    function node(tag, text, style) {
+        const el = document.createElement(tag);
+        if (text !== undefined && text !== null) {
+            el.textContent = String(text);
+        }
+        if (style) el.style.cssText = style;
+        return el;
+    }
+
+    function errorText(error) {
+        return String(error && error.message || error || "Request failed");
+    }
+
+    async function api(url, options) {
+        const response = await fetch(url, Object.assign({
+            credentials: "same-origin",
+            cache: "no-store"
+        }, options || {}));
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+            throw Error(data.error || "HTTP " + response.status);
+        }
+
+        return data;
+    }
+
+    function button(label, handler, danger) {
+        const el = node("button", label,
+            "border:1px solid " + (danger ? "#dc2626" : "#cbd5e1") +
+            ";background:#fff;color:" + (danger ? "#b91c1c" : "#1e4268") +
+            ";padding:9px 12px;border-radius:6px;cursor:pointer;font:inherit;"
+        );
+
+        el.type = "button";
+        el.addEventListener("click", handler);
+        return el;
+    }
+
+    function init() {
+        const panel = document.getElementById("nmtg-dd-panel");
+        const tabs = panel && panel.querySelector(".nmtg-dd-v3-tabs");
+        const wrapper = panel && panel.querySelector(".nmtg-dd-v3-wrapper");
+
+        if (!tabs || !wrapper ||
+            document.getElementById("jms-oee-reviews-tab")) return;
+
+        const originalTabs = Array.from(tabs.querySelectorAll("button"));
+
+        const originalParts = [
+            ".nmtg-dd-v3-search",
+            ".nmtg-dd-v3-count",
+            ".nmtg-dd-v3-list"
+        ].map(s => wrapper.querySelector(s)).filter(Boolean);
+
+        const tab = node("button", "OEE Reviews (0)");
+        tab.id = "jms-oee-reviews-tab";
+        tab.type = "button";
+        tab.setAttribute("aria-pressed", "false");
+        tabs.appendChild(tab);
+
+        const page = node("div");
+        page.id = "jms-oee-reviews-page";
+        page.hidden = true;
+        wrapper.appendChild(page);
+
+        let reviews = [];
+        let showAll = false;
+        let active = false;
+        let overlay = null;
+        let drawer = null;
+        let selected = 0;
+        let sequence = 0;
+
+        function toggle(enable) {
+            active = enable;
+
+            originalParts.forEach(el => {
+                el.hidden = enable;
+                if (enable) {
+                    el.style.setProperty("display", "none", "important");
+                } else {
+                    el.style.removeProperty("display");
+                }
+            });
+
+            page.hidden = !enable;
+            tab.classList.toggle("active", enable);
+            tab.setAttribute("aria-pressed", String(enable));
+
+            if (enable) {
+                originalTabs.forEach(t => {
+                    t.classList.remove("active");
+                    t.setAttribute("aria-pressed", "false");
+                });
+            }
+        }
+
+        originalTabs.forEach(t => {
+            t.addEventListener("click", () => toggle(false));
+        });
+
+        tab.addEventListener("click", () => {
+            toggle(true);
+            loadReviews();
+        });
+
+        function renderList() {
+            const pending = reviews.filter(r => OPEN.has(r.status));
+            tab.textContent = "OEE Reviews (" + pending.length + ")";
+
+            if (!active) return;
+
+            page.replaceChildren();
+
+            const top = node("div", null,
+                "display:flex;justify-content:space-between;" +
+                "align-items:center;padding:12px 0;gap:10px;"
+            );
+
+            top.appendChild(node("strong",
+                showAll ? "All OEE Correction Requests" :
+                          "Open OEE Correction Requests"
+            ));
+
+            top.appendChild(button(
+                showAll ? "Show open" : "Show all",
+                () => {
+                    showAll = !showAll;
+                    renderList();
+                }
+            ));
+
+            page.appendChild(top);
+
+            const items = showAll ? reviews : pending;
+
+            if (!items.length) {
+                page.appendChild(node("div",
+                    "No OEE correction requests to review.",
+                    "padding:28px 8px;color:#64748b;text-align:center;"
+                ));
+                return;
+            }
+
+            items.forEach(r => {
+                const item = node("button", null,
+                    "display:block;width:100%;text-align:left;" +
+                    "border:1px solid #e2e8f0;background:#fff;" +
+                    "border-radius:8px;padding:12px;margin-bottom:10px;" +
+                    "cursor:pointer;font:inherit;color:inherit;"
+                );
+
+                item.type = "button";
+
+                item.appendChild(node("strong",
+                    "#" + r.id + "  ·  JC " + (r.job_card_no || "-"),
+                    "display:block;font-size:13px;"
+                ));
+
+                item.appendChild(node("div",
+                    r.process_name || "-",
+                    "font-size:12px;color:#64748b;margin-top:3px;"
+                ));
+
+                const changes = Array.isArray(r.changed_fields)
+                    ? r.changed_fields : [];
+
+                item.appendChild(node("div",
+                    changes.map(c =>
+                        c.field + ": " + String(c.old ?? "-") +
+                        " → " + String(c.new ?? "-")
+                    ).join("; ") || "View correction details",
+                    "font-size:12px;margin-top:6px;"
+                ));
+
+                item.appendChild(node("div",
+                    (r.status || "").replace(/_/g, " ") +
+                    "  ·  " + (r.requester_name || ""),
+                    "font-size:11px;color:#9a6700;margin-top:6px;" +
+                    "text-transform:capitalize;"
+                ));
+
+                item.addEventListener("click", () => openReview(r.id));
+                page.appendChild(item);
+            });
+        }
+
+        async function loadReviews() {
+            const token = ++sequence;
+
+            if (active) {
+                page.replaceChildren(node("div",
+                    "Loading OEE requests...",
+                    "padding:18px;color:#64748b;"
+                ));
+            }
+
+            try {
+                const data = await api(API + "/correction-requests");
+                if (token !== sequence) return;
+
+                reviews = Array.isArray(data.items) ? data.items : [];
+                renderList();
+            } catch (error) {
+                if (token !== sequence) return;
+
+                if (active) {
+                    page.replaceChildren(node("div",
+                        "OEE requests unavailable: " + errorText(error),
+                        "padding:14px;color:#b91c1c;"
+                    ));
+                }
+            }
+        }
+
+        function closeReview() {
+            selected = 0;
+
+            if (overlay) overlay.remove();
+            if (drawer) drawer.remove();
+
+            overlay = null;
+            drawer = null;
+        }
+
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape" && drawer) {
+                event.stopPropagation();
+                closeReview();
+            }
+        });
+
+        async function openReview(id) {
+            closeReview();
+            selected = Number(id);
+
+            overlay = node("div", null,
+                "position:fixed;inset:0;background:rgba(15,23,42,.45);" +
+                "z-index:2147483000;"
+            );
+
+            overlay.addEventListener("click", closeReview);
+
+            drawer = node("aside", null,
+                "position:fixed;right:0;top:0;width:min(660px,100vw);" +
+                "height:100dvh;background:#fff;" +
+                "box-shadow:-15px 0 35px rgba(15,23,42,.2);" +
+                "z-index:2147483001;overflow-y:auto;padding:22px;" +
+                "box-sizing:border-box;font-family:inherit;color:#1e293b;"
+            );
+
+            drawer.setAttribute("role", "dialog");
+            drawer.setAttribute("aria-modal", "true");
+            drawer.setAttribute("aria-label", "OEE correction review details");
+
+            const header = node("div", null,
+                "display:flex;align-items:center;" +
+                "justify-content:space-between;gap:12px;"
+            );
+
+            header.appendChild(node("h3",
+                "OEE Correction Review #" + id,
+                "margin:0;font-size:19px;"
+            ));
+
+            header.appendChild(button("Close", closeReview));
+            drawer.appendChild(header);
+
+            drawer.appendChild(node("div",
+                "Loading review details...",
+                "padding:24px 0;color:#64748b;"
+            ));
+
+            document.body.append(overlay, drawer);
+
+            try {
+                const details = await api(
+                    API + "/correction-review/detail?request_id=" +
+                    encodeURIComponent(id)
+                );
+
+                if (selected === Number(id) && drawer) {
+                    renderDetail(details);
+                }
+            } catch (error) {
+                if (selected === Number(id) && drawer) {
+                    drawer.appendChild(node("p",
+                        errorText(error), "color:#b91c1c;"
+                    ));
+                }
+            }
+        }
+
+        function section(title) {
+            return node("h4", title,
+                "font-size:13px;text-transform:uppercase;" +
+                "letter-spacing:.04em;color:#475569;" +
+                "border-bottom:1px solid #e2e8f0;" +
+                "padding-bottom:7px;margin:22px 0 12px;"
+            );
+        }
+
+        function infoRow(label, value) {
+            const row = node("div", null,
+                "display:flex;gap:12px;justify-content:space-between;" +
+                "padding:6px 0;font-size:13px;"
+            );
+
+            row.appendChild(node("span", label, "color:#64748b;"));
+            row.appendChild(node("span",
+                value == null ? "-" : value,
+                "font-weight:600;text-align:right;max-width:65%;" +
+                "overflow-wrap:anywhere;"
+            ));
+
+            return row;
+        }
+
+        function renderDetail(payload) {
+            const request = payload.request || {};
+            const events = Array.isArray(payload.events)
+                ? payload.events : [];
+
+            drawer.replaceChildren();
+
+            const header = node("div", null,
+                "display:flex;align-items:center;" +
+                "justify-content:space-between;gap:8px;"
+            );
+
+            header.appendChild(node("h3",
+                "OEE Correction #" + request.id,
+                "margin:0;font-size:18px;"
+            ));
+
+            header.appendChild(button("Close", closeReview));
+            drawer.appendChild(header);
+
+            drawer.appendChild(node("p",
+                (request.status || "").replace(/_/g, " ").toUpperCase(),
+                "color:#92400e;font-size:12px;font-weight:700;"
+            ));
+
+            drawer.appendChild(section("Request details"));
+
+            drawer.appendChild(infoRow("Job Card", request.job_card_no));
+            drawer.appendChild(infoRow("OEE Entry ID", request.oee_entry_id));
+            drawer.appendChild(infoRow("Process", request.process_name));
+            drawer.appendChild(infoRow("Requested by", request.requester_name));
+            drawer.appendChild(infoRow("Submitted", request.created_at));
+            drawer.appendChild(infoRow("Reason", request.request_reason));
+
+            drawer.appendChild(section("Requested changes"));
+
+            const changes = Array.isArray(request.changed_fields)
+                ? request.changed_fields : [];
+
+            changes.forEach(c => {
+                drawer.appendChild(infoRow(
+                    c.field,
+                    String(c.old ?? "-") + " → " + String(c.new ?? "-")
+                ));
+            });
+
+            drawer.appendChild(section("Validation warnings"));
+
+            const warnings = Array.isArray(request.warnings)
+                ? request.warnings : [];
+
+            warnings.forEach(w => {
+                drawer.appendChild(node("div",
+                    (w.code || "WARNING") + ": " + (w.message || ""),
+                    "font-size:12px;color:#92400e;background:#fffbeb;" +
+                    "padding:9px 12px;border-radius:5px;margin:6px 0;"
+                ));
+            });
+
+            drawer.appendChild(section("Audit history"));
+
+            if (!events.length) {
+                drawer.appendChild(node("div",
+                    "No audit events recorded.",
+                    "color:#64748b;font-size:12px;"
+                ));
+            }
+
+            events.forEach(ev => {
+                drawer.appendChild(node("div",
+                    (ev.created_at || "") + " · " +
+                    ev.action + " · " + ev.actor_name,
+                    "font-weight:600;font-size:12px;margin-top:10px;"
+                ));
+
+                if (ev.note) {
+                    drawer.appendChild(node("div", ev.note,
+                        "color:#64748b;font-size:12px;margin:4px 0 9px;"
+                    ));
+                }
+            });
+
+            drawer.appendChild(section("Reviewer decision"));
+
+            drawer.appendChild(node("p",
+                "Approval does not apply production quantities. " +
+                "Approved requests remain pending reconciliation.",
+                "font-size:12px;color:#64748b;"
+            ));
+
+            const note = node("textarea", null,
+                "display:block;width:100%;box-sizing:border-box;" +
+                "min-height:75px;border:1px solid #cbd5e1;" +
+                "border-radius:6px;padding:10px;font:inherit;" +
+                "font-size:13px;resize:vertical;"
+            );
+
+            note.placeholder =
+                "Enter decision or clarification (minimum 8 characters)";
+
+            drawer.appendChild(note);
+
+            const actions = node("div", null,
+                "display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;"
+            );
+
+            drawer.appendChild(actions);
+
+            const message = node("div", "",
+                "font-size:12px;margin-top:8px;"
+            );
+
+            drawer.appendChild(message);
+
+            async function submit(action) {
+                const value = note.value.trim();
+
+                if (value.length < 8) {
+                    message.textContent =
+                        "A note of at least 8 characters is required.";
+                    return;
+                }
+
+                const uri = action === "response"
+                    ? "/correction-review/clarification-response"
+                    : "/correction-review/decision";
+
+                actions.querySelectorAll("button").forEach(b => {
+                    b.disabled = true;
+                });
+
+                try {
+                    await api(API + uri, {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify(
+                            action === "response"
+                                ? { request_id: request.id, note: value }
+                                : {
+                                    request_id: request.id,
+                                    action: action,
+                                    note: value
+                                }
+                        )
+                    });
+
+                    await loadReviews();
+                    await openReview(request.id);
+                } catch (error) {
+                    message.textContent = errorText(error);
+                    message.style.color = "#b91c1c";
+
+                    actions.querySelectorAll("button").forEach(b => {
+                        b.disabled = false;
+                    });
+                }
+            }
+
+            if (request.status === "pending_review" &&
+                payload.can_review) {
+
+                // JMS_OEE_REVIEW_UI_PERMISSIONS_V2
+                if (payload.can_approve === true) {
+                    actions.appendChild(button(
+                        "Approve for reconciliation",
+                        () => submit("approve")
+                    ));
+                } else {
+                    drawer.appendChild(node(
+                        "p",
+                        "Approval requires a different authorized reviewer.",
+                        "font-size:12px;color:#92400e;"
+                    ));
+                }
+
+                actions.appendChild(button(
+                    "Request clarification",
+                    () => submit("clarify")
+                ));
+
+                actions.appendChild(button(
+                    "Reject",
+                    () => submit("reject"),
+                    true
+                ));
+            }
+
+            if (request.status === "clarification_required" && payload.can_respond === true) {
+                actions.appendChild(button(
+                    "Submit clarification",
+                    () => submit("response")
+                ));
+            }
+
+            if (request.status !== "pending_review" &&
+                request.status !== "clarification_required") {
+                note.hidden = true;
+            }
+
+            if (!actions.childElementCount) {
+                message.textContent =
+                    "No review action is available for this status or account.";
+            }
+        }
+
+        // Existing Delivery Notifications code is not replaced.
+        const trigger = document.getElementById(
+            "erp-sidebar-notification-btn"
+        );
+
+        if (trigger) {
+            trigger.addEventListener("click", () => {
+                if (!panel.hidden) loadReviews();
+            });
+        }
+
+        loadReviews();
+    }
+
+    if (document.readyState === "complete") {
+        init();
+    } else {
+        window.addEventListener("load", init, { once: true });
+    }
+})();
+
+
+// JMS_OEE_APPLIED_REVIEW_UI_V1
+// Independent post-save review tab. Existing notifications untouched.
+(function () {
+    "use strict";
+
+    const BASE = "/api/oee";
+
+    function node(tag, content, css) {
+        const e = document.createElement(tag);
+        if (content !== undefined && content !== null) {
+            e.textContent = String(content);
+        }
+        if (css) e.style.cssText = css;
+        return e;
+    }
+
+    function btn(label, handler) {
+        const b = node(
+            "button", label,
+            "padding:8px 12px;border:1px solid #cbd5e1;" +
+            "background:#fff;border-radius:6px;cursor:pointer;" +
+            "font:inherit;font-size:12px;"
+        );
+        b.type = "button";
+        b.addEventListener("click", handler);
+        return b;
+    }
+
+    function alertUser(message, kind) {
+        if (window.ERP && typeof window.ERP.toast === "function") {
+            window.ERP.toast(message, kind || "info");
+        }
+    }
+
+    async function getJSON(url, options) {
+        const response = await fetch(url, Object.assign({
+            credentials: "same-origin",
+            cache: "no-store"
+        }, options || {}));
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+            throw Error(data.error || "Request failed.");
+        }
+
+        return data;
+    }
+
+    function init() {
+        const panel = document.getElementById("nmtg-dd-panel");
+        const tabs = panel && panel.querySelector(".nmtg-dd-v3-tabs");
+        const wrapper = panel && panel.querySelector(".nmtg-dd-v3-wrapper");
+
+        if (!panel || !tabs || !wrapper ||
+            document.getElementById("jms-applied-reviews-tab")) {
+            return;
+        }
+
+        const originalParts = [
+            ".nmtg-dd-v3-search",
+            ".nmtg-dd-v3-count",
+            ".nmtg-dd-v3-list"
+        ].map(x => wrapper.querySelector(x)).filter(Boolean);
+
+        const originalOeePage =
+            document.getElementById("jms-oee-reviews-page");
+
+        const tab = node("button", "Applied OEE Reviews (0)");
+        tab.id = "jms-applied-reviews-tab";
+        tab.type = "button";
+        tab.setAttribute("aria-pressed", "false");
+        tabs.appendChild(tab);
+
+        const page = node("div");
+        page.id = "jms-applied-reviews-page";
+        page.hidden = true;
+        wrapper.appendChild(page);
+
+        let active = false;
+        let rows = [];
+        let pending = 0;
+        let showAll = false;
+        let sequence = 0;
+        let overlay = null;
+        let drawer = null;
+
+        function closeDetails() {
+            if (drawer) drawer.remove();
+            if (overlay) overlay.remove();
+            drawer = null;
+            overlay = null;
+        }
+
+        function renderList() {
+            if (!active) return;
+
+            page.replaceChildren();
+
+            const header = node(
+                "div", null,
+                "display:flex;align-items:center;" +
+                "justify-content:space-between;padding:12px 4px;"
+            );
+
+            header.appendChild(
+                node("strong",
+                    showAll ? "All Applied OEE Reviews" :
+                              "Pending Applied OEE Reviews"
+                )
+            );
+
+            header.appendChild(btn(
+                showAll ? "Show pending" : "Show all",
+                () => {
+                    showAll = !showAll;
+                    renderList();
+                }
+            ));
+
+            page.appendChild(header);
+
+            const visible = rows.filter(r =>
+                showAll || r.review_status === "pending_review"
+            );
+
+            if (!visible.length) {
+                page.appendChild(node(
+                    "p",
+                    "No applied OEE reviews in this view.",
+                    "padding:16px;color:#64748b;font-size:12px;"
+                ));
+                return;
+            }
+
+            visible.forEach(r => {
+                const item = btn(
+                    "Review #" + r.id + " | JC " + r.job_card_no,
+                    () => openDetails(r.id)
+                );
+
+                item.style.cssText =
+                    "display:block;width:100%;text-align:left;" +
+                    "padding:12px;margin:5px 0;" +
+                    "border:1px solid #e2e8f0;" +
+                    "background:#fff;border-radius:7px;" +
+                    "cursor:pointer;font:inherit;";
+
+                item.appendChild(node(
+                    "div",
+                    r.process_name,
+                    "font-size:12px;color:#475569;margin-top:5px;"
+                ));
+
+                item.appendChild(node(
+                    "div",
+                    "Status: " + r.review_status +
+                    " | Saved by: " + r.saved_by_name,
+                    "font-size:11px;color:#64748b;margin-top:5px;"
+                ));
+
+                const fields = Object.keys(r.changes_json || {});
+
+                item.appendChild(node(
+                    "div",
+                    "Changed: " + fields.join(", "),
+                    "font-size:11px;color:#64748b;margin-top:5px;"
+                ));
+
+                page.appendChild(item);
+            });
+        }
+
+        async function refresh() {
+            const request = ++sequence;
+
+            try {
+                const data = await getJSON(
+                    BASE + "/applied-edit-reviews"
+                );
+
+                if (request !== sequence) return;
+
+                rows = Array.isArray(data.reviews) ? data.reviews : [];
+                pending = Number(data.pending_count || 0);
+
+                tab.hidden = false;
+                tab.textContent =
+                    "Applied OEE Reviews (" + pending + ")";
+
+                renderList();
+            } catch (err) {
+                if (request !== sequence) return;
+
+                if (active) {
+                    page.replaceChildren(node(
+                        "p",
+                        String(err.message || err),
+                        "padding:12px;color:#b91c1c;"
+                    ));
+                }
+            }
+        }
+
+        async function openDetails(id) {
+            closeDetails();
+
+            let data;
+
+            try {
+                data = await getJSON(
+                    BASE + "/applied-edit-review/detail?review_id=" +
+                    encodeURIComponent(id)
+                );
+            } catch (err) {
+                alertUser(String(err.message || err), "error");
+                return;
+            }
+
+            const r = data.review;
+            if (!r) return;
+
+            overlay = node(
+                "div", null,
+                "position:fixed;inset:0;background:rgba(15,23,42,.3);" +
+                "z-index:2147482000;"
+            );
+
+            drawer = node(
+                "aside", null,
+                "position:fixed;right:0;top:0;bottom:0;" +
+                "width:min(480px,96vw);background:#fff;" +
+                "z-index:2147482001;" +
+                "padding:20px;box-sizing:border-box;" +
+                "overflow-y:auto;box-shadow:-8px 0 24px #0002;" +
+                "font-family:inherit;color:#0f172a;"
+            );
+
+            drawer.setAttribute("role", "dialog");
+            drawer.setAttribute("aria-modal", "true");
+            drawer.setAttribute("aria-label", "Applied OEE Review Details");
+
+            overlay.addEventListener("click", closeDetails);
+
+            const header = node(
+                "div", null,
+                "display:flex;justify-content:space-between;" +
+                "align-items:center;gap:10px;"
+            );
+
+            header.appendChild(
+                node("strong", "Applied OEE Review #" + r.id)
+            );
+            header.appendChild(btn("Close", closeDetails));
+            drawer.appendChild(header);
+
+            drawer.appendChild(node(
+                "p",
+                "JC " + r.job_card_no + " | Entry #" + r.oee_entry_id,
+                "font-size:13px;color:#475569;"
+            ));
+
+            drawer.appendChild(node(
+                "p",
+                r.process_name,
+                "font-size:13px;"
+            ));
+
+            drawer.appendChild(node(
+                "p",
+                "Status: " + r.review_status +
+                " | Saved by: " + r.saved_by_name,
+                "font-size:12px;color:#475569;"
+            ));
+
+            drawer.appendChild(node(
+                "p",
+                "This correction is already applied. " +
+                "Review decisions never reapply or reverse production quantities.",
+                "font-size:12px;background:#f1f5f9;" +
+                "padding:10px;border-radius:6px;"
+            ));
+
+            drawer.appendChild(
+                node("h4", "Recorded changes")
+            );
+
+            const changes = r.changes_json || {};
+            const fields = Object.keys(changes);
+
+            if (!fields.length) {
+                drawer.appendChild(
+                    node("p", "No field changes recorded.")
+                );
+            }
+
+            fields.forEach(field => {
+                const v = changes[field] || {};
+
+                const block = node(
+                    "div", null,
+                    "border-bottom:1px solid #e2e8f0;" +
+                    "padding:9px 0;font-size:12px;"
+                );
+
+                block.appendChild(node(
+                    "strong", field,
+                    "display:block;margin-bottom:5px;"
+                ));
+
+                block.appendChild(node(
+                    "div",
+                    "Before: " + (v.before ?? ""),
+                    "color:#64748b;overflow-wrap:anywhere;"
+                ));
+
+                block.appendChild(node(
+                    "div",
+                    "After: " + (v.after ?? ""),
+                    "color:#0f172a;overflow-wrap:anywhere;"
+                ));
+
+                drawer.appendChild(block);
+            });
+
+            drawer.appendChild(
+                node("h4", "Review history")
+            );
+
+            (data.events || []).forEach(ev => {
+                drawer.appendChild(node(
+                    "div",
+                    ev.action + " | " + ev.actor_name +
+                    " | " + ev.new_status +
+                    (ev.note ? " | " + ev.note : ""),
+                    "font-size:12px;padding:7px 0;" +
+                    "border-bottom:1px solid #e2e8f0;"
+                ));
+            });
+
+            if (data.can_approve || data.can_flag) {
+                const note = node("textarea");
+                note.rows = 3;
+                note.maxLength = 500;
+                note.placeholder =
+                    "Reviewer note (8-500 characters)";
+                note.style.cssText =
+                    "width:100%;box-sizing:border-box;" +
+                    "padding:9px;margin-top:16px;" +
+                    "border:1px solid #cbd5e1;border-radius:6px;";
+
+                drawer.appendChild(note);
+
+                const message = node(
+                    "div", null,
+                    "font-size:12px;color:#b91c1c;margin-top:6px;"
+                );
+                drawer.appendChild(message);
+
+                const actions = node(
+                    "div", null,
+                    "display:flex;gap:8px;margin-top:12px;"
+                );
+                drawer.appendChild(actions);
+
+                async function decide(action) {
+                    const comment = note.value.trim();
+
+                    if (comment.length < 8 ||
+                        comment.length > 500) {
+                        message.textContent =
+                            "Enter a reviewer note of 8-500 characters.";
+                        return;
+                    }
+
+                    const buttons = actions.querySelectorAll("button");
+                    buttons.forEach(b => b.disabled = true);
+                    message.textContent = "";
+
+                    try {
+                        const result = await getJSON(
+                            BASE + "/applied-edit-review/decision",
+                            {
+                                method: "POST",
+                                headers: {
+                                    "Content-Type": "application/json"
+                                },
+                                body: JSON.stringify({
+                                    review_id: id,
+                                    action: action,
+                                    note: comment
+                                })
+                            }
+                        );
+
+                        if (result.production_changed !== false) {
+                            throw Error(
+                                "Review decision did not confirm quantity safety."
+                            );
+                        }
+
+                        alertUser(
+                            "Review #" + id +
+                            " marked " + result.review_status + ".",
+                            "success"
+                        );
+
+                        closeDetails();
+                        await refresh();
+                        await openDetails(id);
+
+                    } catch (err) {
+                        message.textContent =
+                            String(err.message || err);
+                        buttons.forEach(b => b.disabled = false);
+                    }
+                }
+
+                if (data.can_approve) {
+                    actions.appendChild(
+                        btn("Approve", () => decide("approve"))
+                    );
+                }
+
+                if (data.can_flag) {
+                    actions.appendChild(
+                        btn("Flag for Investigation",
+                            () => decide("flag"))
+                    );
+                }
+            } else if (r.review_status === "pending_review") {
+                drawer.appendChild(node(
+                    "p",
+                    "A different authorized Admin or Plant Head " +
+                    "must review this correction.",
+                    "font-size:12px;color:#64748b;margin-top:16px;"
+                ));
+            }
+
+            document.body.appendChild(overlay);
+            document.body.appendChild(drawer);
+        }
+
+        tab.addEventListener("click", () => {
+            active = true;
+
+            originalParts.forEach(e => e.hidden = true);
+
+            if (originalOeePage) {
+                originalOeePage.hidden = true;
+            }
+
+            page.hidden = false;
+
+            tabs.querySelectorAll("button").forEach(b => {
+                b.classList.toggle("active", b === tab);
+                b.setAttribute(
+                    "aria-pressed",
+                    b === tab ? "true" : "false"
+                );
+            });
+
+            renderList();
+            refresh();
+        });
+
+        tabs.addEventListener("click", event => {
+            const clicked = event.target.closest("button");
+
+            if (!clicked || clicked === tab) return;
+
+            active = false;
+            page.hidden = true;
+
+            tab.classList.remove("active");
+            tab.setAttribute("aria-pressed", "false");
+
+            closeDetails();
+        });
+
+        const trigger = document.getElementById(
+            "erp-sidebar-notification-btn"
+        );
+
+        if (trigger) {
+            trigger.addEventListener("click", () => {
+                if (!panel.hidden) refresh();
+            });
+        }
+
+        refresh();
+    }
+
+    if (document.readyState === "complete") {
+        init();
+    } else {
+        window.addEventListener("load", init, { once: true });
+    }
+})();

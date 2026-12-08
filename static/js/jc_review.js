@@ -68,6 +68,9 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 
 // -- API - Load batch ---
+let reviewBomTrees = {};
+const bomCollapsed = new Set();
+
 async function loadBatch() {
   setPageState('loading');
   try {
@@ -79,6 +82,7 @@ async function loadBatch() {
       return;
     }
 
+    reviewBomTrees = data.bom_trees || {};
     const allBatchRecords = (data.records || []).map(normalizeRecord);
 
     batchRecordCount = Number(data.record_count || allBatchRecords.length);
@@ -115,6 +119,10 @@ function normalizeRecord(r) {
     jc_no:            r.job_card_no || '',
     bom_no:           r.bom_no || '',
     parent_code:      r.parent_code || '',
+    bom_parent_code:  r.bom_parent_code || '',
+    bom_parent_status: r.bom_parent_status || '',
+    bom_parent_candidates: r.bom_parent_candidates || [],
+    bom_root_keys: Array.isArray(r.bom_root_keys) ? r.bom_root_keys : [],
     child_code:       r.child_code || '',
     item_name:        r.item_name || '',
 
@@ -212,6 +220,9 @@ function getFilteredRecords() {
       || r.jc_no.toLowerCase().includes(q)
       || r.bom_no.toLowerCase().includes(q)
       || r.parent_code.toLowerCase().includes(q)
+      || r.bom_parent_code.toLowerCase().includes(q)
+      || r.bom_parent_candidates.some(pc=>String(pc).toLowerCase().includes(q))
+      || r.bom_root_keys.some(k=>{const t=reviewBomTrees[k]||{};return [t.bom_no,t.code,t.description,...(t.children||[]).flatMap(c=>[c.code,c.description,...(c.bom_numbers||[])])].some(v=>String(v||'').toLowerCase().includes(q));})
       || r.child_code.toLowerCase().includes(q)
       || r.item_name.toLowerCase().includes(q);
 
@@ -349,7 +360,7 @@ function renderReadyToImportSection(rows) {
   countEl.textContent = rows.length + ' ready';
 
   tbody.innerHTML = rows.length
-    ? renderFlatRows(rows)
+    ? renderGroupedRows(rows)
     : '<tr><td colspan="8" class="review-empty-cell">No Job Cards are currently ready to import.</td></tr>';
 }
 
@@ -360,93 +371,85 @@ function needsReviewEmptyText(rows, readyRows, reusedRows) {
   return 'No records match the current filter.';
 }
 
+function toggleBomNode(encoded) {
+  const key = decodeURIComponent(encoded);
+  if (bomCollapsed.has(key)) bomCollapsed.delete(key); else bomCollapsed.add(key);
+  applyFilter();
+}
+
 function renderGroupedRows(rows, options) {
-  options = options || {};
-  const groups = groupReviewRecords(rows);
-  let serialNo = 0;
-  let html = '';
-
-  groups.forEach(function (group) {
-    const isExpanded = options.defaultExpanded
-      ? !collapsedGroups.has(group.key)
-      : expandedGroups.has(group.key);
-
-    const readyCount = group.records.filter(function (record) {
-      return isReadyRecord(record);
-    }).length;
-
-    const pendingCount = group.records.length - readyCount;
-    const encodedKey = encodeURIComponent(group.key);
-    const itemName = group.item_name || group.records[0].item_name || '';
-
-    html +=
-      '<tr class="review-group-row"'
-      + ' onclick="toggleReviewGroup(\'' + encodedKey + '\')"'
-      + '>'
-
-      + '<td class="review-group-toggle">'
-      + '<i class="fa fa-'
-      + (isExpanded ? 'chevron-down' : 'chevron-right')
-      + '" aria-hidden="true"></i>'
-      + '</td>'
-
-      + '<td colspan="3">'
-      + '<div class="review-group-main">'
-      + '<span>Parent Code '
-      + '<span class="code-mono code-strong">'
-      + (group.parent_code ? esc(group.parent_code) : 'Standalone Items')
-      + '</span></span>'
-      + '<span>Child Code '
-      + '<span class="code-mono code-strong">'
-      + displayCode(group.child_code)
-      + '</span></span>'
-      + '</div>'
-      + '<div class="review-group-sub" title="' + esc(itemName) + '">'
-      + esc(itemName || 'Unnamed item')
-      + '</div>'
-      + '</td>'
-
-      + '<td colspan="2">'
-      + '<div class="review-group-meta-label">BOM Numbers</div>'
-      + '<div class="review-group-bom-list">'
-      + (
-          group.bom_numbers.length
-            ? group.bom_numbers.map(function (bomNo) {
-                return '<span class="code-mono review-bom-chip">'
-                  + esc(bomNo)
-                  + '</span>';
-              }).join('')
-            : '<span class="review-empty-code">?</span>'
-        )
-      + '</div>'
-      + '</td>'
-
-      + '<td>'
-      + '<span class="group-count-pill">' + group.records.length + ' Job Card'
-      + (group.records.length !== 1 ? 's' : '') + '</span>'
-      + '</td>'
-
-      + '<td class="review-group-status">'
-      + (
-          pendingCount
-            ? '<span class="status-badge st-missing">' + pendingCount + ' pending</span>'
-            : '<span class="status-badge st-match">' + readyCount + ' ready</span>'
-        )
-      + '</td>'
-
-      + '</tr>';
-
-    if (!isExpanded) {
-      return;
-    }
-
-    group.records.forEach(function (r) {
-      serialNo += 1;
-
-      html += renderRecordRow(r, serialNo);
+  const roots = new Map();
+  let serial = 0;
+  const section = rows.some(r => !isReadyRecord(r)) ? 'pending' : rows.some(r=>r.status==='REUSED_APPROVAL')?'reused':'ready';
+  rows.forEach(r => {
+    const keys = r.bom_root_keys.length ? r.bom_root_keys : [JSON.stringify(['fallback',r.child_code,r.bom_no])];
+    keys.forEach(key => {
+      if (!roots.has(key)) roots.set(key, []);
+      roots.get(key).push(r);
     });
   });
-
+  const code = v => '<span class="jc-bom-code">'+esc(v || '—')+'</span>';
+  const chip = (v,cls='') => '<span class="jc-bom-pill '+cls+'">'+esc(v)+'</span>';
+  const detail = (level,html) => '<tr class="jc-bom-detail"><td colspan="8"><div class="jc-bom-line" style="padding-left:'+(level*22+30)+'px">'+html+'</div></td></tr>';
+  function heading(key, level, cls, content, defaultClosed=false) {
+    const stateKey = section+':'+key+(defaultClosed?':closed':'');
+    const open = defaultClosed ? bomCollapsed.has(stateKey) : !bomCollapsed.has(stateKey);
+    const encoded = encodeURIComponent(stateKey).replace(/'/g,'%27');
+    return {open, html:'<tr class="jc-bom-row '+cls+'"><td colspan="8"><div class="jc-bom-line" style="padding-left:'+(level*22+8)+'px">'+
+      '<button type="button" class="jc-bom-toggle" aria-label="'+(open?'Collapse':'Expand')+' BOM section" aria-expanded="'+open+'" onclick="toggleBomNode(\''+encoded+'\')"><i class="fa fa-chevron-'+(open?'down':'right')+'" aria-hidden="true"></i></button>'+content+'</div></td></tr>'};
+  }
+  function title(icon,kind,main,description,meta='') {
+    return '<span class="jc-bom-icon '+kind+'"><i class="fa fa-'+icon+'" aria-hidden="true"></i></span><div class="jc-bom-copy"><div class="jc-bom-title">'+main+'</div>'+(description?'<div class="jc-bom-description">'+esc(description)+'</div>':'')+'</div><div class="jc-bom-meta">'+meta+'</div>';
+  }
+  function belongs(r,key,n){return r.child_code===n.code && (r.bom_root_keys.includes(key)||!r.bom_root_keys.length);}
+  let html='';
+  roots.forEach((group,key)=>{
+    const first=group[0];
+    const tree=reviewBomTrees[key]||{unresolved:true,children:[{code:first.child_code,description:first.item_name,bom_numbers:[first.bom_no],processes:first.master}]};
+    const uniqueIds=new Set(group.map(r=>r.id));
+    const candidate=group.some(r=>r.bom_parent_status==='MULTIPLE_PARENTS');
+    const assigned = group.filter(r=>!r.bom_root_keys.length || r.bom_root_keys[0]===key);
+    const rootLabel=tree.unresolved ? title('exclamation-triangle','warning','Parent BOM not verified',first.bom_parent_status.replace(/_/g,' '),chip('Review SFG directly','warning')+(first.bom_parent_candidates.length?chip('Candidates: '+first.bom_parent_candidates.join(', ')):'')) :
+      title('sitemap','fg',code(tree.bom_no)+chip('PC: '+tree.code,'pc'),[tree.description,tree.size].filter(Boolean).join(' · '),chip('FG')+chip('A / MAKE · '+(tree.children||[]).length+' SFGs','make')+chip(uniqueIds.size+' JC reference(s)')+(candidate?chip('Shared SFG / allocation unconfirmed','warning'):''));
+    const root=heading(key,0,'jc-bom-root',rootLabel);
+    html+=root.html;
+    if(!root.open)return;
+    const children=tree.children||[];
+    const located=new Set();
+    children.forEach((n,i)=>{
+      const own=group.filter(r=>belongs(r,key,n));
+      own.forEach(r=>located.add(r.id));
+      const otherBatch=reviewRecords.filter(r=>belongs(r,key,n) && !own.some(x=>x.id===r.id));
+      const all=own.concat(otherBatch);
+      const bomList=[...new Set((n.bom_numbers||[]).filter(Boolean))];
+      const childKey=key+'/sfg/'+i+'/'+n.code;
+      const pending=own.filter(r=>!isReadyRecord(r)).length;
+      const itemMain=code(bomList.join(' / ')||'BOM not found')+code(n.code)+chip(all.length?'JC: '+all.map(r=>r.jc_no).join(', '):'JC not uploaded',all.length?'':'neutral');
+      const item=heading(childKey,1,'jc-bom-make',title('cube','make',itemMain,n.description|| (all[0]||{}).item_name||'',chip('A / MAKE','make')+(n.quantity!=null?chip(n.quantity+' '+(n.uom||'')):'')+(pending?chip(pending+' pending','warning'):'')),!own.length);
+      html+=item.html;
+      // V3: JC actions are visible before expanding the routing or scrolling its steps.
+      // Shared branches open the SAME review ID; no extra records or import controls.
+      own.forEach(r=>{
+        const shared=!!r.bom_root_keys.length && r.bom_root_keys[0]!==key;
+        html+=renderRecordRow(r,++serial,{level:2,shared});
+      });
+      otherBatch.forEach(r=>{
+        html+=detail(2,code('JC '+r.jc_no)+badge(r.status,r)+chip('See its review section'));
+      });
+      if(!item.open)return;
+      const master=Array.isArray(n.processes)?n.processes:(all.length?all[0].master:[]);
+      const route=heading(childKey+'/route',2,'jc-bom-sub',title('list-ol','sub','PROCESS ROUTING','Process Master reference',chip(master.length+' processes')),true);
+      html+=route.html;
+      if(route.open){
+        html+=master.length?master.map((p,j)=>detail(3,chip(String(j+1).padStart(2,'0'),'step')+'<span>'+esc(p)+'</span>')).join(''):detail(3,'<span class="jc-bom-description">No Process Master route found</span>');
+      }
+      const raw=n.raw_materials||[];
+      const rm=heading(childKey+'/rm',2,'jc-bom-sub',title('database','raw',raw.length>1?'RAW MATERIAL OPTIONS':'RAW MATERIAL','',chip(raw.length+' items')),true);
+      html+=rm.html;
+      if(rm.open)html+=raw.length?raw.map(c=>detail(3,code(c.bom_no)+code(c.child_code)+'<span>'+esc(c.item_description||'')+'</span>'+chip([c.material,c.size].filter(Boolean).join(' · ')||'—')+chip((c.quantity||'—')+' '+(c.uom||''))+chip('Cutting: '+(c.cutting_size||'—'))+(c.is_alternate?chip('Alternate'):''))).join(''):detail(3,'No raw material found');
+    });
+    assigned.filter(r=>!located.has(r.id)).forEach(r=>{html+=detail(2,'JC not located in verified MAKE branch')+renderRecordRow(r,++serial);});
+  });
   return html;
 }
 
@@ -456,43 +459,31 @@ function renderFlatRows(rows) {
   }).join('');
 }
 
-function renderRecordRow(r, serialNo) {
-  const isSelected = r.id === activeRecordId;
-  const routeCountText = routeMatchText(r);
-  const canEdit = !isReadyRecord(r);
-  const action = primaryActionForRecord(r);
-  const actionClick = action.directImport
-    ? 'approveSingle(' + r.id + ')'
-    : 'openPanel(' + r.id + ',\'' + action.mode + '\')';
-
-  return '<tr data-review-id="' + r.id + '"'
-    + ' class="' + (isSelected ? 'row-selected' : '') + '"'
-    + ' onclick="openPanel(' + r.id + ',\'view\')"'
-    + '>'
-    + '<td class="review-serial">' + serialNo + '</td>'
-    + '<td><span class="jc-mono">' + esc(r.jc_no) + '</span></td>'
-    + '<td><span class="code-mono">' + displayCode(r.child_code) + '</span></td>'
-    + '<td class="review-item-cell" title="' + esc(r.item_name) + '">' + esc(r.item_name || 'Unnamed item') + '</td>'
-    + '<td class="review-source-cell" title="' + esc(r.source_file) + '">' + esc(r.source_file || '\u2014') + '</td>'
-    + '<td class="review-route-cell">' + esc(routeCountText) + '</td>'
-    + '<td>' + badge(r.status, r) + '</td>'
-    + '<td><div class="tbl-action-btns">'
-    + '<button class="' + action.cls + '" type="button"'
-    + ' onclick="event.stopPropagation();' + actionClick + '"'
-    + ' aria-label="' + esc(action.label + ' job card ' + r.jc_no) + '">'
-    + '<i class="fa fa-' + action.icon + '" aria-hidden="true"></i>&nbsp;' + esc(action.label)
-    + '</button>'
-    + (
-        canEdit && action.mode !== 'edit'
-          ? '<button class="btn-tbl-edit" type="button"'
-            + ' onclick="event.stopPropagation();openPanel(' + r.id + ',\'edit\')"'
-            + ' aria-label="Edit route for job card ' + esc(r.jc_no) + '">'
-            + '<i class="fa fa-pencil" aria-hidden="true"></i>&nbsp;Edit'
-            + '</button>'
-          : ''
-      )
-    + '</div></td>'
-    + '</tr>';
+// NMTG_JC_BOM_REVIEW_V3: single full-width JC action row, independent of routing expansion.
+function renderRecordRow(r, serialNo, options={}) {
+  const shared=!!options.shared;
+  const level=options.level ?? 1;
+  const id=Number(r.id);
+  if(!Number.isSafeInteger(id)||id<=0)return '';
+  const ready=isReadyRecord(r);
+  const action=primaryActionForRecord(r);
+  const viewLabel=shared?'Open shared review':ready?'View route':'Review route';
+  const viewButton='<button type="button" class="btn-tbl-view jc-v3-review" onclick="openPanel('+id+',\'view\')"><i class="fa fa-list-alt" aria-hidden="true"></i>&nbsp;'+viewLabel+'</button>';
+  const primary=shared?'':ready
+    ? '<button type="button" class="btn-tbl-import" onclick="approveSingle('+id+')"><i class="fa fa-cloud-upload" aria-hidden="true"></i>&nbsp;Import</button>'
+    : action.mode==='edit'
+      ? '<button type="button" class="btn-tbl-edit" onclick="openPanel('+id+',\'edit\')"><i class="fa fa-pencil" aria-hidden="true"></i>&nbsp;'+esc(action.label)+'</button>'
+      : '';
+  const parentWarning=r.bom_parent_code&&r.parent_code!==r.bom_parent_code
+    ? '<span class="jc-bom-pill warning">Stored PC differs — re-upload before import</span>':'';
+  return '<tr class="jc-bom-detail jc-v3-jc'+(r.id===activeRecordId?' row-selected':'')+'"'+(shared?'':' data-review-id="'+id+'"')+'><td colspan="8">'
+    +'<div class="jc-bom-line jc-v3-review-line" style="padding-left:'+(level*22+30)+'px">'
+    +'<span class="jc-bom-icon fg"><i class="fa fa-file-text-o" aria-hidden="true"></i></span>'
+    +'<div class="jc-bom-copy"><div class="jc-bom-title"><span class="jc-bom-code">JC: '+esc(r.jc_no)+'</span>'
+    +'<span class="jc-bom-pill">'+esc(r.source_file||'—')+'</span>'
+    +(shared?'<span class="jc-bom-pill">Shared JC</span>':'')+'</div>'
+    +'<div class="jc-bom-description">Uploaded BOM: '+esc(r.bom_no||'—')+' · '+esc(routeMatchText(r))+'</div></div>'
+    +parentWarning+badge(r.status,r)+'<div class="tbl-action-btns">'+viewButton+primary+'</div></div></td></tr>';
 }
 
 function renderPreviouslyApprovedSection(rows) {
@@ -511,7 +502,7 @@ function renderPreviouslyApprovedSection(rows) {
   toggle.setAttribute('aria-expanded', previouslyApprovedExpanded ? 'true' : 'false');
   icon.className = 'fa fa-' + (previouslyApprovedExpanded ? 'chevron-down' : 'chevron-right');
 
-  tbody.innerHTML = renderFlatRows(rows);
+  tbody.innerHTML = renderGroupedRows(rows);
 }
 
 function togglePreviouslyApproved() {
@@ -521,6 +512,7 @@ function togglePreviouslyApproved() {
 
 // -- Panel ---
 function openPanel(reviewId, mode) {
+  if(jcV3Saving)return;
   mode = mode || 'view';
   const record = reviewRecords.find(function (r) { return r.id === reviewId; });
   if (!record) return;
@@ -541,6 +533,7 @@ function openPanel(reviewId, mode) {
 }
 
 function closePanel() {
+  if(jcV3Saving)return;
   activeRecordId = null;
   editMode       = false;
   addProcVisible = false;
@@ -860,7 +853,7 @@ function renderEditMode(record) {
     + '</div>'
     + '<div class="process-master-warning">'
     + '<i class="fa fa-exclamation-triangle" aria-hidden="true"></i>'
-    + '<span>This will replace the Process Master route for this Child Code.</span>'
+    + '<span>Save &amp; Update Process Master replaces the master route for this Child Code. Save &amp; Recheck changes only the review route and compares it with the existing master.</span>'
     + '</div>'
     + '<div class="edit-master-route">'
     + '<div class="diff-col-header">Process master route</div>'
@@ -889,24 +882,18 @@ function renderFooter(record, isSpecial) {
       + '<button class="btn-cancel" onclick="closePanel()">Close</button>';
   }
 
-  if (record.status === 'PROCESS_ROUTE_NOT_FOUND') {
-    return '<button class="btn-submit"'
-      + ' onclick="saveAndUpdateProcessMaster()"'
-      + ' style="flex:1">'
-      + '<i class="fa fa-database" aria-hidden="true"></i>'
-      + '&nbsp;Save &amp; Update Process Master'
-      + '</button>'
-      + '<button class="btn-cancel" onclick="closePanel()">Close</button>';
+  if (editMode) {
+    return '<button type="button" class="btn-submit" onclick="saveAndUpdateProcessMaster()">'
+      + '<i class="fa fa-database" aria-hidden="true"></i>&nbsp;Save &amp; Update Process Master</button>'
+      + '<button type="button" class="btn-primary jc-v3-recheck" onclick="saveAndRecheck()">'
+      + '<i class="fa fa-refresh" aria-hidden="true"></i>&nbsp;Save &amp; Recheck</button>'
+      + '<button type="button" class="btn-cancel" onclick="cancelEdit()">Cancel</button>';
   }
 
-  if (editMode) {
-    return '<button class="btn-submit"'
-      + ' onclick="saveAndUpdateProcessMaster()"'
-      + '>'
-      + '<i class="fa fa-database" aria-hidden="true"></i>'
-      + '&nbsp;Save &amp; Update Process Master'
-      + '</button>'
-      + '<button class="btn-cancel" onclick="cancelEdit()">Cancel</button>';
+  if (record.status === 'PROCESS_ROUTE_NOT_FOUND') {
+    return '<button class="btn-primary" onclick="switchToEdit()">'
+      + '<i class="fa fa-pencil" aria-hidden="true"></i>&nbsp;Edit route</button>'
+      + '<button class="btn-cancel" onclick="closePanel()">Close</button>';
   }
 
   if (isSpecial) {
@@ -1138,10 +1125,17 @@ async function createProcessMasterItem(reviewId) {
 
 
 // Save reviewed route and update Process Master
+let jcV3Saving=false;
+function setReviewSaveBusy(busy) {
+  document.querySelectorAll('#panel-footer button, #review-panel .panel-close-btn').forEach(b=>{b.disabled=busy;});
+  const body=document.getElementById('panel-body');
+  if(body)body.inert=busy;
+}
+
 async function saveAndUpdateProcessMaster() {
   const record = getActive();
 
-  if (!record) return;
+  if (!record || jcV3Saving) return;
 
   if (!editedProcs.length) {
     showToast(
@@ -1158,6 +1152,9 @@ async function saveAndUpdateProcessMaster() {
   );
 
   if (!confirmed) return;
+
+  jcV3Saving=true;
+  setReviewSaveBusy(true);
 
   const button = document.querySelector(
     '#panel-footer .btn-submit'
@@ -1226,15 +1223,15 @@ async function saveAndUpdateProcessMaster() {
     addProcVisible = false;
 
     showPanelToast(
-      'Process Master updated - Job Card is ready to import.',
+      data.message || 'Process Master updated - Job Card is ready to import.',
       'success'
     );
 
-    renderPanelHeader(record);
-    renderPanelContent(record);
-    renderStatCards();
-    applyFilter();
-    updateImportButton();
+    // Reload batch and live BOM routes: backend can resolve other JCs with the same route.
+    await loadBatch();
+    const refreshed=getActive() || record;
+    renderPanelHeader(refreshed);
+    renderPanelContent(refreshed);
 
   } catch (error) {
     hidePanelToast();
@@ -1245,14 +1242,20 @@ async function saveAndUpdateProcessMaster() {
     );
 
     renderPanelContent(record);
+  } finally {
+    jcV3Saving=false;
+    setReviewSaveBusy(false);
   }
 }
 
 async function saveAndRecheck() {
   const record = getActive();
-  if (!record) return;
+  if (!record || !editMode || jcV3Saving) return;
+  if (!editedProcs.length) { showToast('At least one process is required.', 'error'); return; }
+  jcV3Saving=true;
+  setReviewSaveBusy(true);
 
-  const footerBtn = document.querySelector('#panel-footer .btn-submit');
+  const footerBtn = document.querySelector('#panel-footer .jc-v3-recheck');
   if (footerBtn) { footerBtn.disabled = true; footerBtn.textContent = 'Saving...'; }
 
   try {
@@ -1283,7 +1286,8 @@ async function saveAndRecheck() {
     // Update local state
     record.status      = recheckData.status || recheckData.review_status || record.status;
     record.is_resolved = !!recheckData.is_resolved;
-    record.uploaded    = parseProcs(recheckData.uploaded_processes) || editedProcs;
+    record.uploaded    = parseProcs(recheckData.uploaded_processes);
+    record.master      = parseProcs(recheckData.master_processes);
     record.message     = recheckData.message || record.message;
 
     editMode       = false;
@@ -1304,6 +1308,9 @@ async function saveAndRecheck() {
   } catch (err) {
     showToast('Network error: ' + err.message, 'error');
     if (footerBtn) { footerBtn.disabled = false; footerBtn.innerHTML = '<i class="fa fa-refresh" aria-hidden="true"></i>&nbsp;Save &amp; recheck'; }
+  } finally {
+    jcV3Saving=false;
+    setReviewSaveBusy(false);
   }
 }
 

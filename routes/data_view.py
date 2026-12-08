@@ -455,6 +455,7 @@ def data_job_card_filter_options():
         )
 
         allowed_columns = {
+            "cut_size": "COALESCE(NULLIF(TRIM(ji.cutting_size), ''), '')",
             "is_priority": "CASE WHEN COALESCE(ji.is_priority, 0) = 1 THEN 'Yes' ELSE 'No' END",
             "job_card_no": "jc.job_card_no",
             "waiting_for_jc": "''",
@@ -1222,6 +1223,7 @@ def data_job_cards():
             """)
 
         excel_filter_columns = {
+            "cut_size": "COALESCE(NULLIF(TRIM(ji.cutting_size), ''), '')",
             "is_priority": "CASE WHEN COALESCE(ji.is_priority, 0) = 1 THEN 'Yes' ELSE 'No' END",
             "job_card_no": "jc.job_card_no",
             "so_no": "jc.so_no",
@@ -2025,6 +2027,8 @@ def data_job_cards():
             """, params + [per_page, offset])
 
             rows = cursor.fetchall()
+            from routes.dispatch_native_so import decorate_job_cards
+            decorate_job_cards(cursor,rows)
 
             # PAGE5_BULK_ENRICH_FAST_PATH_START
             # Bulk-fill material, subcontract/vendor, WIP days, and last audit for current page rows.
@@ -2404,6 +2408,8 @@ def data_job_cards():
         """, params + [per_page, offset])
 
         rows = cursor.fetchall()
+        from routes.dispatch_native_so import decorate_job_cards
+        decorate_job_cards(cursor,rows)
 
         _enrich_page5_purchase_planning_remarks(
             cursor,

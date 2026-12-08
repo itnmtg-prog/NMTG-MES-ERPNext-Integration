@@ -709,11 +709,17 @@
        RENDER PRIORITY CELL
     ========================================================= */
 
+    /* NMTG_NATIVE_PRIORITY_V1 */
     function renderPriorityCell(
         row,
         cell,
         map
     ) {
+
+        if (cell?.querySelector("[data-native-priority]")) {
+            return;
+        }
+
 
         if (!cell) {
             return;
@@ -1118,8 +1124,9 @@
                         );
 
 
-                    meta.textContent =
-                        text;
+                    if (meta.textContent !== text) {
+                        meta.textContent = text;
+                    }
                 }
             );
     }

@@ -8,8 +8,12 @@ import {
 } from "vue";
 
 import Button from "primevue/button";
+import Dialog from "primevue/dialog";
 import Drawer from "primevue/drawer";
 import Message from "primevue/message";
+import ProcessPills from "./ProcessPills.vue";
+import StageAdvancement from "./StageAdvancement.vue";
+import { stageRoutes } from "./stageRoutes.js";
 
 
 /* ============================================================
@@ -32,9 +36,48 @@ const selectedItemIndex = ref(0);
 
 const stageDrawerOpen = ref(false);
 
-const selectedStage = ref(null);
+const selectedStageIndex = ref(null);
 
 const ganttScroller = ref(null);
+const refreshing = ref(false);
+const refreshError = ref("");
+const traceability = window.NMTG_TRACEABILITY || {};
+const operatorCards = ref([]);
+const operatorDialogOpen = ref(false);
+const stageAdvancement = ref(null);
+let openAdvancementOnShow = false;
+const viewPreferenceKey = "jms_traceability_view";
+const selectedView = ref("gantt");
+let hiddenGanttScroll = 0;
+let ganttNeedsCenter = false;
+
+try {
+    if (localStorage.getItem(viewPreferenceKey) === "pills") selectedView.value = "pills";
+} catch {
+    // The default view is available when browser storage is restricted.
+}
+
+watch(selectedView, async view => {
+    try {
+        localStorage.setItem(viewPreferenceKey, view);
+    } catch {
+        // The selection still works for the current page.
+    }
+
+    if (view === "pills") {
+        hiddenGanttScroll = ganttScroller.value?.scrollLeft ?? 0;
+        return;
+    }
+
+    if (ganttNeedsCenter) {
+        await scrollGanttToCurrent();
+    } else {
+        await nextTick();
+        if (selectedView.value === "gantt" && ganttScroller.value) {
+            ganttScroller.value.scrollLeft = hiddenGanttScroll;
+        }
+    }
+});
 
 
 /* ============================================================
@@ -368,11 +411,57 @@ async function loadGateInfo(jcNo) {
 }
 
 
+async function loadOperatorQueue(jcNo) {
+    if (!traceability.operatorWorkflow) return;
+    try {
+        const payload = await fetchJson("/api/operator/job_cards?include_incoming=1");
+        operatorCards.value = (payload.job_cards || []).filter(card => String(card.job_card_no).trim() === jcNo);
+    } catch (err) {
+        operatorCards.value = [];
+        window.ERP?.toast(err.message, "error");
+    }
+}
+
+const operatorCard = computed(() => {
+    const matches = operatorCards.value.filter(card => normalize(card.item_name) === normalize(currentItem.value?.item_name));
+    return matches.find(card => card.is_incoming !== true) || matches[0];
+});
+
+const operatorUrl = computed(() => `${traceability.operatorUrl}?jc=${encodeURIComponent(jobCard.value.job_card_no)}`);
+
+async function refreshJobCard() {
+    const jcNo = jobCard.value.job_card_no;
+    if (!jcNo || refreshing.value) return;
+
+    const item = currentItem.value;
+    const scrollLeft = ganttScroller.value?.scrollLeft;
+    refreshing.value = true;
+    refreshError.value = "";
+    try {
+        await Promise.all([loadAuditTrail(jcNo), loadGateInfo(jcNo), loadOperatorQueue(jcNo)]);
+        const saved = await fetchJson(`/api/quality_check/fetch/${encodeURIComponent(jcNo)}`);
+        const index = (saved.items || []).findIndex(row => item?.id != null
+            ? row.id === item.id : row.item_name === item?.item_name);
+        selectedItemIndex.value = index < 0 ? 0 : index;
+        if (index < 0) stageDrawerOpen.value = false;
+        data.value = saved;
+        await nextTick();
+        if (ganttScroller.value && scrollLeft != null) ganttScroller.value.scrollLeft = scrollLeft;
+    } catch {
+        refreshError.value = "Could not refresh the saved Job Card. Refresh before advancing again.";
+        window.ERP?.toast(refreshError.value, "error");
+    } finally {
+        refreshing.value = false;
+    }
+}
+
 /* ============================================================
    SEARCH
 ============================================================ */
 
 async function searchJobCard() {
+
+    if (loading.value || refreshing.value) return;
 
     const jcNo =
         searchText.value.trim();
@@ -396,6 +485,12 @@ async function searchJobCard() {
     auditRows.value = [];
 
     gateInfo.value = null;
+
+    operatorCards.value = [];
+
+    refreshError.value = "";
+
+    stageDrawerOpen.value = false;
 
     selectedItemIndex.value = 0;
 
@@ -441,7 +536,8 @@ async function searchJobCard() {
 
         await Promise.all([
             loadAuditTrail(actualJc),
-            loadGateInfo(actualJc)
+            loadGateInfo(actualJc),
+            loadOperatorQueue(actualJc)
         ]);
 
         await scrollGanttToCurrent();
@@ -699,6 +795,21 @@ const stages =
                 : []
     );
 
+
+const selectedStage = computed(() => stages.value[selectedStageIndex.value] || null);
+
+const movementOptions = computed(() => {
+    const canAdvance = traceability.canAdvance && !data.value?.is_external && !refreshing.value && !refreshError.value;
+    return stageRoutes(canAdvance ? currentItem.value : null, stages.value, data.value?.my_accessible_processes);
+});
+
+const operatorStageIndex = computed(() => {
+    const card = operatorCard.value;
+    if (!card || refreshing.value || refreshError.value) return -1;
+    const source = card.is_incoming ? card.previous_process_to_complete || currentItem.value?.wip_status
+        : card.current_process || card.wip_status;
+    return stages.value.findIndex(stage => normalize(stage.processName) === normalize(source));
+});
 
 const completedCount =
     computed(
@@ -1346,6 +1457,11 @@ async function scrollGanttToCurrent() {
 
     await nextTick();
 
+    if (selectedView.value !== "gantt") {
+        ganttNeedsCenter = true;
+        return;
+    }
+    ganttNeedsCenter = false;
 
     const stage =
         currentStage.value;
@@ -1459,13 +1575,26 @@ function stateClass(state) {
 
 function openStage(stage) {
 
-    selectedStage.value =
-        stage;
+    openAdvancementOnShow = false;
+    selectedStageIndex.value = stage.index;
 
     stageDrawerOpen.value =
         true;
 }
 
+function openPillStage(stage) {
+    if (stage.index === operatorStageIndex.value) {
+        operatorDialogOpen.value = true;
+        return;
+    }
+    openStage(stage);
+    openAdvancementOnShow = movementOptions.value.byIndex.has(stage.index);
+}
+
+function onStageDrawerShown() {
+    if (openAdvancementOnShow) stageAdvancement.value?.open();
+    openAdvancementOnShow = false;
+}
 
 /* ============================================================
    INFORMATION BLOCKS
@@ -1800,16 +1929,28 @@ onMounted(
             </div>
 
 
-            <Button
-                label="Original Operational Page"
-                severity="secondary"
-                outlined
-                size="small"
-                @click="
-                    window.location.href =
-                        '/page3'
-                "
-            />
+            <div class="tr-header-tools">
+                <fieldset class="tr-view-switch" aria-label="Manufacturing route view">
+                    <label>
+                        <input v-model="selectedView" type="radio" name="traceability-view" value="gantt" />
+                        <span>Gantt Chart</span>
+                    </label>
+                    <label>
+                        <input v-model="selectedView" type="radio" name="traceability-view" value="pills" />
+                        <span>Normal Pill View</span>
+                    </label>
+                </fieldset>
+                <Button
+                    label="Original Operational Page"
+                    severity="secondary"
+                    outlined
+                    size="small"
+                    @click="
+                        window.location.href =
+                            '/page3'
+                    "
+                />
+            </div>
 
         </header>
 
@@ -1841,6 +1982,7 @@ onMounted(
                 <Button
                     label="Search"
                     :loading="loading"
+                    :disabled="refreshing"
                     @click="
                         searchJobCard
                     "
@@ -1856,6 +1998,11 @@ onMounted(
 
         </section>
 
+
+        <Message v-if="refreshError" severity="error" :closable="false">
+            {{ refreshError }}
+            <Button label="Refresh Job Card" text :loading="refreshing" @click="refreshJobCard" />
+        </Message>
 
         <Message
             v-if="error"
@@ -2108,6 +2255,15 @@ onMounted(
                 </div>
 
 
+                <div v-if="operatorCard && !refreshError" class="tr-operator-action">
+                    <span v-if="operatorCard.incoming_for_process || operatorCard.next_process">
+                        Next stage · {{ operatorCard.incoming_for_process || operatorCard.next_process }}
+                    </span>
+                    <Button :loading="refreshing"
+                        :label="operatorCard.is_incoming ? 'Receive Material' : 'Advance Stage'"
+                        @click="operatorDialogOpen = true" />
+                </div>
+
                 <div class="tr-info-grid tr-item-info-grid">
 
                     <div
@@ -2161,7 +2317,7 @@ onMounted(
                  MINI GANTT PRODUCTION TIMELINE
             ================================================== -->
 
-            <section class="tr-section-card tr-mini-gantt-card">
+            <section v-show="selectedView === 'gantt'" class="tr-section-card tr-mini-gantt-card">
 
                 <div class="tr-section-header">
 
@@ -2630,6 +2786,12 @@ onMounted(
 
             </section>
 
+            <ProcessPills v-if="selectedView === 'pills'" :stages="stages" :wip-status="currentItem?.wip_status"
+                :current-index="currentItem?.wip_process_index" :routes="movementOptions.byIndex"
+                :operator-stage-index="operatorStageIndex"
+                :operator-action="operatorCard?.is_incoming ? 'Receive Material' : 'Advance Stage'"
+                :operator-next-process="operatorCard?.incoming_for_process || operatorCard?.next_process"
+                @select="openPillStage" />
 
 
 
@@ -3252,12 +3414,19 @@ onMounted(
              PROCESS DRAWER
         ================================================== -->
 
+        <Dialog v-model:visible="operatorDialogOpen" modal header="Assigned Operator Workflow"
+            :style="{ width: 'min(90rem, 96vw)' }" @hide="refreshJobCard">
+            <iframe v-if="operatorDialogOpen" :src="operatorUrl" title="Assigned Job Card operator workflow"
+                style="width: 100%; height: 75vh; border: 0; display: block" />
+        </Dialog>
+
         <Drawer
             v-model:visible="
                 stageDrawerOpen
             "
             position="right"
             class="tr-stage-drawer"
+            @after-show="onStageDrawerShown"
         >
 
             <template #header>
@@ -3331,6 +3500,13 @@ onMounted(
 
                 </div>
 
+
+                <StageAdvancement v-if="movementOptions.byIndex.has(selectedStage.index)"
+                    ref="stageAdvancement"
+                    :key="`${currentItem.id ?? selectedItemIndex}:${selectedStage.index}`"
+                    :job-card-no="jobCard.job_card_no" :item="currentItem"
+                    :stage-route="movementOptions.byIndex.get(selectedStage.index)" :split-routes="movementOptions.splitRoutes"
+                    :changed-by="traceability.changedBy" @refresh="refreshJobCard" />
 
                 <!-- SUBCONTRACT HERO -->
 
@@ -3488,15 +3664,6 @@ onMounted(
                 </section>
 
 
-                <Message
-                    severity="info"
-                    :closable="false"
-                >
-                    This Vue Traceability pilot is
-                    read-only. Production actions remain
-                    on the existing operational Page 3.
-                </Message>
-
             </div>
 
         </Drawer>
@@ -3504,3 +3671,40 @@ onMounted(
     </main>
 
 </template>
+
+<style scoped>
+.tr-operator-action { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.tr-header-tools { display: flex; align-items: flex-end; flex-direction: column; gap: .5rem; }
+.tr-view-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: .25rem;
+    min-inline-size: 0;
+    margin: 0;
+    padding: .25rem;
+    border: 1px solid var(--tr-border-strong);
+    border-radius: .625rem;
+    background: var(--tr-soft);
+}
+.tr-view-switch label { position: relative; }
+.tr-view-switch input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.tr-view-switch span {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    min-height: 2.25rem;
+    padding: .35rem .75rem;
+    border-radius: .375rem;
+    color: var(--tr-text-2);
+    cursor: pointer;
+    font-size: .8125rem;
+    font-weight: 600;
+    text-align: center;
+}
+.tr-view-switch input:checked + span { background: #1a56db; color: white; }
+.tr-view-switch input:focus-visible + span { outline: 2px solid var(--tr-blue); outline-offset: 2px; }
+@media (max-width: 760px) {
+    .tr-header-tools { width: 100%; }
+    .tr-view-switch { width: 100%; }
+}
+</style>

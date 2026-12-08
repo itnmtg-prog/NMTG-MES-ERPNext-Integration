@@ -509,3 +509,2571 @@
 }
 
 /* NMTG_DISPATCH_COMPACT_V1_END */
+
+/* NMTG_DP_COMPACT_HEADER_V1 */
+
+.dispatch-main .nmtg-dp-compact-header {
+    display: flex !important;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 36px;
+    padding: 0 !important;
+    margin-bottom: 8px !important;
+    gap: 10px;
+}
+
+.dispatch-main .nmtg-dp-compact-header .dvv-breadcrumb,
+.dispatch-main .nmtg-dp-compact-header .dvv-title-row .p-tag,
+.dispatch-main .nmtg-dp-compact-header > div > p {
+    display: none !important;
+}
+
+.dispatch-main .nmtg-dp-compact-header h1 {
+    font-size: 22px !important;
+    line-height: 1.25;
+    font-weight: 600;
+}
+
+.dispatch-main .nmtg-dp-compact-header .dvv-header-actions {
+    width: auto;
+    flex-shrink: 0;
+}
+
+.dispatch-main .nmtg-dp-compact-header button {
+    min-height: 32px;
+    padding: 5px 10px !important;
+}
+
+/* COMPACT NAVIGATION TABS */
+
+.dispatch-main .nmtg-dp-compact-tabs {
+    position: relative;
+    top: auto;
+    display: flex !important;
+    flex-wrap: wrap;
+    align-items: center;
+    height: auto !important;
+    min-height: 40px !important;
+    padding: 0 6px !important;
+    margin-bottom: 8px !important;
+    gap: 4px;
+    box-shadow: none !important;
+}
+
+.dispatch-main .nmtg-dp-compact-tabs > button {
+    width: auto !important;
+    min-height: 40px !important;
+    padding: 8px 12px !important;
+    font-size: 13px !important;
+    flex: 0 0 auto;
+}
+
+/* COMPACT TOOLBAR */
+
+.dispatch-main .nmtg-dp-compact-toolbar {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 8px !important;
+    gap: 7px !important;
+    margin-bottom: 8px !important;
+}
+
+.dispatch-main .nmtg-dp-search-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    min-width: 0;
+    gap: 8px;
+}
+
+.dispatch-main .nmtg-dp-search-row .dvv-search-wrap {
+    flex: 1 1 240px;
+    min-width: min(100%, 200px) !important;
+    max-width: 620px !important;
+    width: auto !important;
+}
+
+.dispatch-main .nmtg-dp-search-row .dvv-search {
+    height: 36px !important;
+    font-size: 14px !important;
+}
+
+.dispatch-main .nmtg-dp-search-row .pi-search {
+    font-size: 15px;
+}
+
+.dispatch-main .nmtg-dp-utility-actions,
+.dispatch-main .nmtg-dp-planning-row {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    gap: 6px !important;
+}
+
+.dispatch-main .nmtg-dp-utility-actions {
+    justify-content: flex-end;
+    margin-left: auto;
+}
+
+.dispatch-main .nmtg-dp-planning-row {
+    justify-content: flex-start !important;
+}
+
+.dispatch-main .nmtg-dp-compact-toolbar .p-button,
+.dispatch-main .nmtg-dp-compact-toolbar .so-import-launch {
+    font-size: 13px !important;
+    min-height: 34px;
+    padding: 5px 10px !important;
+    white-space: nowrap;
+}
+
+.dispatch-main .nmtg-dp-compact-toolbar .period-select {
+    min-height: 34px;
+    flex-wrap: wrap;
+}
+
+.dispatch-main .nmtg-dp-compact-toolbar .period-select button {
+    font-size: 12px !important;
+    padding: 7px 9px !important;
+}
+
+.dispatch-main .nmtg-dp-compact-toolbar .dispatch-date {
+    font-size: 13px !important;
+}
+
+/* SMALLER SCREENS: WRAP INSTEAD OF CLIPPING */
+
+@media (max-width: 768px) {
+
+    .dispatch-main .nmtg-dp-compact-header {
+        flex-wrap: wrap;
+    }
+
+    .dispatch-main .nmtg-dp-search-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .dispatch-main .nmtg-dp-search-row .dvv-search-wrap {
+        flex: 0 0 auto;
+        width: 100% !important;
+        max-width: none !important;
+    }
+
+    .dispatch-main .nmtg-dp-utility-actions {
+        justify-content: flex-start;
+        margin-left: 0;
+    }
+
+    .dispatch-main .nmtg-dp-compact-toolbar .p-button,
+    .dispatch-main .nmtg-dp-compact-toolbar .so-import-launch {
+        width: auto !important;
+    }
+}
+
+
+
+/* NMTG_DP_GROUPED_TOOLBAR_TRIAL_V1 */
+
+.dispatch-main .dvv-toolbar.nmtg-dp-trial-toolbar {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 7px !important;
+    padding: 8px !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+}
+
+.dispatch-main .nmtg-dp-trial-toolbar > .dvv-search-wrap {
+    flex: 1 1 240px !important;
+    width: auto !important;
+    min-width: 180px !important;
+    max-width: 620px !important;
+}
+
+.dispatch-main .nmtg-dp-trial-toolbar .dvv-search {
+    width: 100% !important;
+    height: 40px !important;
+    font-size: 15.5px !important;
+}
+
+.dispatch-main .nmtg-dp-trial-toolbar
+> .dispatch-date > span:first-child {
+    display: none;
+}
+
+.dispatch-main .nmtg-dp-trial-toolbar
+> .dispatch-date > span:last-child {
+    min-height: 36px;
+    box-sizing: border-box;
+    font-size: 14px;
+}
+
+.nmtg-dp-trial-toolbar .nmtg-trial-menu {
+    position: relative;
+    flex: 0 0 auto;
+    min-width: 0;
+}
+
+.nmtg-dp-trial-toolbar .nmtg-trial-menu > summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    list-style: none;
+    cursor: pointer;
+    white-space: nowrap;
+    border: 1px solid var(--dvv-border-strong, #dce5ef);
+    border-radius: 6px;
+    background: var(--dvv-surface, #fff);
+    color: var(--dvv-text-2, #35475a);
+    font-size: 13.5px;
+    font-weight: 500;
+}
+
+.nmtg-trial-menu > summary::-webkit-details-marker {
+    display: none;
+}
+
+.nmtg-trial-menu[open] > summary {
+    border-color: #0088ff;
+}
+
+.nmtg-dp-trial-toolbar .nmtg-trial-dropdown {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 1000;
+    min-width: 190px;
+    padding: 6px;
+    background: var(--dvv-surface, #fff);
+    border: 1px solid var(--dvv-border, #e2e6ea);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(15,23,42,.12);
+}
+
+.nmtg-dp-trial-toolbar .nmtg-trial-dropdown .period-select {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    border: 0;
+    width: 100%;
+}
+
+.nmtg-dp-trial-toolbar .nmtg-trial-dropdown .period-select button,
+.nmtg-dp-trial-toolbar .nmtg-trial-more
+.nmtg-trial-dropdown > div > .p-button,
+.nmtg-dp-trial-toolbar .nmtg-trial-more
+.nmtg-trial-dropdown > .so-import-launch {
+    width: 100% !important;
+    justify-content: flex-start !important;
+    min-height: 38px;
+    font-size: 13.5px !important;
+    white-space: nowrap;
+    margin: 2px 0;
+}
+
+.nmtg-dp-trial-toolbar .nmtg-trial-icon {
+    flex: 0 0 auto;
+}
+
+.dispatch-main .nmtg-dp-trial-toolbar
+.nmtg-trial-icon > .p-button,
+.dispatch-main .nmtg-dp-trial-toolbar
+.nmtg-trial-icon > .columns-wrap > .p-button {
+    width: 38px !important;
+    min-width: 38px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 !important;
+    justify-content: center !important;
+}
+
+.nmtg-dp-trial-toolbar
+.nmtg-trial-icon > .p-button > .p-button-label,
+.nmtg-dp-trial-toolbar
+.nmtg-trial-icon > .columns-wrap > .p-button > .p-button-label {
+    display: none !important;
+}
+
+.nmtg-dp-trial-toolbar .nmtg-trial-more > summary {
+    width: 38px;
+    padding: 0;
+}
+
+@media (max-width: 768px) {
+
+    .dispatch-main .nmtg-dp-trial-toolbar
+    > .dvv-search-wrap {
+        flex: 1 1 100% !important;
+        max-width: none !important;
+        min-width: 0 !important;
+    }
+
+    .nmtg-dp-trial-toolbar
+    .nmtg-trial-period .nmtg-trial-dropdown {
+        left: 0;
+        right: auto;
+    }
+
+    .nmtg-dp-trial-toolbar
+    .nmtg-trial-more .nmtg-trial-dropdown {
+        right: 0;
+        left: auto;
+    }
+}
+
+
+
+/* NMTG_DP_CONTROL_CLEANUP_V1 */
+
+/* CENTER SO NUMBER AND ALLOCATION ACTIONS */
+
+.dispatch-main .nmtg-native-table td:has(.nmtg-so-inline) {
+    text-align: center !important;
+}
+
+.dispatch-main .nmtg-native-table .nmtg-so-inline {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex-wrap: wrap;
+    text-align: center !important;
+    gap: 5px;
+}
+
+.dispatch-main .nmtg-native-table .nmtg-so-inline > strong {
+    text-align: center !important;
+    flex: 0 1 auto !important;
+    margin: 0 !important;
+}
+
+/* COLUMN VISIBILITY AND LOCK SETTINGS */
+
+.nmtg-dp-trial-toolbar .columns-wrap {
+    position: relative;
+}
+
+.nmtg-dp-trial-toolbar .nmtg-dp-column-settings {
+    width: min(310px, calc(100vw - 24px));
+    max-height: min(440px, 65dvh);
+    padding: 0 !important;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    z-index: 1100;
+    background: var(--dvv-surface, #fff);
+    color: var(--dvv-text, #20262d);
+    border: 1px solid var(--dvv-border, #e2e6ea);
+    border-radius: 8px;
+}
+
+.nmtg-column-settings-heading,
+.nmtg-column-settings-legend,
+.nmtg-column-settings-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.nmtg-column-settings-heading {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--dvv-border);
+    font-size: 16px;
+}
+
+.nmtg-column-settings-legend {
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--dvv-muted);
+    background: var(--dvv-surface-soft);
+}
+
+.nmtg-column-settings-list {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 8px;
+}
+
+.nmtg-column-settings-row {
+    min-height: 38px;
+    padding: 3px 4px;
+    border-bottom: 1px solid var(--dvv-border);
+}
+
+.nmtg-dp-column-settings .nmtg-column-settings-row label {
+    display: flex !important;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    gap: 8px;
+    padding: 0 !important;
+    font-size: 14px !important;
+    white-space: normal !important;
+}
+
+.nmtg-column-settings-row input[type="checkbox"] {
+    width: 16px !important;
+    height: 16px !important;
+    flex: 0 0 16px;
+}
+
+.nmtg-column-settings-row label span {
+    overflow-wrap: anywhere;
+}
+
+.nmtg-dp-column-settings .nmtg-menu-lock,
+.nmtg-dp-column-settings .nmtg-menu-close {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 32px !important;
+    min-width: 32px !important;
+    height: 32px !important;
+    padding: 0 !important;
+    flex: 0 0 32px;
+    border: 1px solid var(--dvv-border);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--dvv-muted);
+    cursor: pointer;
+}
+
+.nmtg-dp-column-settings .nmtg-menu-lock.is-locked {
+    color: var(--dvv-blue);
+    background: var(--dvv-blue-soft);
+}
+
+/* MORE ACTIONS MENU */
+
+.nmtg-dp-trial-toolbar .nmtg-clear-in-menu > .p-button {
+    width: 100% !important;
+    min-height: 38px;
+    justify-content: flex-start;
+    font-size: 13.5px !important;
+}
+
+@media (max-width: 768px) {
+
+    .nmtg-dp-trial-toolbar .nmtg-dp-column-settings {
+        position: fixed !important;
+        top: 50% !important;
+        left: 50% !important;
+        right: auto !important;
+        transform: translate(-50%, -50%);
+        width: min(360px, calc(100vw - 24px));
+        max-height: 75dvh;
+    }
+}
+
+
+
+/* NMTG_DP_MOBILE_CONTROLS_V2 */
+
+/* QUANTITY LEGEND */
+
+.nmtg-qty-legend {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    color: var(--dvv-text, #20262d);
+}
+
+.nmtg-qty-legend .nmtg-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    font-size: 12.5px !important;
+    font-weight: 600;
+}
+
+.nmtg-qty-legend .nmtg-legend-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    flex: 0 0 10px;
+    border-radius: 50%;
+}
+
+.nmtg-legend-dot.completed {
+    background: #15803d;
+}
+
+.nmtg-legend-dot.remaining {
+    background: #b4232a;
+}
+
+.nmtg-legend-dot.total {
+    background: #0f172a;
+}
+
+/* DARK MODE */
+
+html.jms-dark-theme .nmtg-qty-legend {
+    color: var(--nmtg-dark-text, #edf1f5);
+}
+
+html.jms-dark-theme .nmtg-legend-dot.completed {
+    background: #86efac;
+}
+
+html.jms-dark-theme .nmtg-legend-dot.remaining {
+    background: #fda4af;
+}
+
+html.jms-dark-theme .nmtg-legend-dot.total {
+    background: #c9d0d7;
+}
+
+@media (max-width: 768px) {
+
+    /* PERIOD DROPDOWN */
+
+    .dispatch-main
+    .dvv-toolbar.nmtg-dp-compact-toolbar.nmtg-dp-trial-toolbar
+    > .nmtg-trial-period > summary {
+        display: grid !important;
+        grid-template-columns: 18px minmax(0, 1fr) 16px;
+        align-items: center !important;
+        justify-content: start !important;
+        gap: 7px !important;
+        padding: 0 10px !important;
+        height: 40px !important;
+        font-size: 14px !important;
+        box-sizing: border-box;
+    }
+
+    .dispatch-main .nmtg-trial-period > summary > span {
+        text-align: left !important;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .dispatch-main .nmtg-trial-period > summary > i {
+        font-size: 14px !important;
+    }
+
+    .dispatch-main .nmtg-trial-period > summary > i:last-child {
+        justify-self: end;
+    }
+
+    /* MOBILE QUANTITY LEGEND */
+
+    .dispatch-main .nmtg-native-table .nmtg-qty-legend {
+        width: 100%;
+        justify-content: flex-start;
+        gap: 6px 12px;
+    }
+
+    .dispatch-main .nmtg-qty-legend .nmtg-legend-item,
+    .dispatch-main .nmtg-qty-legend .nmtg-legend-item > span {
+        font-size: 12px !important;
+        line-height: 1.4;
+    }
+
+    /* COMPACT PAGINATION CONTAINER */
+
+    .dispatch-main .nmtg-native-table.nmtg-standard-table
+    > .nmtg-dp-pager.nmtg-pagination {
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 8px !important;
+        padding: 10px !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+    }
+
+    /* PAGE SIZE ABOVE NAVIGATION */
+
+    .dispatch-main .nmtg-native-table.nmtg-standard-table
+    .nmtg-pagination .nmtg-page-actions {
+        display: grid !important;
+        grid-template-columns:
+            36px 36px minmax(0, 1fr) 36px 36px;
+        align-items: center !important;
+        gap: 5px !important;
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+
+    .dispatch-main .nmtg-native-table.nmtg-standard-table
+    .nmtg-pagination .nmtg-page-actions > label {
+        grid-column: 1 / -1;
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        width: 100% !important;
+        margin-bottom: 4px;
+        font-size: 13px !important;
+    }
+
+    .dispatch-main .nmtg-native-table.nmtg-standard-table
+    .nmtg-pagination .nmtg-page-actions > label select {
+        width: 90px !important;
+        min-width: 90px !important;
+        height: 34px !important;
+        font-size: 14px !important;
+    }
+
+    /* ALL FOUR NAVIGATION BUTTONS IN ONE ROW */
+
+    .dispatch-main .nmtg-native-table.nmtg-standard-table
+    .nmtg-pagination .nmtg-page-actions > button {
+        display: inline-flex !important;
+        justify-content: center !important;
+        align-items: center !important;
+        width: 36px !important;
+        min-width: 36px !important;
+        max-width: 36px !important;
+        height: 36px !important;
+        min-height: 36px !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        box-sizing: border-box;
+    }
+
+    .dispatch-main .nmtg-native-table.nmtg-standard-table
+    .nmtg-pagination .nmtg-page-actions > .nmtg-page-label {
+        width: auto !important;
+        min-width: 0 !important;
+        text-align: center !important;
+        white-space: nowrap;
+        font-size: 12.5px !important;
+    }
+}
+
+/* NMTG_DP_MOBILE_CONTROLS_V2_END */
+
+
+
+/* NMTG_DP_COMPACT_MOBILE_V1 */
+
+@media (max-width: 768px) {
+
+    .dispatch-main .nmtg-dp-mobile-switch {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--dvv-border);
+        font-size: 13px;
+        color: var(--dvv-muted);
+    }
+
+    .dispatch-main .nmtg-mobile-switch-button {
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
+        width: auto !important;
+        min-height: 34px;
+        padding: 5px 10px !important;
+        gap: 6px;
+        border: 1px solid var(--dvv-border);
+        border-radius: 6px;
+        background: var(--dvv-surface);
+        color: var(--dvv-text);
+        font: inherit;
+    }
+
+    .dispatch-main .nmtg-native-table
+    .nmtg-dp-mobile-table {
+        table-layout: fixed !important;
+        width: 100% !important;
+        min-width: 100% !important;
+        max-width: 100% !important;
+    }
+
+    .dispatch-main .nmtg-native-table
+    .nmtg-dp-mobile-table th,
+
+    .dispatch-main .nmtg-native-table
+    .nmtg-dp-mobile-table td {
+        box-sizing: border-box;
+        min-width: 0 !important;
+        padding: 7px 5px !important;
+        text-align: center !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+    }
+
+    .dispatch-main .nmtg-native-table
+    .nmtg-dp-mobile-table th {
+        font-size: 12px !important;
+        font-weight: 600 !important;
+    }
+
+    .dispatch-main .nmtg-native-table
+    .nmtg-dp-mobile-table td {
+        font-size: 12.5px !important;
+        line-height: 1.45;
+        height: 64px !important;
+    }
+
+    .nmtg-dp-mobile-table .nmtg-mobile-so-wo {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        min-width: 0;
+    }
+
+    .nmtg-dp-mobile-table .nmtg-so-inline {
+        width: 100%;
+        flex-wrap: wrap !important;
+        justify-content: center !important;
+    }
+
+    .nmtg-dp-mobile-table .nmtg-so-inline strong {
+        font-size: 13px !important;
+        font-weight: 600 !important;
+        white-space: normal !important;
+    }
+
+    .nmtg-dp-mobile-table .nmtg-mobile-wo {
+        font-size: 11.5px;
+        font-weight: 500;
+    }
+
+    .nmtg-dp-mobile-table .nmtg-mobile-assembly {
+        font-size: 12.5px !important;
+        font-weight: 500;
+    }
+
+    .nmtg-dp-mobile-table .nmtg-mobile-qty {
+        font-size: 13px !important;
+        font-weight: 600 !important;
+    }
+
+    .nmtg-dp-mobile-table .nmtg-so-inline button {
+        width: auto !important;
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal !important;
+    }
+
+    .nmtg-dp-mobile-table .nmtg-so-assign {
+        font-size: 11.5px !important;
+        padding: 5px 6px !important;
+    }
+}
+
+html.jms-dark-theme .nmtg-dp-mobile-table
+.nmtg-mobile-wo {
+    color: var(--nmtg-dark-secondary, #c9d0d7);
+}
+
+/* NMTG_DP_COMPACT_MOBILE_V1_END */
+
+
+
+/* NMTG_ALLOCATION_DRAWER_STANDARD_V1 */
+
+.nmtg-alloc-mask {
+    --alloc-bg: #ffffff;
+    --alloc-soft: #f7f9fb;
+    --alloc-text: #243751;
+    --alloc-muted: #64748b;
+    --alloc-border: #e2e6ea;
+    --alloc-blue: #1d609c;
+    --alloc-selected: #edf6ff;
+    --alloc-selected-border: #80b2df;
+    --alloc-green: #047857;
+    --alloc-success-text: #166534;
+    --alloc-error-bg: #fff1f2;
+    --alloc-error-text: #b4232a;
+    --alloc-warning-text: #92540a;
+}
+
+html.jms-dark-theme .nmtg-alloc-mask {
+    --alloc-bg: #171e28;
+    --alloc-soft: #202a37;
+    --alloc-text: #e4eaf1;
+    --alloc-muted: #aebdcd;
+    --alloc-border: #394655;
+    --alloc-blue: #93c5fd;
+    --alloc-selected: #193247;
+    --alloc-selected-border: #527fa5;
+    --alloc-green: #047857;
+    --alloc-success-text: #86efac;
+    --alloc-error-bg: #402327;
+    --alloc-error-text: #fda4af;
+    --alloc-warning-text: #fdba74;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-drawer {
+    width: min(780px, 100vw) !important;
+    max-width: 100vw;
+    height: 100dvh !important;
+    min-width: 0;
+    box-sizing: border-box;
+    background: var(--alloc-bg);
+    color: var(--alloc-text);
+    font-family: "IBM Plex Sans", sans-serif;
+    font-size: 13px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* Header */
+
+.nmtg-alloc-mask .nmtg-alloc-header {
+    padding: 14px 20px;
+    gap: 12px;
+    flex: 0 0 auto;
+    align-items: flex-start;
+    border-bottom: 1px solid var(--alloc-border);
+    background: var(--alloc-bg);
+}
+
+.nmtg-alloc-drawer .nmtg-alloc-header > div {
+    min-width: 0;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-header h2 {
+    color: var(--alloc-text);
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.35;
+    margin: 4px 0;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-header small {
+    color: var(--alloc-muted);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: .04em;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-header p {
+    color: var(--alloc-muted);
+    font-size: 12px;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-header > button {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 34px !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    height: 34px !important;
+    padding: 0 !important;
+    border: 1px solid var(--alloc-border);
+    border-radius: 6px;
+    background: var(--alloc-bg);
+    color: var(--alloc-text);
+    font-size: 15px;
+}
+
+/* Scrollable content */
+
+.nmtg-alloc-mask .nmtg-alloc-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding: 16px 20px;
+    background: var(--alloc-bg);
+    display: grid;
+    align-content: start;
+    gap: 12px;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-content > * {
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+/* Order identity */
+
+.nmtg-alloc-mask .nmtg-alloc-identity {
+    background: var(--alloc-soft);
+    border: 1px solid var(--alloc-border);
+    border-radius: 8px;
+    padding: 12px;
+    gap: 10px;
+    align-items: flex-start;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-identity > div {
+    min-width: 0;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-identity strong {
+    color: var(--alloc-blue);
+    font-size: 18px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-identity small,
+.nmtg-alloc-mask .nmtg-alloc-identity span {
+    color: var(--alloc-muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-model {
+    margin: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--alloc-border);
+    background: var(--alloc-soft);
+    color: var(--alloc-text);
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+}
+
+/* Quantity cards */
+
+.nmtg-alloc-mask .nmtg-alloc-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-stats > div {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    padding: 11px;
+    background: var(--alloc-bg);
+    border: 1px solid var(--alloc-border);
+    border-radius: 8px;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-stats small {
+    color: var(--alloc-muted);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.35;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-stats strong {
+    color: var(--alloc-text);
+    font-size: 22px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+/* Sections */
+
+.nmtg-alloc-mask .nmtg-alloc-section {
+    padding: 12px;
+    background: var(--alloc-bg);
+    border: 1px solid var(--alloc-border);
+    border-radius: 8px;
+    min-width: 0;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-section-head {
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-section-head h3,
+.nmtg-alloc-mask .nmtg-alloc-section-head > strong,
+.nmtg-alloc-mask .nmtg-alloc-summary h3 {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--alloc-text);
+}
+
+.nmtg-alloc-mask .nmtg-alloc-section-head p,
+.nmtg-alloc-mask .nmtg-alloc-section-head small {
+    font-size: 12px;
+    color: var(--alloc-muted);
+}
+
+.nmtg-alloc-mask .nmtg-alloc-section-head > span {
+    background: var(--alloc-selected);
+    color: var(--alloc-blue);
+}
+
+/* Search and input fields */
+
+.nmtg-alloc-mask .nmtg-alloc-search,
+.nmtg-alloc-mask .nmtg-alloc-search-wrap {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    margin: 0 0 10px;
+    border: 1px solid var(--alloc-border);
+    border-radius: 6px;
+    background: var(--alloc-bg);
+    color: var(--alloc-text);
+}
+
+.nmtg-alloc-mask .nmtg-alloc-search {
+    height: 40px;
+    padding: 8px 10px;
+    font-family: inherit;
+    font-size: 15.5px;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-search-wrap input {
+    height: 38px;
+    min-width: 0;
+    font-family: inherit;
+    font-size: 15.5px;
+    background: transparent;
+    color: var(--alloc-text);
+}
+
+.nmtg-alloc-mask input::placeholder {
+    color: var(--alloc-muted);
+}
+
+.nmtg-alloc-mask input:focus-visible,
+.nmtg-alloc-mask button:focus-visible {
+    outline: 2px solid var(--alloc-selected-border);
+    outline-offset: 2px;
+}
+
+/* SO / WO selection list */
+
+.nmtg-alloc-mask .nmtg-alloc-list {
+    display: grid;
+    gap: 7px;
+    max-height: 365px;
+    overflow-y: auto;
+    padding: 2px;
+    margin: 0;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-entry {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) 108px;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding: 10px;
+    background: var(--alloc-bg);
+    border: 1px solid var(--alloc-border);
+    border-radius: 8px;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-entry.selected {
+    background: var(--alloc-selected);
+    border-color: var(--alloc-selected-border);
+    box-shadow: none;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-entry > input[type="checkbox"] {
+    width: 16px !important;
+    height: 16px !important;
+    min-width: 16px !important;
+    margin: 0;
+    accent-color: #1479c6;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-details {
+    min-width: 0;
+    gap: 5px;
+    color: var(--alloc-text);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-details strong {
+    color: var(--alloc-blue);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-details small,
+.nmtg-alloc-mask .nmtg-alloc-details span {
+    color: var(--alloc-muted);
+    font-size: 12px;
+}
+
+.nmtg-alloc-mask .single-so-customer,
+.nmtg-alloc-mask .single-so-meta b,
+.nmtg-alloc-mask .reverse-wo-info b {
+    color: var(--alloc-text);
+    font-size: 12.5px;
+}
+
+.nmtg-alloc-mask .single-so-muted {
+    color: var(--alloc-warning-text);
+}
+
+.nmtg-alloc-mask .nmtg-alloc-qty {
+    width: 100%;
+    min-width: 0;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-qty label,
+.nmtg-alloc-mask .nmtg-alloc-qty small {
+    color: var(--alloc-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-qty input {
+    width: 100% !important;
+    min-width: 0 !important;
+    height: 38px;
+    padding: 6px 8px;
+    box-sizing: border-box;
+    border: 1px solid var(--alloc-border);
+    border-radius: 6px;
+    background: var(--alloc-bg);
+    color: var(--alloc-text);
+    text-align: center;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-qty input:disabled {
+    background: var(--alloc-soft);
+    color: var(--alloc-muted);
+    opacity: .65;
+}
+
+/* Additional WO suggestions */
+
+.nmtg-alloc-mask .nmtg-alloc-option {
+    background: var(--alloc-bg);
+    color: var(--alloc-text);
+    border-color: var(--alloc-border);
+    border-radius: 8px;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-option.selected {
+    background: var(--alloc-selected);
+    border-color: var(--alloc-selected-border);
+}
+
+.nmtg-alloc-mask .nmtg-alloc-option strong {
+    color: var(--alloc-blue);
+    font-size: 13px;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-option small,
+.nmtg-alloc-mask .single-so-alternate-help,
+.nmtg-alloc-mask .single-so-source,
+.nmtg-alloc-mask .single-so-review-qty small {
+    color: var(--alloc-muted);
+    font-size: 12px;
+}
+
+/* Allocation summary */
+
+.nmtg-alloc-mask .nmtg-alloc-summary {
+    background: var(--alloc-soft);
+    border: 1px solid var(--alloc-border);
+    border-radius: 8px;
+    padding: 12px;
+    margin: 0;
+    color: var(--alloc-text);
+}
+
+.nmtg-alloc-mask .nmtg-alloc-summary-row,
+.nmtg-alloc-mask .nmtg-alloc-summary-total,
+.nmtg-alloc-mask .nmtg-alloc-balance {
+    gap: 10px;
+    padding: 8px 0;
+    margin: 0;
+    font-size: 13px;
+    border-color: var(--alloc-border);
+}
+
+.nmtg-alloc-mask .nmtg-alloc-summary-row {
+    color: var(--alloc-text);
+}
+
+.nmtg-alloc-mask .nmtg-alloc-summary-total {
+    color: var(--alloc-text);
+    font-weight: 600;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-balance {
+    color: var(--alloc-success-text);
+    font-weight: 600;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-summary-row.nmtg-alloc-balance {
+    color: var(--alloc-success-text);
+}
+
+/* Loading and errors */
+
+.nmtg-alloc-mask .nmtg-alloc-message {
+    background: var(--alloc-soft);
+    color: var(--alloc-muted);
+    border: 1px solid var(--alloc-border);
+    font-size: 13px;
+    border-radius: 8px;
+    padding: 14px;
+    margin: 0;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-error {
+    background: var(--alloc-error-bg);
+    color: var(--alloc-error-text);
+    border-radius: 6px;
+    font-size: 13px;
+    padding: 10px;
+    margin: 0;
+}
+
+/* Footer */
+
+.nmtg-alloc-mask .nmtg-alloc-footer {
+    flex: 0 0 auto;
+    padding: 12px 20px;
+    border-top: 1px solid var(--alloc-border);
+    background: var(--alloc-bg);
+    gap: 10px;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-footer > span {
+    color: var(--alloc-muted);
+    font-size: 12px;
+    min-width: 0;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-footer > div {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 8px;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-footer button {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: auto !important;
+    min-height: 38px;
+    padding: 8px 14px;
+    border-radius: 6px;
+    white-space: nowrap;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-secondary {
+    background: var(--alloc-bg);
+    border: 1px solid var(--alloc-border);
+    color: var(--alloc-text);
+}
+
+.nmtg-alloc-mask .nmtg-alloc-primary {
+    background: var(--alloc-green);
+    border: 1px solid var(--alloc-green);
+    color: #ffffff;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-primary:hover:not(:disabled) {
+    background: #065f46;
+}
+
+.nmtg-alloc-mask .nmtg-alloc-footer button:disabled,
+.nmtg-alloc-mask .nmtg-alloc-header button:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+/* Mobile */
+
+@media (max-width: 768px) {
+
+    .nmtg-alloc-mask .nmtg-alloc-drawer {
+        width: 100vw !important;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-header,
+    .nmtg-alloc-mask .nmtg-alloc-content,
+    .nmtg-alloc-mask .nmtg-alloc-footer {
+        padding: 12px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-header h2 {
+        font-size: 17px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-stats {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 5px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-stats > div {
+        padding: 8px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-stats strong {
+        font-size: 20px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-stats small {
+        font-size: 11px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-section {
+        padding: 9px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-list {
+        max-height: none;
+        overflow: visible;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-entry {
+        grid-template-columns:
+            16px minmax(0, 1fr) 78px;
+        gap: 7px;
+        padding: 9px 7px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-qty {
+        grid-column: auto;
+        width: 100%;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-qty input {
+        font-size: 16px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-qty label,
+    .nmtg-alloc-mask .nmtg-alloc-qty small {
+        font-size: 11px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-identity {
+        flex-wrap: wrap;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-option {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 9px;
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-footer {
+        flex-direction: column;
+        align-items: stretch;
+        padding-bottom: max(12px, env(safe-area-inset-bottom));
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-footer > div {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .nmtg-alloc-mask .nmtg-alloc-footer button {
+        width: 100% !important;
+        min-width: 0 !important;
+        white-space: normal;
+        min-height: 42px;
+    }
+}
+
+/* NMTG_ALLOCATION_DRAWER_STANDARD_V1_END */
+
+
+
+/* NMTG_DP_DRAWER_MOBILE_DARK_FIX_V2 */
+
+/* Header alignment */
+
+html body .nmtg-alloc-mask .nmtg-alloc-header {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 34px !important;
+    align-items: start !important;
+    gap: 10px !important;
+}
+
+html body .nmtg-alloc-mask .nmtg-alloc-header > div {
+    width: auto !important;
+    min-width: 0 !important;
+}
+
+html body .nmtg-alloc-mask .nmtg-alloc-header > button {
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    align-self: start !important;
+    justify-self: end !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    max-width: 34px !important;
+    height: 34px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+}
+
+/* Dark mode surfaces */
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer,
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer :is(
+    .nmtg-alloc-header,
+    .nmtg-alloc-content,
+    .nmtg-alloc-footer,
+    .nmtg-alloc-section,
+    .nmtg-alloc-entry,
+    .nmtg-alloc-option
+) {
+    background: var(--alloc-bg, #171e25) !important;
+    color: var(--alloc-text, #edf1f5) !important;
+    border-color: var(--alloc-border, #394655) !important;
+}
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer :is(
+    .nmtg-alloc-identity,
+    .nmtg-alloc-summary,
+    .nmtg-alloc-model,
+    .nmtg-alloc-message,
+    .nmtg-alloc-stats > div
+) {
+    background: var(--alloc-soft, #202a37) !important;
+    color: var(--alloc-text, #edf1f5) !important;
+    border-color: var(--alloc-border, #394655) !important;
+}
+
+/* Readable primary text */
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer :is(
+    h2, h3, strong, b
+) {
+    color: var(--alloc-text, #edf1f5) !important;
+}
+
+/* Readable supporting text */
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer :is(
+    small,
+    .nmtg-alloc-details span,
+    .nmtg-alloc-identity span,
+    .nmtg-alloc-header p,
+    .nmtg-alloc-section-head p,
+    .nmtg-alloc-footer > span,
+    .single-so-meta,
+    .single-so-source,
+    .single-so-alternate-help,
+    .nmtg-alloc-qty label
+) {
+    color: var(--alloc-muted, #aebdcd) !important;
+}
+
+/* SO and WO identity */
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer :is(
+    .nmtg-alloc-identity,
+    .nmtg-alloc-details,
+    .nmtg-alloc-option
+) strong {
+    color: var(--alloc-blue, #93c5fd) !important;
+}
+
+/* Selected SO and WO */
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer :is(
+    .nmtg-alloc-entry.selected,
+    .nmtg-alloc-option.selected
+) {
+    background: var(--alloc-selected, #193247) !important;
+    border-color: var(--alloc-selected-border, #527fa5) !important;
+}
+
+/* Search and quantity inputs */
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer :is(
+    .nmtg-alloc-search,
+    .nmtg-alloc-search-wrap,
+    .nmtg-alloc-qty input
+) {
+    background: #141b21 !important;
+    color: #edf1f5 !important;
+    border-color: #394655 !important;
+}
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer input::placeholder {
+    color: #aebdcd !important;
+}
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer .nmtg-alloc-search-wrap input {
+    background: transparent !important;
+    color: #edf1f5 !important;
+}
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer .nmtg-alloc-qty input:disabled {
+    background: #202a37 !important;
+    color: #aebdcd !important;
+}
+
+/* Error messages and warnings */
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer .nmtg-alloc-error {
+    background: #402327 !important;
+    color: #fda4af !important;
+}
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer .single-so-muted {
+    color: #fdba74 !important;
+}
+
+/* Remaining balance */
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer .nmtg-alloc-balance,
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-drawer .nmtg-alloc-balance strong {
+    color: #86efac !important;
+}
+
+/* Drawer footer buttons */
+
+html body .nmtg-alloc-mask
+.nmtg-alloc-footer button.nmtg-alloc-primary {
+    background: #047857 !important;
+    color: #ffffff !important;
+    border: 1px solid #047857 !important;
+}
+
+html body .nmtg-alloc-mask
+.nmtg-alloc-footer button.nmtg-alloc-primary:disabled {
+    background: #047857 !important;
+    color: #ffffff !important;
+    opacity: .5 !important;
+    cursor: not-allowed !important;
+}
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-footer button.nmtg-alloc-secondary,
+
+html.jms-dark-theme body .nmtg-alloc-mask
+.nmtg-alloc-header > button {
+    background: #202a37 !important;
+    color: #edf1f5 !important;
+    border-color: #394655 !important;
+}
+
+/* Assign SO / Assign WO buttons */
+
+html.jms-dark-theme body #app .dispatch-main
+button.nmtg-so-assign,
+
+html.jms-dark-theme body #app .so-unalloc
+button.so-u-assign {
+    background: #193247 !important;
+    color: #93c5fd !important;
+    border: 1px solid #527fa5 !important;
+    opacity: 1 !important;
+    font-weight: 600 !important;
+}
+
+html.jms-dark-theme body #app .dispatch-main
+button.nmtg-so-assign:not(:disabled):hover,
+
+html.jms-dark-theme body #app .so-unalloc
+button.so-u-assign:not(:disabled):hover {
+    background: #254861 !important;
+    color: #bfdbfe !important;
+}
+
+html.jms-dark-theme body #app .dispatch-main
+button.nmtg-so-assign:disabled,
+
+html.jms-dark-theme body #app .so-unalloc
+button.so-u-assign:disabled {
+    opacity: .5 !important;
+}
+
+html.jms-dark-theme body #app .so-unalloc
+button.so-u-assign i {
+    color: inherit !important;
+}
+
+/* ========================================
+   MOBILE GRID AND SPACING
+   ======================================== */
+
+@media (max-width: 768px) {
+
+    html body .nmtg-alloc-mask .nmtg-alloc-drawer {
+        width: 100vw !important;
+        max-width: 100vw !important;
+        min-width: 0 !important;
+        height: 100dvh !important;
+        overflow: hidden !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-content {
+        display: flex !important;
+        flex-direction: column !important;
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
+        min-width: 0 !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        padding: 12px !important;
+        gap: 10px !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-content > * {
+        flex-shrink: 0 !important;
+        min-width: 0 !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-stats {
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 6px !important;
+        width: 100% !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-stats > div {
+        min-width: 0 !important;
+        width: auto !important;
+        padding: 9px 7px !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-identity {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) auto !important;
+        gap: 8px !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-identity > div {
+        min-width: 0 !important;
+        width: auto !important;
+        white-space: normal !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-identity strong {
+        font-size: 16px !important;
+    }
+
+    /* Prevent global mobile CSS from collapsing the list */
+
+    html body .nmtg-alloc-mask .nmtg-alloc-list {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) !important;
+        gap: 7px !important;
+        width: 100% !important;
+        max-height: none !important;
+        overflow: visible !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-list
+    .nmtg-alloc-entry {
+        display: grid !important;
+        grid-template-columns:
+            18px minmax(0, 1fr) 82px !important;
+        grid-auto-flow: row !important;
+        align-items: center !important;
+        justify-content: stretch !important;
+        gap: 8px !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        padding: 10px 8px !important;
+        height: auto !important;
+        box-sizing: border-box !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-entry
+    > input[type="checkbox"] {
+        grid-column: 1 !important;
+        grid-row: 1 !important;
+        width: 16px !important;
+        min-width: 16px !important;
+        max-width: 16px !important;
+        height: 16px !important;
+        margin: 0 !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-entry
+    > .nmtg-alloc-details {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        grid-column: 2 !important;
+        grid-row: 1 !important;
+        width: auto !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        overflow-wrap: anywhere !important;
+        word-break: normal !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-entry
+    > .nmtg-alloc-details strong {
+        display: block !important;
+        width: auto !important;
+        max-width: 100% !important;
+        font-size: 13px !important;
+        line-height: 1.4 !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-entry
+    > .nmtg-alloc-details small,
+
+    html body .nmtg-alloc-mask .nmtg-alloc-entry
+    > .nmtg-alloc-details span {
+        width: auto !important;
+        font-size: 11px !important;
+        line-height: 1.4 !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-entry
+    > .nmtg-alloc-qty {
+        display: flex !important;
+        flex-direction: column !important;
+        grid-column: 3 !important;
+        grid-row: 1 !important;
+        width: 82px !important;
+        min-width: 0 !important;
+        max-width: 82px !important;
+        gap: 4px !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-qty input {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        height: 38px !important;
+        padding: 5px !important;
+        box-sizing: border-box !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-qty
+    :is(label, small) {
+        white-space: nowrap !important;
+        font-size: 11px !important;
+        margin: 0 !important;
+    }
+
+    /* Footer remains visible */
+
+    html body .nmtg-alloc-mask .nmtg-alloc-footer {
+        display: flex !important;
+        flex-direction: column !important;
+        flex: 0 0 auto !important;
+        align-items: stretch !important;
+        padding: 10px 12px !important;
+    }
+
+    html body .nmtg-alloc-mask .nmtg-alloc-footer > div {
+        display: grid !important;
+        grid-template-columns:
+            minmax(0, 1fr) minmax(0, 1.5fr) !important;
+        gap: 8px !important;
+    }
+
+    /* Compact table SO / WO identity */
+
+    html body #app .nmtg-dp-mobile-table
+    .nmtg-mobile-so-wo {
+        gap: 5px !important;
+    }
+
+    html body #app .nmtg-dp-mobile-table
+    .nmtg-mobile-wo {
+        display: block;
+        font-size: 11.5px !important;
+        white-space: nowrap !important;
+    }
+
+    html body #app .nmtg-dp-mobile-table
+    button.nmtg-so-assign {
+        width: auto !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        padding: 7px 8px !important;
+    }
+
+    /* Full Table switch */
+
+    html body #app .so-unalloc .so-u-mobile-switch {
+        display: flex !important;
+        justify-content: space-between !important;
+        align-items: center !important;
+    }
+
+    html body #app .so-unalloc .so-u-mobile-switch > span {
+        flex: 0 0 auto !important;
+        white-space: nowrap !important;
+    }
+
+    html body #app .so-unalloc .so-u-mobile-switch
+    > button.so-u-btn {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 0 !important;
+        max-width: none !important;
+    }
+}
+
+/* NMTG_DP_DRAWER_MOBILE_DARK_FIX_V2_END */
+
+
+
+/* NMTG_DP_FONT_DROPDOWN_STANDARD_V1 */
+
+/* Allocation drawers inherit actual main table font. */
+
+html body .nmtg-alloc-mask .nmtg-alloc-drawer,
+
+html body .nmtg-alloc-mask .nmtg-alloc-drawer
+:is(
+    header, footer, section, div,
+    h2, h3, p, small, span, strong, b,
+    label, input, button
+):not(.pi):not(.fa) {
+    font-family: var(
+        --nmtg-alloc-main-font,
+        "IBM Plex Sans", sans-serif
+    ) !important;
+}
+
+html body .nmtg-alloc-mask .nmtg-alloc-drawer {
+    font-size: 13px !important;
+    line-height: 1.45;
+}
+
+html body .nmtg-alloc-mask .nmtg-alloc-header h2 {
+    font-size: 19px !important;
+    font-weight: 600 !important;
+    letter-spacing: normal !important;
+}
+
+html body .nmtg-alloc-mask .nmtg-alloc-header small {
+    font-weight: 500 !important;
+    letter-spacing: normal !important;
+    font-size: 11px !important;
+}
+
+html body .nmtg-alloc-mask
+:is(.nmtg-alloc-summary, .nmtg-alloc-section-head) h3 {
+    font-size: 16px !important;
+    font-weight: 600 !important;
+}
+
+html body .nmtg-alloc-mask .nmtg-alloc-details strong {
+    font-weight: 600 !important;
+}
+
+html body .nmtg-alloc-mask .nmtg-alloc-footer button {
+    font-weight: 600 !important;
+}
+
+/* Common dropdown tokens. */
+
+.nmtg-standard-select,
+.nmtg-trial-period {
+    --nmtg-menu-bg: #ffffff;
+    --nmtg-menu-text: #35475a;
+    --nmtg-menu-border: #dce3eb;
+    --nmtg-menu-hover: #f2f6fa;
+    --nmtg-menu-selected: #e9f3ff;
+    --nmtg-menu-selected-text: #155ca2;
+}
+
+html.jms-dark-theme
+:is(.nmtg-standard-select, .nmtg-trial-period) {
+    --nmtg-menu-bg: #1b2530;
+    --nmtg-menu-text: #edf1f5;
+    --nmtg-menu-border: #394655;
+    --nmtg-menu-hover: #283646;
+    --nmtg-menu-selected: #253e54;
+    --nmtg-menu-selected-text: #93c5fd;
+}
+
+/* Unallocated status selector. */
+
+html body .so-unalloc .so-u-status-menu {
+    position: relative;
+    flex: 0 0 190px;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+html body .so-unalloc .so-u-status-menu > summary {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px;
+    padding: 0 12px;
+    height: 40px;
+    box-sizing: border-box;
+    list-style: none;
+    border-radius: 7px;
+    border: 1px solid var(--nmtg-menu-border);
+    background: var(--nmtg-menu-bg) !important;
+    color: var(--nmtg-menu-text) !important;
+    font-family: inherit !important;
+    font-size: 13.5px;
+    cursor: pointer;
+}
+
+.so-u-status-menu summary::-webkit-details-marker {
+    display: none;
+}
+
+.so-u-status-menu summary > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.so-u-status-menu summary > i {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: inherit !important;
+}
+
+.so-u-status-menu[open] summary > i {
+    transform: rotate(180deg);
+}
+
+html body .so-unalloc .nmtg-standard-select-panel {
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 0;
+    width: 100%;
+    min-width: 190px;
+    padding: 5px;
+    box-sizing: border-box;
+    z-index: 1200;
+    border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(0,0,0,.16);
+}
+
+/* Shared status / period popup surfaces. */
+
+html body #app .nmtg-standard-select-panel,
+
+html body #app .nmtg-trial-period[open]
+> :not(summary) {
+    background: var(--nmtg-menu-bg) !important;
+    color: var(--nmtg-menu-text) !important;
+    border: 1px solid var(--nmtg-menu-border) !important;
+}
+
+/* Prevent nested period wrappers retaining white backgrounds. */
+
+html.jms-dark-theme body #app
+.nmtg-trial-period[open] > :not(summary)
+:is(div, ul) {
+    background-color: transparent !important;
+    color: var(--nmtg-menu-text) !important;
+}
+
+/* Dropdown options. */
+
+html body #app .nmtg-standard-select-panel > button,
+
+html body #app .nmtg-trial-period[open]
+> :not(summary) :is(button, a, [role="option"]) {
+    display: flex !important;
+    align-items: center !important;
+    gap: 9px;
+    background: transparent !important;
+    color: var(--nmtg-menu-text) !important;
+    border-color: transparent !important;
+    font-family: inherit !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    border-radius: 5px;
+    opacity: 1;
+}
+
+html body #app .nmtg-standard-select-panel > button {
+    justify-content: space-between !important;
+    width: 100% !important;
+    min-height: 36px;
+    padding: 8px 10px;
+    text-align: left;
+    border: 0;
+    cursor: pointer;
+}
+
+html body #app .nmtg-trial-period[open]
+> :not(summary) :is(button, a, [role="option"]) :is(span, i),
+
+html body #app .nmtg-standard-select-panel > button
+:is(span, i) {
+    color: inherit !important;
+}
+
+html body #app .nmtg-standard-select-panel
+> button:hover:not(:disabled),
+
+html body #app .nmtg-trial-period[open]
+> :not(summary)
+:is(button, a, [role="option"]):hover:not(:disabled) {
+    background: var(--nmtg-menu-hover) !important;
+    color: var(--nmtg-menu-text) !important;
+}
+
+/* Selected option. */
+
+html body #app .nmtg-standard-select-panel
+> button.selected,
+
+html body #app .nmtg-trial-period[open]
+> :not(summary)
+:is(
+    .active, .selected, .is-active, .is-selected,
+    [aria-selected="true"],
+    [aria-pressed="true"],
+    [aria-current="true"]
+) {
+    background: var(--nmtg-menu-selected) !important;
+    color: var(--nmtg-menu-selected-text) !important;
+    font-weight: 600 !important;
+}
+
+html body #app .nmtg-standard-select-panel
+> button:focus-visible {
+    outline: 2px solid var(--nmtg-menu-selected-text);
+    outline-offset: -2px;
+}
+
+/* Remaining native selects, including rows per page. */
+
+html.jms-dark-theme body #app
+:is(.dispatch-main, .so-unalloc) select {
+    color-scheme: dark;
+    background-color: #171e28 !important;
+    color: #edf1f5 !important;
+}
+
+html.jms-dark-theme body #app
+:is(.dispatch-main, .so-unalloc) select option {
+    background-color: #202a35;
+    color: #edf1f5;
+}
+
+/* Mobile alignment */
+
+@media (max-width: 768px) {
+
+    html body .nmtg-alloc-mask .nmtg-alloc-header h2 {
+        font-size: 17px !important;
+    }
+
+    html body .so-unalloc .so-u-status-menu {
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+
+    html body .so-unalloc .so-u-status-menu > summary {
+        width: 100% !important;
+        font-size: 13px;
+    }
+
+    html body .so-unalloc .nmtg-standard-select-panel {
+        min-width: 100%;
+        width: max-content;
+        max-width: calc(100vw - 40px);
+    }
+}
+
+/* NMTG_DP_FONT_DROPDOWN_STANDARD_V1_END */
+
+
+
+/* NMTG_SO_IMPORT_STANDARD_V1 */
+
+.so-import-backdrop {
+    --imp-bg: var(--dvv-surface, #ffffff);
+    --imp-soft: var(--dvv-surface-soft, #f7f9fb);
+    --imp-text: var(--dvv-text, #243751);
+    --imp-muted: var(--dvv-muted, #64748b);
+    --imp-border: var(--dvv-border, #e2e6ea);
+    --imp-blue-bg: #eaf3ff;
+    --imp-blue-text: #155ca2;
+    --imp-green-bg: #dcfce7;
+    --imp-green-text: #166534;
+    --imp-orange-bg: #fff7ed;
+    --imp-orange-text: #9a3412;
+    --imp-red-bg: #fff1f2;
+    --imp-red-text: #b4232a;
+}
+
+html.jms-dark-theme .so-import-backdrop {
+    --imp-bg: #171e28;
+    --imp-soft: #202a37;
+    --imp-text: #edf1f5;
+    --imp-muted: #aebdcd;
+    --imp-border: #394655;
+    --imp-blue-bg: #193247;
+    --imp-blue-text: #93c5fd;
+    --imp-green-bg: #183326;
+    --imp-green-text: #86efac;
+    --imp-orange-bg: #39291a;
+    --imp-orange-text: #fdba74;
+    --imp-red-bg: #402327;
+    --imp-red-text: #fda4af;
+}
+
+html body .so-import-backdrop .so-import-dialog {
+    display: flex !important;
+    flex-direction: column !important;
+    width: min(1160px, 96vw) !important;
+    max-height: calc(100dvh - 32px) !important;
+    overflow: hidden !important;
+    box-sizing: border-box;
+    background: var(--imp-bg) !important;
+    color: var(--imp-text) !important;
+    border: 1px solid var(--imp-border);
+    border-radius: 10px !important;
+    font-size: 13px;
+}
+
+html body .so-import-backdrop .so-import-dialog,
+html body .so-import-backdrop .so-import-dialog
+:is(div, section, header, footer, h2, p, span,
+    strong, b, small, label, input, button, th, td)
+:not(.pi):not(.fa) {
+    font-family: var(
+        --nmtg-import-font, "IBM Plex Sans", sans-serif
+    ) !important;
+}
+
+/* Fixed header */
+
+html body .so-import-backdrop .so-import-dialog
+.so-import-top {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 34px !important;
+    align-items: start !important;
+    flex: 0 0 auto;
+    gap: 12px;
+    padding: 16px 20px !important;
+    background: var(--imp-bg) !important;
+    border-color: var(--imp-border) !important;
+}
+
+html body .so-import-backdrop .so-import-top > div {
+    min-width: 0 !important;
+    width: auto !important;
+}
+
+html body .so-import-backdrop .so-import-top h2 {
+    color: var(--imp-text) !important;
+    font-size: 19px !important;
+    font-weight: 600 !important;
+}
+
+html body .so-import-backdrop .so-import-overline,
+html body .so-import-backdrop .so-import-top p {
+    color: var(--imp-muted) !important;
+    font-size: 12px !important;
+    letter-spacing: normal !important;
+}
+
+html body .so-import-backdrop button.so-import-close {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    max-width: 34px !important;
+    height: 34px !important;
+    padding: 0 !important;
+    background: var(--imp-soft) !important;
+    color: var(--imp-text) !important;
+    border: 1px solid var(--imp-border) !important;
+    border-radius: 6px;
+}
+
+/* Scrollable dialog body */
+
+html body .so-import-backdrop .so-import-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    overscroll-behavior: contain;
+    background: var(--imp-bg) !important;
+}
+
+/* File selection */
+
+html body .so-import-backdrop .so-import-dialog
+.so-import-files {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px !important;
+    padding: 14px 20px !important;
+}
+
+html body .so-import-backdrop .so-import-dialog
+.so-import-file {
+    background: var(--imp-soft) !important;
+    border: 1px solid var(--imp-border) !important;
+    border-radius: 8px !important;
+    min-width: 0 !important;
+}
+
+html body .so-import-backdrop .so-import-file-head {
+    min-width: 0;
+}
+
+html body .so-import-backdrop .so-import-file-head strong {
+    color: var(--imp-text) !important;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+html body .so-import-backdrop
+:is(.so-import-file-head small, .so-import-file-meta,
+    .so-import-note, .so-import-muted, .so-import-reason) {
+    color: var(--imp-muted) !important;
+    font-size: 12px;
+}
+
+html body .so-import-backdrop .so-import-step {
+    background: var(--imp-blue-bg) !important;
+    color: var(--imp-blue-text) !important;
+}
+
+html body .so-import-backdrop .so-import-format {
+    background: var(--imp-bg) !important;
+    color: var(--imp-muted) !important;
+}
+
+html body .so-import-backdrop .so-import-prime-upload {
+    width: auto !important;
+    flex: 0 0 auto !important;
+    min-width: 0 !important;
+}
+
+html body .so-import-backdrop .so-import-prime-upload
+.p-button {
+    background: var(--imp-bg) !important;
+    color: var(--imp-text) !important;
+    border: 1px solid var(--imp-border) !important;
+    width: auto !important;
+    min-height: 38px;
+    font-size: 13px !important;
+    border-radius: 6px !important;
+}
+
+html body .so-import-backdrop .so-import-file-meta {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal !important;
+}
+
+html body .so-import-backdrop button.so-import-remove {
+    width: auto !important;
+    color: var(--imp-red-text) !important;
+}
+
+html body .so-import-backdrop .so-import-file-summary {
+    background: var(--imp-green-bg) !important;
+    color: var(--imp-green-text) !important;
+    border-color: var(--imp-border) !important;
+}
+
+html body .so-import-backdrop .so-import-file-summary button {
+    background: var(--imp-bg) !important;
+    color: var(--imp-text) !important;
+    border-color: var(--imp-border) !important;
+    width: auto !important;
+}
+
+/* Action buttons */
+
+html body .so-import-backdrop .so-import-actions {
+    gap: 9px !important;
+    padding: 8px 20px 12px !important;
+}
+
+html body .so-import-backdrop .so-import-actions button {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 7px;
+    min-height: 38px;
+    width: auto !important;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 6px;
+}
+
+html body .so-import-backdrop button.so-import-preview {
+    background: var(--imp-bg) !important;
+    color: var(--imp-text) !important;
+    border: 1px solid var(--imp-border) !important;
+}
+
+html body .so-import-backdrop button.so-import-confirm {
+    background: #047857 !important;
+    border: 1px solid #047857 !important;
+    color: #ffffff !important;
+}
+
+html body .so-import-backdrop button:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+/* Preview summary */
+
+html body .so-import-backdrop .so-import-stats {
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 7px;
+    padding: 8px 20px !important;
+}
+
+html body .so-import-backdrop .so-import-stats > span {
+    background: var(--imp-soft) !important;
+    color: var(--imp-muted) !important;
+    border-color: var(--imp-border) !important;
+    padding: 10px;
+    min-width: 0;
+    font-size: 12px;
+}
+
+html body .so-import-backdrop .so-import-stats b {
+    display: block;
+    color: var(--imp-text) !important;
+    font-size: 20px;
+    font-weight: 600;
+    margin-bottom: 3px;
+}
+
+html body .so-import-backdrop .so-import-table-top {
+    padding: 10px 20px !important;
+    color: var(--imp-text) !important;
+}
+
+html body .so-import-backdrop .so-import-table-top > span {
+    color: var(--imp-muted) !important;
+}
+
+/* Centralized table wrapper */
+
+html body .so-import-backdrop .so-import-scroll {
+    margin: 0 20px !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    flex: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 8px;
+}
+
+html body .so-import-backdrop .so-import-preview-table {
+    min-width: 0;
+    max-width: 100%;
+}
+
+html body .so-import-backdrop
+.so-import-preview-table .erp-grid-scroll {
+    max-height: 42vh !important;
+    overflow: auto !important;
+}
+
+html body .so-import-backdrop
+.so-import-preview-detail {
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+}
+
+/* Preserve matching status meanings */
+
+html body .so-import-backdrop .so-import-status {
+    background: var(--imp-soft) !important;
+    color: var(--imp-text) !important;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+html body .so-import-backdrop .so-import-status.ready {
+    background: var(--imp-green-bg) !important;
+    color: var(--imp-green-text) !important;
+}
+
+html body .so-import-backdrop .so-import-status.choose_so_line {
+    background: var(--imp-orange-bg) !important;
+    color: var(--imp-orange-text) !important;
+}
+
+html body .so-import-backdrop .so-import-message {
+    background: var(--imp-blue-bg) !important;
+    color: var(--imp-blue-text) !important;
+}
+
+html body .so-import-backdrop .so-import-error {
+    background: var(--imp-red-bg) !important;
+    color: var(--imp-red-text) !important;
+}
+
+html body .so-import-backdrop
+:is(.so-import-footer, .so-import-instructions, .so-import-empty) {
+    background: var(--imp-soft) !important;
+    color: var(--imp-muted) !important;
+    border-color: var(--imp-border) !important;
+    font-size: 12px;
+}
+
+html body .so-import-backdrop .so-import-footer {
+    margin-top: 12px;
+    padding: 12px 20px !important;
+}
+
+html body .so-import-backdrop .so-import-empty {
+    padding: 12px;
+}
+
+/* Mobile */
+
+@media (max-width: 768px) {
+
+    html body .so-import-backdrop {
+        padding: 0 !important;
+    }
+
+    html body .so-import-backdrop .so-import-dialog {
+        width: 100vw !important;
+        height: 100dvh !important;
+        max-height: 100dvh !important;
+        border-radius: 0 !important;
+    }
+
+    html body .so-import-backdrop .so-import-dialog
+    .so-import-files {
+        grid-template-columns: minmax(0, 1fr) !important;
+        padding: 12px !important;
+    }
+
+    html body .so-import-backdrop .so-import-dialog
+    .so-import-top {
+        padding: 12px !important;
+    }
+
+    html body .so-import-backdrop .so-import-top h2 {
+        font-size: 17px !important;
+    }
+
+    html body .so-import-backdrop .so-import-file-line {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 7px;
+    }
+
+    html body .so-import-backdrop .so-import-file-meta {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+
+    html body .so-import-backdrop .so-import-prime-upload {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    html body .so-import-backdrop .so-import-remove {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    html body .so-import-backdrop .so-import-actions {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr);
+        padding: 10px 12px !important;
+    }
+
+    html body .so-import-backdrop .so-import-actions button {
+        width: 100% !important;
+        white-space: normal !important;
+        min-height: 40px;
+    }
+
+    html body .so-import-backdrop .so-import-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        padding: 8px 12px !important;
+    }
+
+    html body .so-import-backdrop .so-import-table-top {
+        padding: 8px 12px !important;
+        gap: 8px;
+    }
+
+    html body .so-import-backdrop .so-import-table-top input {
+        width: 16px !important;
+        height: 16px !important;
+    }
+
+    html body .so-import-backdrop .so-import-scroll {
+        margin: 0 12px !important;
+    }
+
+    html body .so-import-backdrop
+    .so-import-preview-table .erp-grid-scroll {
+        max-height: 45dvh !important;
+        overflow-x: auto !important;
+    }
+
+    html body .so-import-backdrop
+    :is(.so-import-message, .so-import-error,
+        .so-import-instructions, .so-import-file-summary) {
+        margin-left: 12px !important;
+        margin-right: 12px !important;
+    }
+}
+
+/* NMTG_SO_IMPORT_STANDARD_V1_END */
+

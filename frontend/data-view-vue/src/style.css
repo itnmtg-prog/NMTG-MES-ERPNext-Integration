@@ -6751,3 +6751,1159 @@ html.jms-dark-theme
 .dvv-sd-meta b { font-size: 13.5px; font-weight: 600; color: var(--dvv-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dvv-rail-label { margin: 18px 0 7px; font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--dvv-muted); }
 .dvv-advance { margin-top: 6px; }
+
+/* NMTG_DATA_VIEW_TABLE_V1 */
+
+.dvv-page .nmtg-standard-table
+.erp-grid tbody tr.dvv-row-urgent td {
+    background: var(--dvv-red-soft);
+}
+
+.dvv-page .nmtg-standard-table
+.erp-grid tbody tr.dvv-row-urgent:hover td {
+    background: color-mix(
+        in srgb,
+        var(--dvv-red-soft) 76%,
+        var(--dvv-surface-hover)
+    );
+}
+
+.dvv-page .nmtg-standard-table
+.erp-grid tbody tr.dvv-row-urgent td:first-child {
+    box-shadow: inset 3px 0 0 var(--dvv-red);
+}
+
+.dvv-page .nmtg-standard-table
+.erp-grid tbody tr.dvv-row-overdue td:first-child {
+    box-shadow: inset 2px 0 0 #d98c25;
+}
+
+
+/* NMTG_EDIT_DRAWER_FONT_V1 */
+
+.dvv-drawer:has(.dvv-preview-form) {
+    font-family: "IBM Plex Sans", sans-serif;
+}
+
+.dvv-drawer:has(.dvv-preview-form) .dvv-drawer-head strong {
+    font-family: "IBM Plex Sans", sans-serif;
+    font-size: 17.5px;
+    font-weight: 700;
+}
+
+.dvv-drawer:has(.dvv-preview-form) .dvv-drawer-head span {
+    font-size: 14.5px;
+    font-weight: 600;
+}
+
+.dvv-drawer .dvv-preview-form label > span {
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.dvv-drawer .dvv-preview-form input,
+.dvv-drawer .dvv-preview-form textarea {
+    font-family: "IBM Plex Sans", sans-serif;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.dvv-drawer .dvv-preview-form small {
+    font-size: 12px;
+}
+
+/* NMTG_EDIT_DRAWER_FONT_V1_END */
+
+
+/* NMTG_TYPOGRAPHY_STANDARD_V1 */
+
+/* DATA VIEW DRAWERS */
+
+.dvv-page .dvv-drawer {
+    font-family: "IBM Plex Sans", sans-serif;
+}
+
+.dvv-page .dvv-drawer .dvv-drawer-head strong {
+    font-family: "IBM Plex Sans", sans-serif !important;
+    font-size: 17.5px !important;
+    font-weight: 700 !important;
+}
+
+.dvv-page .dvv-drawer .dvv-drawer-head span {
+    font-size: 14.5px !important;
+    font-weight: 600 !important;
+}
+
+.dvv-page .dvv-drawer .dvv-preview-form label > span,
+.dvv-page .dvv-drawer .dvv-detail-grid span,
+.dvv-page .dvv-drawer .dvv-section-label {
+    font-size: 14px !important;
+    font-weight: 700 !important;
+}
+
+.dvv-page .dvv-drawer .dvv-preview-form input,
+.dvv-page .dvv-drawer .dvv-preview-form textarea,
+.dvv-page .dvv-drawer .dvv-detail-grid strong,
+.dvv-page .dvv-drawer .dvv-detail-section p {
+    font-family: "IBM Plex Sans", sans-serif !important;
+    font-size: 16px !important;
+    font-weight: 600 !important;
+}
+
+.dvv-page .dvv-drawer .dvv-detail-title h2 {
+    font-size: 17.5px !important;
+    font-weight: 700 !important;
+}
+
+.dvv-page .dvv-drawer .dvv-detail-title span,
+.dvv-page .dvv-drawer .dvv-preview-form small {
+    font-size: 13px !important;
+}
+
+.dvv-page .dvv-drawer .dvv-wip-pill {
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+}
+
+
+
+/* NMTG_RESPONSIVE_V1 */
+
+@media (max-width: 768px) {
+
+    .main.data-vue-host {
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    #data-view-vue,
+    .dvv-page {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+    }
+
+    .dvv-page {
+        padding: 14px 10px 24px !important;
+    }
+
+    .dvv-page .dvv-header {
+        flex-direction: row !important;
+        align-items: center;
+        padding-left: 52px;
+        min-height: 48px;
+        gap: 8px;
+        margin-bottom: 12px;
+    }
+
+    .dvv-page .dvv-header h1 {
+        font-size: 21px !important;
+        margin: 0;
+    }
+
+    .dvv-page .dvv-header-actions {
+        width: auto !important;
+        flex-shrink: 0;
+    }
+
+    .dvv-page .dvv-header-actions button {
+        width: auto !important;
+        min-height: 36px;
+        font-size: 12px;
+    }
+
+    /* Horizontal tabs instead of three stacked buttons. */
+
+    .dvv-page .dvv-tabs {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        align-items: stretch;
+        overflow-x: auto;
+        padding: 0 4px !important;
+        gap: 2px;
+    }
+
+    .dvv-page .dvv-tabs button {
+        width: auto !important;
+        flex: 0 0 auto;
+        min-height: 44px;
+        padding: 8px !important;
+        font-size: 12px !important;
+        white-space: nowrap;
+    }
+
+    /* Compact search and toolbar. */
+
+    .dvv-page .dvv-toolbar {
+        flex-direction: column !important;
+        align-items: stretch;
+        gap: 8px;
+        padding: 8px;
+    }
+
+    .dvv-page .dvv-search-wrap {
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+    }
+
+    .dvv-page .dvv-search {
+        font-size: 16px !important;
+        height: 42px !important;
+    }
+
+    .dvv-page .dvv-clear-search {
+        width: 28px !important;
+        min-height: 28px;
+    }
+
+    .dvv-page .dvv-toolbar-actions {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        justify-content: flex-start;
+        gap: 6px;
+    }
+
+    .dvv-page .dvv-toolbar-actions > button {
+        width: auto !important;
+        flex: 1 1 auto;
+        min-height: 38px;
+        font-size: 13px;
+    }
+
+    .dvv-page .dvv-auto-toggle {
+        width: auto !important;
+        min-height: 38px;
+        font-size: 12.5px;
+    }
+
+    /* Mobile filter and column popups. */
+
+    .dvv-page .dvv-header-filter-popover,
+    .dvv-page .dvv-column-popover {
+        left: 12px !important;
+        top: 50% !important;
+        transform: translateY(-50%);
+        width: calc(100vw - 24px) !important;
+        max-height: calc(100vh - 24px);
+        max-height: calc(100dvh - 24px);
+        overflow-y: auto;
+    }
+
+    .dvv-page .dvv-filter-values,
+    .dvv-page .dvv-column-list {
+        max-height: 38vh;
+        overflow-y: auto;
+    }
+
+    .dvv-page .dvv-popover-actions {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .dvv-page .dvv-header-filter-popover button,
+    .dvv-page .dvv-column-popover button {
+        width: auto !important;
+    }
+
+    /* Full-screen mobile drawers. */
+
+    .dvv-page .dvv-drawer {
+        width: 100vw !important;
+        max-width: 100vw !important;
+        height: 100%;
+        height: 100dvh;
+        border-radius: 0 !important;
+    }
+
+    .dvv-page .dvv-drawer-body {
+        min-height: 0;
+        overflow-y: auto;
+        padding: 14px;
+    }
+
+    .dvv-page .dvv-drawer-head button {
+        width: 40px !important;
+        min-height: 40px;
+    }
+
+    .dvv-page .dvv-preview-form,
+    .dvv-page .dvv-detail-grid {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    .dvv-page .dvv-preview-form label.wide {
+        grid-column: auto;
+    }
+
+    .dvv-page .dvv-drawer input,
+    .dvv-page .dvv-drawer textarea {
+        font-size: 16px !important;
+    }
+}
+
+
+
+/* NMTG_MOBILE_COLUMNS_V2 */
+
+@media (max-width: 768px) {
+
+    #data-view-vue .nmtg-mobile-compact .erp-grid {
+        width: 100% !important;
+        min-width: 100% !important;
+        max-width: 100% !important;
+        table-layout: fixed !important;
+    }
+
+    #data-view-vue .nmtg-mobile-compact .erp-grid th,
+    #data-view-vue .nmtg-mobile-compact .erp-grid td {
+        box-sizing: border-box;
+        min-width: 0 !important;
+        padding: 5px 4px !important;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    th[data-key="job_card_no"] {
+        width: 32% !important;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    th[data-key="wip_status"] {
+        width: auto !important;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    th[data-key="__nmtg_edit"],
+    #data-view-vue .nmtg-mobile-compact
+    th[data-key="__nmtg_delete"] {
+        width: 46px !important;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    .nmtg-actions {
+        width: 100%;
+        display: flex !important;
+        justify-content: center !important;
+        align-items: center;
+        gap: 0;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    .nmtg-actions button {
+        width: 32px !important;
+        min-width: 32px !important;
+        height: 34px !important;
+        padding: 0 !important;
+        flex: 0 0 32px !important;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    .dvv-jc-link {
+        width: auto !important;
+        font-size: 12.5px !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    .dvv-wip-pill {
+        width: auto !important;
+        max-width: 100%;
+        min-width: 0 !important;
+        white-space: normal !important;
+        line-height: 1.3;
+        padding: 5px 6px !important;
+        font-size: 12.5px !important;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    .dvv-wip-pill span {
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+        min-width: 0;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    .erp-grid-sort {
+        min-width: 0 !important;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    .erp-grid-filter {
+        width: 22px !important;
+        flex: 0 0 22px !important;
+    }
+
+    #data-view-vue .nmtg-mobile-compact
+    .nmtg-scroll-arrow {
+        display: none !important;
+    }
+
+    #data-view-vue .nmtg-mobile-priority {
+        display: flex;
+        justify-content: flex-end;
+        margin-bottom: 12px;
+    }
+
+    #data-view-vue .nmtg-mobile-priority button {
+        width: auto !important;
+        min-height: 36px;
+        font-size: 13px !important;
+        padding: 6px 12px;
+    }
+}
+
+
+
+/* NMTG_WIP_DETAIL_TABLE_V1 */
+
+.dvv-wip-detail-table-wrap:has(.nmtg-standard-table) {
+    border: 0;
+    overflow: visible;
+    min-width: 0;
+}
+
+.dvv-wip-detail-table-wrap .nmtg-standard-table {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.dvv-wip-detail-table-wrap .erp-grid-scroll {
+    max-width: 100%;
+    max-height: min(55vh, 440px);
+    overflow: auto;
+}
+
+.dvv-wip-detail-count {
+    font-size: 13.5px !important;
+}
+
+.dvv-wip-detail-count strong {
+    font-size: 15px !important;
+}
+
+
+
+/* NMTG_WIP_MATRIX_NATIVE_V1 */
+
+.nmtg-wip-matrix-wrap,
+.nmtg-native-wip-matrix {
+    width: 100%;
+    min-width: 0;
+}
+
+#data-view-vue .nmtg-native-wip-matrix
+.erp-grid th[data-key="date"] {
+    position: sticky;
+    left: 0;
+    top: 0;
+    z-index: 10;
+    background: var(--dvv-surface-soft);
+}
+
+#data-view-vue .nmtg-native-wip-matrix
+.erp-grid td[data-key="date"] {
+    position: sticky;
+    left: 0;
+    z-index: 4;
+    background: var(--dvv-surface);
+    font-size: 13px !important;
+}
+
+#data-view-vue .nmtg-native-wip-matrix .erp-grid th {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: auto;
+    min-height: 48px;
+    padding: 8px 7px;
+}
+
+#data-view-vue .nmtg-native-wip-matrix .nmtg-wip-count {
+    font-size: 13px !important;
+    min-height: 30px;
+    width: auto !important;
+    min-width: 45px;
+}
+
+#data-view-vue .nmtg-native-wip-matrix
+th:has(.nmtg-wip-top-header) {
+    box-shadow: inset 0 3px #dfa251;
+}
+
+#data-view-vue .nmtg-native-wip-matrix
+.wse2-peak-cell button {
+    background: var(--dvv-blue);
+    color: white;
+}
+
+#data-view-vue .nmtg-native-wip-toolbar .wse2-stats {
+    height: auto;
+    min-height: 38px;
+    overflow: visible;
+}
+
+@media (max-width: 768px) {
+
+    #data-view-vue .nmtg-native-wip-toolbar {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    #data-view-vue .nmtg-native-wip-toolbar
+    .wse2-action {
+        width: auto !important;
+        flex: 1 1 auto;
+        min-height: 38px;
+        font-size: 12.5px !important;
+    }
+
+    #data-view-vue .nmtg-native-wip-toolbar
+    .wse2-search {
+        flex: 1 1 100%;
+        width: 100%;
+    }
+
+    #data-view-vue .nmtg-native-wip-toolbar
+    .wse2-stats {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+    }
+
+    #data-view-vue .nmtg-native-wip-toolbar
+    .wse2-stats > div {
+        padding: 8px;
+        min-width: 0;
+    }
+
+    #data-view-vue .nmtg-native-wip-toolbar
+    .wse2-top-stat {
+        grid-column: 1 / -1;
+    }
+}
+
+
+
+/* NMTG_NATIVE_JOB_CARD_EDIT_V1 */
+
+#data-view-vue .nmtg-native-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+#data-view-vue .nmtg-native-edit
+.dvv-preview-form {
+    display: grid;
+    grid-template-columns:
+        repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+#data-view-vue .nmtg-native-edit
+.dvv-preview-form label {
+    min-width: 0;
+}
+
+#data-view-vue .nmtg-native-edit label.wide {
+    grid-column: 1 / -1;
+}
+
+#data-view-vue .nmtg-native-edit
+:is(input, textarea, button) {
+    font-family: "IBM Plex Sans", sans-serif !important;
+}
+
+html body #data-view-vue
+.nmtg-native-edit .nmtg-edit-allowed {
+    background: #ffffff !important;
+    border: 1px solid #a8b8c8 !important;
+    color: #243751 !important;
+    font-weight: 500 !important;
+    cursor: text;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+html body #data-view-vue
+.nmtg-native-edit .nmtg-edit-allowed:focus {
+    outline: 2px solid #80b2df;
+    outline-offset: -1px;
+}
+
+html body #data-view-vue
+.nmtg-native-edit [readonly] {
+    background: #f1f5f9 !important;
+    color: #64748b !important;
+    cursor: not-allowed;
+}
+
+#data-view-vue .nmtg-edit-subcontract {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center;
+    gap: 9px;
+}
+
+#data-view-vue .nmtg-edit-subcontract input {
+    width: 16px !important;
+    height: 16px !important;
+    min-width: 16px !important;
+    accent-color: #1479c6;
+}
+
+#data-view-vue .nmtg-native-edit-actions {
+    display: grid;
+    grid-template-columns:
+        minmax(0, 1fr)
+        minmax(0, 1.5fr);
+    gap: 8px;
+    padding-top: 8px;
+}
+
+html body #data-view-vue
+.nmtg-native-edit-actions button {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: 100% !important;
+    min-height: 40px;
+    padding: 9px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+html body #data-view-vue
+.nmtg-native-edit-actions .nmtg-edit-save {
+    background: #047857 !important;
+    border: 1px solid #047857 !important;
+    color: #ffffff !important;
+}
+
+html body #data-view-vue
+.nmtg-native-edit-actions .nmtg-edit-save:hover:not(:disabled) {
+    background: #065f46 !important;
+}
+
+html body #data-view-vue
+.nmtg-native-edit-actions .nmtg-edit-cancel {
+    background: #ffffff !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #35475a !important;
+}
+
+html body #data-view-vue
+.nmtg-native-edit-actions button:disabled {
+    opacity: .5 !important;
+    cursor: not-allowed !important;
+}
+
+#data-view-vue .nmtg-native-edit-error {
+    padding: 10px;
+    border-radius: 6px;
+    background: #fff1f2;
+    color: #b4232a;
+    overflow-wrap: anywhere;
+}
+
+#data-view-vue .nmtg-dd-change-reason {
+    border: 1px solid #d6a35e;
+    padding: 9px;
+    border-radius: 6px;
+    box-sizing: border-box;
+}
+
+html.jms-dark-theme body #data-view-vue
+.nmtg-native-edit .nmtg-edit-allowed {
+    background: #171e28 !important;
+    border-color: #637589 !important;
+    color: #edf1f5 !important;
+    color-scheme: dark;
+}
+
+html.jms-dark-theme body #data-view-vue
+.nmtg-native-edit [readonly] {
+    background: #202a37 !important;
+    color: #aebdcd !important;
+}
+
+html.jms-dark-theme body #data-view-vue
+.nmtg-native-edit-actions .nmtg-edit-cancel {
+    background: #202a37 !important;
+    border-color: #394655 !important;
+    color: #edf1f5 !important;
+}
+
+html.jms-dark-theme body #data-view-vue
+.nmtg-native-edit-error {
+    background: #402327 !important;
+    color: #fda4af !important;
+}
+
+@media (max-width: 768px) {
+
+    #data-view-vue .nmtg-native-edit
+    :is(input, textarea) {
+        font-size: 16px !important;
+    }
+
+    #data-view-vue .nmtg-native-edit-actions
+    button {
+        min-height: 44px;
+    }
+}
+
+/* NMTG_NATIVE_JOB_CARD_EDIT_V1_END */
+
+
+
+/* NMTG_DATAVIEW_SUBCONTRACT_CUTSIZE_V1 */
+
+#data-view-vue .nmtg-stage-vendor-select,
+#data-view-vue .nmtg-stage-vendor-search {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    min-height: 36px;
+    padding: 8px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #334155;
+    font: inherit;
+}
+
+#data-view-vue .nmtg-stage-vendor-search {
+    margin-bottom: 6px;
+}
+
+#data-view-vue .nmtg-stage-vendor-select {
+    cursor: pointer;
+}
+
+#data-view-vue .nmtg-stage-vendor-select:disabled {
+    cursor: not-allowed;
+    opacity: .65;
+}
+
+#data-view-vue .nmtg-stage-auto-value {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 10px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #f1f5f9;
+    color: #334155;
+}
+
+#data-view-vue .nmtg-stage-auto-value strong {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+#data-view-vue .nmtg-stage-auto-value small {
+    font-size: 11px;
+    color: #64748b;
+}
+
+#data-view-vue .nmtg-stage-expected {
+    margin-top: 10px;
+    border-color: #bbf7d0;
+    background: #f0fdf4;
+    color: #166534;
+}
+
+#data-view-vue .nmtg-stage-sub-error {
+    color: #b91c1c;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+#data-view-vue .nmtg-stage-vendor-retry {
+    padding: 7px 10px;
+    border: 1px solid #94a3b8;
+    border-radius: 5px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-vendor-select,
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-vendor-search,
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-auto-value {
+    background: #202a37 !important;
+    color: #e2e8f0 !important;
+    border-color: #475569 !important;
+    color-scheme: dark;
+}
+
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-auto-value small {
+    color: #aebdcd;
+}
+
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-expected {
+    background: #16352c !important;
+    color: #86efac !important;
+    border-color: #26634c !important;
+}
+
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-sub-error {
+    color: #fca5a5;
+}
+
+/* NMTG_DATAVIEW_SUBCONTRACT_CUTSIZE_V1_END */
+
+
+
+/* NMTG_DATAVIEW_VENDOR_SELECT_V2 */
+
+#data-view-vue .nmtg-stage-prime-select {
+    width: 100%;
+    min-width: 0;
+    min-height: 38px;
+    border-radius: 6px;
+    font-family: "IBM Plex Sans", sans-serif;
+    font-size: 13px;
+}
+
+#data-view-vue .nmtg-stage-prime-select
+.p-select-label {
+    font-size: 13px;
+    padding: 9px 11px;
+}
+
+.nmtg-stage-prime-panel {
+    font-family: "IBM Plex Sans", sans-serif !important;
+    font-size: 13px !important;
+    max-width: calc(100vw - 24px);
+}
+
+.nmtg-stage-prime-panel .p-select-option {
+    font-size: 13px !important;
+    padding: 9px 12px !important;
+    white-space: normal;
+}
+
+.nmtg-stage-prime-panel .p-select-header {
+    padding: 8px !important;
+}
+
+.nmtg-stage-prime-panel .p-select-filter {
+    width: 100%;
+    min-height: 34px;
+    font-family: "IBM Plex Sans", sans-serif !important;
+    font-size: 13px !important;
+}
+
+.nmtg-stage-prime-panel .p-select-list-container {
+    overscroll-behavior: contain;
+}
+
+@media (max-width: 768px) {
+    .nmtg-stage-prime-panel .p-select-filter {
+        font-size: 16px !important;
+    }
+}
+
+/* NMTG_DATAVIEW_VENDOR_SELECT_V2_END */
+
+
+
+/* NMTG_STAGE_VENDOR_INLINE_V3 */
+
+#data-view-vue .nmtg-stage-picker {
+    width: 100%;
+    min-width: 0;
+    position: relative;
+    font-family: "IBM Plex Sans", sans-serif;
+}
+
+#data-view-vue .nmtg-stage-picker-trigger {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100% !important;
+    min-height: 38px;
+    padding: 9px 11px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #fff;
+    color: #334155;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+#data-view-vue .nmtg-stage-picker-trigger:disabled {
+    opacity: .6;
+    cursor: not-allowed;
+}
+
+#data-view-vue .nmtg-picker-placeholder {
+    color: #64748b;
+}
+
+#data-view-vue .nmtg-stage-picker-panel {
+    position: relative;
+    display: block;
+    margin-top: 5px;
+    padding: 7px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 4px 14px rgba(15,23,42,.10);
+}
+
+#data-view-vue .nmtg-stage-picker-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 9px;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    color: #64748b;
+}
+
+#data-view-vue .nmtg-stage-picker-search input {
+    width: 100% !important;
+    min-width: 0;
+    height: 34px;
+    padding: 5px 0 !important;
+    border: 0 !important;
+    outline: 0;
+    box-shadow: none !important;
+    background: transparent !important;
+    color: inherit;
+    font: inherit;
+}
+
+#data-view-vue .nmtg-stage-picker-options {
+    max-height: 220px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin-top: 6px;
+}
+
+#data-view-vue .nmtg-stage-picker-option {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100% !important;
+    padding: 9px 10px;
+    border: 0 !important;
+    border-radius: 4px;
+    background: transparent;
+    color: #334155;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+}
+
+#data-view-vue .nmtg-stage-picker-option:hover,
+#data-view-vue .nmtg-stage-picker-option:focus-visible {
+    background: #eff6ff;
+    color: #0369a1;
+}
+
+#data-view-vue .nmtg-stage-picker-option.selected {
+    background: #dbeafe;
+    color: #075985;
+}
+
+#data-view-vue .nmtg-stage-picker-empty {
+    padding: 12px;
+    color: #64748b;
+}
+
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-picker-trigger,
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-picker-panel {
+    background: #202a37 !important;
+    border-color: #475569 !important;
+    color: #e2e8f0 !important;
+}
+
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-picker-search {
+    border-color: #475569;
+    color: #cbd5e1;
+}
+
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-picker-option {
+    color: #e2e8f0;
+}
+
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-picker-option:hover,
+html.jms-dark-theme #data-view-vue
+.nmtg-stage-picker-option.selected {
+    background: #233f61;
+    color: #bfdbfe;
+}
+
+@media (max-width: 768px) {
+    #data-view-vue .nmtg-stage-picker-search input {
+        font-size: 16px !important;
+    }
+}
+
+/* NMTG_STAGE_VENDOR_INLINE_V3_END */
+
+
+
+/* NMTG_EDIT_VENDOR_FULL_WIDTH_V2 */
+
+#data-view-vue div:has(> .nmtg-edit-vendor-picker) {
+    grid-column: 1 / -1 !important;
+    flex-basis: 100%;
+    width: 100% !important;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+#data-view-vue div:has(> .nmtg-edit-vendor-picker)
+> span:first-child {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+#data-view-vue .nmtg-edit-vendor-picker {
+    display: block;
+    width: 100% !important;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+
+
+#data-view-vue .nmtg-edit-vendor-picker
+.nmtg-stage-picker-trigger {
+    width: 100% !important;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 38px;
+    box-sizing: border-box;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+}
+
+#data-view-vue .nmtg-edit-vendor-picker
+.nmtg-stage-picker-trigger > span {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+    text-transform: none;
+}
+
+#data-view-vue .nmtg-edit-vendor-picker
+.nmtg-stage-picker-panel {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 7px;
+    overflow-x: hidden;
+    margin-top: 5px;
+}
+
+#data-view-vue .nmtg-edit-vendor-picker
+.nmtg-stage-picker-search {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+}
+
+#data-view-vue .nmtg-edit-vendor-picker
+.nmtg-stage-picker-search input {
+    flex: 1;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: 34px;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+#data-view-vue .nmtg-edit-vendor-picker
+.nmtg-stage-picker-search input::placeholder {
+    font-weight: 400;
+    opacity: .8;
+}
+
+#data-view-vue .nmtg-edit-vendor-picker
+.nmtg-stage-picker-options {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    max-height: 220px;
+    overflow-x: hidden !important;
+    overflow-y: auto;
+    box-sizing: border-box;
+}
+
+#data-view-vue .nmtg-edit-vendor-picker
+.nmtg-stage-picker-option {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100%;
+    padding: 9px 10px;
+    box-sizing: border-box;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+    white-space: normal !important;
+}
+
+#data-view-vue .nmtg-edit-vendor-picker
+.nmtg-stage-picker-option > span {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-transform: none;
+}
+
+@media (max-width: 768px) {
+    #data-view-vue .nmtg-edit-vendor-picker
+    .nmtg-stage-picker-search input {
+        font-size: 16px !important;
+    }
+}
+
+/* NMTG_EDIT_VENDOR_FULL_WIDTH_V2_END */
+

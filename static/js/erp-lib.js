@@ -12,6 +12,44 @@
     return Array.prototype.slice.call((root || document).querySelectorAll(sel));
   };
 
+  const savingRecords = new Set();
+  const unresolvedRecords = new Set();
+
+  // A missing response can follow a committed save. Only GETs are used to
+  // reconcile it. Never send the original write a second time.
+  ERP.saveRequest = async function (url, options, { key, reconcile } = {}) {
+    if (key && savingRecords.has(key)) throw new Error("This record is already saving.");
+    if (key && unresolvedRecords.has(key)) {
+      throw new Error("The previous save could not be confirmed. Reload and verify the saved record before trying again.");
+    }
+    if (key) savingRecords.add(key);
+    try {
+      let response, data;
+      try {
+        response = await fetch(url, options);
+        data = await response.json();
+      } catch (_) {
+        // Fall through to readback for a missing or unusable response.
+      }
+      if (response && response.status < 500 && typeof data?.success === "boolean") {
+        if (response.ok && data.success) return data;
+        throw new Error(data.error || "The server rejected the save.");
+      }
+      try {
+        const saved = await reconcile?.();
+        if (saved?.success === true) return saved;
+      } catch (_) {
+        // An interrupted read also leaves the original outcome unknown.
+      }
+      if (key) unresolvedRecords.add(key);
+      const error = new Error("Save outcome unknown. Reload and verify the saved record before trying again.");
+      error.outcomeUnknown = true;
+      throw error;
+    } finally {
+      if (key) savingRecords.delete(key);
+    }
+  };
+
   ERP.fmt = function (n, decimals) {
     if (n === null || n === undefined || n === "") return "\u2013";
     var num = Number(n);
@@ -152,6 +190,93 @@
     hide: function (target) {
       var el = typeof target === "string" ? document.getElementById(target) : target;
       if (el) el.innerHTML = "";
+    }
+  };
+
+  /* NMTG_OFFLINE_EXPORT_V1
+     SheetJS is served locally by base.html. PDF uses the browser's native
+     print-to-PDF flow, so both formats remain available without internet. */
+  function exportName(value, fallback, extension) {
+    var name = String(value || fallback || "export")
+      .replace(/[\\/:*?"<>|]+/g, "-").trim();
+    if (!name) name = fallback || "export";
+    return name.toLowerCase().endsWith(extension) ? name : name + extension;
+  }
+
+  function safeExcelValue(value) {
+    if (typeof value !== "string") return value;
+    return /^[=+\-@]/.test(value) ? "'" + value : value;
+  }
+
+  ERP.export = {
+    excel: function (options) {
+      options = options || {};
+      var XLSX = window.XLSX;
+      if (!XLSX || XLSX.version !== "0.20.3" || !XLSX.utils) {
+        throw new Error("Local SheetJS 0.20.3 is unavailable.");
+      }
+      var headers = Array.isArray(options.headers) ? options.headers : [];
+      var rows = Array.isArray(options.rows) ? options.rows : [];
+      var aoa = [headers].concat(rows).map(function (row) {
+        return row.map(safeExcelValue);
+      });
+      var sheet = XLSX.utils.aoa_to_sheet(aoa);
+      if (Array.isArray(options.widths)) {
+        sheet["!cols"] = options.widths.map(function (width) {
+          return { wch: Math.max(8, Math.min(80, Number(width) || 12)) };
+        });
+      }
+      if (headers.length) {
+        sheet["!autofilter"] = {
+          ref: XLSX.utils.encode_range({
+            s: { r: 0, c: 0 },
+            e: { r: rows.length, c: headers.length - 1 }
+          })
+        };
+      }
+      var book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(
+        book,
+        sheet,
+        String(options.sheetName || "Export").slice(0, 31)
+      );
+      XLSX.writeFile(
+        book,
+        exportName(options.filename, "export", ".xlsx"),
+        { compression: true }
+      );
+      return rows.length;
+    },
+
+    pdf: function (options) {
+      options = options || {};
+      var headers = Array.isArray(options.headers) ? options.headers : [];
+      var rows = Array.isArray(options.rows) ? options.rows : [];
+      var popup = window.open("", "_blank");
+      if (!popup) {
+        throw new Error("Allow pop-ups to open the offline PDF print view.");
+      }
+      popup.opener = null;
+      var title = ERP.esc(options.title || "JMS Export");
+      var head = headers.map(function (value) {
+        return "<th>" + ERP.esc(value) + "</th>";
+      }).join("");
+      var body = rows.map(function (row) {
+        return "<tr>" + row.map(function (value) {
+          return "<td>" + ERP.esc(value == null ? "" : value) + "</td>";
+        }).join("") + "</tr>";
+      }).join("");
+      popup.document.open();
+      popup.document.write(
+        "<!doctype html><html><head><meta charset='utf-8'><title>" + title +
+        "</title><style>@page{size:landscape;margin:10mm}body{font:11px 'IBM Plex Sans',Arial,sans-serif;color:#1f2937}h1{font-size:16px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #94a3b8;padding:4px 6px;text-align:left;vertical-align:top}th{background:#1e3a5f;color:#fff;position:sticky;top:0}@media print{button{display:none}}</style></head><body><button onclick='window.print()'>Print / Save as PDF</button><h1>" +
+        title + "</h1><table><thead><tr>" + head + "</tr></thead><tbody>" +
+        body + "</tbody></table><script>document.title=" +
+        JSON.stringify(exportName(options.filename, "export", ".pdf")) +
+        ";<\/script></body></html>"
+      );
+      popup.document.close();
+      return rows.length;
     }
   };
 

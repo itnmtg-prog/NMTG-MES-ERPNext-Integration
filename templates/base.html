@@ -7,12 +7,54 @@ Demo 2 ============================================================ #}
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{% block title %}JMS{% endblock %}</title>
     {% block favicon %}
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="{{ url_for('static', filename='img/nmtg_logo_color_back.svg') }}"
-    />
-    {% endblock %}
+<link id="jms-page-favicon" rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/nmtg_logo_color_back.svg') }}" />
+<script>
+(function () {
+  'use strict';
+  const pageIcons = {"page1":"/static/icons/jms_page1.svg","page2":"/static/icons/jms_page2.svg","page3":"/static/icons/jms_page3.svg","page4":"/static/icons/jms_page4.svg","page5":"/static/icons/jms_page5.svg","cnc_intake":"/static/icons/jms_cnc_intake.svg","cutting_plan":"/static/icons/cutting_plan_favicon.svg","department_planning":"/static/icons/jms_department_planning.svg","subcontracting_planning":"/static/icons/jms_subcontracting_planning.svg","raw_material_shortage":"/static/icons/jms_raw_material_shortage.svg","oee_dashboard":"/static/icons/jms_oee_dashboard.svg","oee_machine_summary":"/static/icons/jms_oee_machine_summary.svg","oee_loss_settlement":"/static/icons/jms_oee_loss_settlement.svg","attendance":"/static/icons/jms_attendance.svg","attendance_dashboard":"/static/icons/jms_attendance_dashboard.svg","dispatch_tracker":"/static/icons/jms_dispatch_tracker.svg","dispatch_planning":"/static/icons/jms_dispatch_planning.svg","user_management":"/static/icons/jms_user_management.svg","login_activity":"/static/icons/jms_login_activity.svg","admin_dashboard":"/static/icons/jms_admin_dashboard.svg","supervisor_dashboard":"/static/icons/jms_supervisor_dashboard.svg","operator_dashboard":"/static/icons/jms_operator_dashboard.svg","bom_summary":"/static/icons/jms_bom_summary.svg","oee_tool_list":"/static/icons/jms_oee_tool_list.svg","jc_review":"/static/icons/jms_jc_review.svg","page_rights":"/static/icons/jms_page_rights.svg","advance_so_allocation":"/static/icons/jms_advance_so_allocation.svg"};
+  const activeKey = {{ active_page | default('', true) | tojson }};
+  const title = (document.title || '').toLowerCase();
+  const path = window.location.pathname.toLowerCase();
+
+  // For templates lacking active_page, use their browser title or route.
+  const titleRules = [
+    [/attendance dashboard/, 'attendance_dashboard'],
+    [/attendance/, 'attendance'],
+    [/advance.*so allocation/, 'advance_so_allocation'],
+    [/what to plan|cnc intake/, 'cnc_intake'],
+    [/cutting plan/, 'cutting_plan'],
+    [/department planning/, 'department_planning'],
+    [/subcontracting/, 'subcontracting_planning'],
+    [/raw material/, 'raw_material_shortage'],
+    [/dispatch planning/, 'dispatch_planning'],
+    [/dispatch tracker/, 'dispatch_tracker'],
+    [/oee loss|loss settlement/, 'oee_loss_settlement'],
+    [/oee dashboard/, 'oee_dashboard'],
+    [/oee summary|machine oee/, 'oee_machine_summary'],
+    [/tool list/, 'oee_tool_list'],
+    [/process master/, 'page2'],
+    [/traceability/, 'page3'],
+    [/analytics/, 'page4'],
+    [/data view/, 'page5'],
+    [/bom summary/, 'bom_summary'],
+    [/job card|\bppc\b/, 'page1'],
+    [/user management/, 'user_management'],
+    [/login activity/, 'login_activity'],
+    [/admin dashboard/, 'admin_dashboard'],
+    [/supervisor dashboard/, 'supervisor_dashboard'],
+    [/operator dashboard/, 'operator_dashboard'],
+    [/page rights/, 'page_rights'],
+    [/upload review/, 'jc_review']
+  ];
+  const match = titleRules.find(([pattern]) => pattern.test(title));
+  let page = pageIcons[activeKey] ? activeKey : (match ? match[1] : '');
+  if (!page && /\/attendance-dashboard(?:\/|$)/.test(path)) page = 'attendance_dashboard';
+  if (!page && /\/attendance(?:\/|$)/.test(path)) page = 'attendance';
+  const favicon = document.getElementById('jms-page-favicon');
+  if (favicon && pageIcons[page]) favicon.href = pageIcons[page];
+})();
+</script>
+{% endblock %}
     <link
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
@@ -186,6 +228,7 @@ Demo 2 ============================================================ #}
 }
 </style>
     <script src="{{ url_for('static', filename='js/base.js') }}?v={{ version }}"></script>
+    <script src="{{ url_for('static', filename='vendor/sheetjs/0.20.3/xlsx.full.min.js') }}?v=0.20.3"></script>
     <script src="{{ url_for('static', filename='js/erp-lib.js') }}?v={{ version }}"></script>
     <script src="{{ url_for('static', filename='js/sidebar_erp.js') }}?v={{ version }}"></script>
 </head>
@@ -199,8 +242,8 @@ Demo 2 ============================================================ #}
       aria-label="Toggle sidebar"
       onclick="toggleSidebarMobile()"
     >
-      ÃƒÆ’Ã‚Â¢Ãƒâ€¹Ã…â€œÃƒâ€šÃ‚Â°
-    </button>
+<span aria-hidden="true">&#9776;</span>
+</button>
 
     <aside id="main-sidebar" class="main-sidebar">
       <div class="sidebar-top erp-sidebar-top">
@@ -342,7 +385,8 @@ Demo 2 ============================================================ #}
 
   <a
     href="{{ url_for('pages.welcome') }}"
-    class="sidebar-link {{ 'active' if request.path == '/welcome' else '' }}"
+    class="sidebar-link {{ 'active' if request.endpoint == 'pages.welcome' else '' }}"
+    {% if request.endpoint == 'pages.welcome' %}aria-current="page"{% endif %}
     title="Home"
   >
     <span class="sidebar-icon">
@@ -352,284 +396,74 @@ Demo 2 ============================================================ #}
     <span class="sidebar-text">Home</span>
   </a>
 
-{% if False %}{# NMTG_SIDEBAR_LEGACY_OFF_V1 #}
-        {% if session.get("role") in ["admin", "plant_head"] or is_gaurang_special %}
-        <a
-        is_gaurang_special %}
-        <a
-        %}
-        <a
-          href="{{ url_for('pages.index') }}"
-          class="sidebar-link {{ 'active' if active_page == 'page1' else '' }}"
-        >
-          <span class="sidebar-icon">
-  <i class="fa fa-clipboard" aria-hidden="true"></i>
-</span>
-<span class="sidebar-text">PPC</span>
-        </a>
-        {% endif %}
-
-        {% if session.get("role") in ["admin", "plant_head"] or is_gaurang_special %}
-        <a
-          href="{{ url_for('pages.cutting_plan') }}"
-          class="sidebar-link {{ 'active' if active_page == 'cutting_plan' else '' }}"
-        >
-          <span class="sidebar-icon">
-  <i class="fa fa-scissors" aria-hidden="true"></i>
-</span>
-<span class="sidebar-text">Cutting Plan</span>
-        </a>
-        {% endif %}
-
-        <!-- NMTG_DEPARTMENT_PLANNING_SCREEN_PRINT_V1 -->
-<a href="/department-planning"
-   class="sidebar-link {{ 'active' if active_page == 'department_planning' else '' }}"
-   title="Department Planning">
-  <span class="sidebar-icon">
-    <i class="fa fa-calendar-check-o" aria-hidden="true"></i>
-  </span>
-  <span class="sidebar-text">Department Planning</span>
-</a>
-
-<!-- NMTG_DISPATCH_SIDEBAR_UX_V1 -->
-<!-- NMTG_DISPATCH_TWO_SIDEBAR_LINKS_V1 -->
-<a
-    href="/dispatch-planning/records"
-    class="sidebar-link {{ 'active' if request.path in ['/dispatch-planning', '/dispatch-planning/records'] else '' }}"
-    title="Dispatch Planning - All Records"
->
-    <span class="sidebar-icon">
-        <i class="fa fa-truck" aria-hidden="true"></i>
-    </span>
-    <span class="sidebar-text">Dispatch Planning</span>
-</a>
-<a
-    href="/dispatch-planning/traceability"
-    class="sidebar-link {{ 'active' if request.path == '/dispatch-planning/traceability' else '' }}"
-    title="FG Department Traceability"
->
-    <span class="sidebar-icon">
-        <i class="fa fa-sitemap" aria-hidden="true"></i>
-    </span>
-    <span class="sidebar-text">Dispatch Traceability</span>
-</a>
-        <!-- SUBCONTRACTING_PLANNING_SIDEBAR_V1 -->
-        {% if session.get("role") in ["admin", "plant_head"] or is_gaurang_special %}
-        <a href="{{ url_for('subcontracting_planning.index') }}"
-           class="sidebar-link {{ 'active' if active_page == 'subcontracting_planning' else '' }}">
-          <span class="sidebar-icon"><i class="fa fa-industry" aria-hidden="true"></i></span>
-          <span class="sidebar-text">Subcontracting Planning</span>
-        </a>
-        {% endif %}
-
-        <!-- RAW_MATERIAL_SHORTAGE_SIDEBAR_V1 -->
-        {% if session.get("role") in ["admin", "plant_head"] or is_gaurang_special %}
-        <a
-          href="{{ url_for('raw_material_shortage.index') }}"
-          class="sidebar-link {{ 'active' if active_page == 'raw_material_shortage' else '' }}"
-        >
-          <span class="sidebar-icon">
-            <i class="fa fa-cubes" aria-hidden="true"></i>
-          </span>
-          <span class="sidebar-text">Raw Material Shortage</span>
-        </a>
-        {% endif %}
-
-        {% if session.get("role") in ["admin", "plant_head"] or is_gaurang_special
-        %}
-        <a
-          href="{{ url_for('pages.page2') }}"
-          class="sidebar-link {{ 'active' if active_page == 'page2' else '' }}"
-        >
-          <span class="sidebar-icon">
-  <i class="fa fa-cogs" aria-hidden="true"></i>
-</span>
-<span class="sidebar-text">Process Master</span>
-        </a>
-        {% endif %} {% if session.get("role") in ["admin", "plant_head", "supervisor",
-        "operator"] or is_gaurang_special %}
-        <a
-          href="{{ url_for('pages.page3') }}"
-          class="sidebar-link {{ 'active' if active_page == 'page3' else '' }}"
-        >
-          <span class="sidebar-icon">
-  <i class="fa fa-search" aria-hidden="true"></i>
-</span>
-<span class="sidebar-text">Traceability</span>
-        </a>
-
-        {% if oee_sidebar_access or session.get("role") == "plant_head" %}
-
-                {% if session.get("role") in ["admin", "plant_head", "supervisor"] %}
-        
-          <a
-          id="sidebar-oee-dashboard-link"
-          href="{{ url_for('oee_dashboard.oee_dashboard_page') }}"
-          class="sidebar-link {{ 'active' if active_page == 'oee_dashboard' else '' }}"
-        >
-          <span class="sidebar-icon">
-            <i class="fa fa-line-chart" aria-hidden="true"></i>
-          </span>
-          <span class="sidebar-text">OEE Dashboard</span>
-        </a>
-        {% endif %}
-
-                {% if session.get("role") in ["admin", "plant_head", "supervisor", "operator"] %}
-        
-          
-          <a id="sidebar-oee-summary-link"
-          href="{{ url_for('oee_machine_summary.oee_machine_summary_page') }}"
-          class="sidebar-link {{ 'active' if active_page == 'oee_machine_summary' else '' }}"
-        >
-          <span class="sidebar-icon">
-            <i class="fa fa-bar-chart" aria-hidden="true"></i>
-          </span>
-          <span class="sidebar-text">OEE Summary</span>
-        </a>
-        {% endif %}
-
-        {% if session.get("user_id")|string == "40" or session.get("role") == "admin" %}
-        <a
-          href="/oee-loss-settlement"
-          class="sidebar-link {{ "active" if active_page == "oee_loss_settlement" else "" }}"
-        >
-          <span class="sidebar-icon">
-            <i class="fa fa-balance-scale" aria-hidden="true"></i>
-          </span>
-          <span class="sidebar-text">Loss Settlement</span>
-        </a>
-        {% endif %}
-
-        {% endif %}
-        {% endif %}
-
-        <!-- OEE_TOOL_UID_REGISTER_SIDEBAR_V124 -->
-        {% if session.get("role") in ["admin", "plant_head", "supervisor"] %}
-        {% if can_tool_uid %}
-          <a
-          href="/oee-tool-list"
-          class="sidebar-link {{ 'active' if request.path == '/oee-tool-list' else '' }}"
-        >
-          <span class="sidebar-icon">
-            <i class="fa fa-list-alt" aria-hidden="true"></i>
-          </span>
-          <span class="sidebar-text">Tool List</span>
-        </a>{% endif %}
-        {% endif %}
-
-        {% if session.get("role") in ["admin", "plant_head", "supervisor"] or
-        is_gaurang_special %}
-        <a
-          href="{{ url_for('pages.page4') }}"
-          class="sidebar-link {{ 'active' if active_page == 'page4' else '' }}"
-        >
-          <span class="sidebar-icon">
-  <i class="fa fa-bar-chart" aria-hidden="true"></i>
-</span>
-<span class="sidebar-text">Analytics</span>
-        </a>
-        {% endif %} {% if session.get("role") in ["admin", "plant_head", "supervisor"] or
-        is_gaurang_special %}
-        <a
-          href="{{ url_for('pages.page5') }}"
-          class="sidebar-link {{ 'active' if active_page == 'page5' else '' }}"
-        >
-          <span class="sidebar-icon">
-  <i class="fa fa-table" aria-hidden="true"></i>
-</span>
-<span class="sidebar-text">Data View</span>
-        </a>
-        {% endif %}
-        {% if session.get("role") in ["admin", "plant_head"] or
-        session.get("username")|lower == "hema" %}
-        <a
-          href="{{ url_for('pages.dispatch_tracker') }}"
-          class="sidebar-link {{ 'active' if active_page == 'dispatch_tracker' else '' }}"
-        >
-          <span class="sidebar-icon">
-  <i class="fa fa-truck" aria-hidden="true"></i>
-</span>
-<span class="sidebar-text">Dispatch Tracker</span>
-        </a>
-        {% endif %} {% if session.get("role") == "admin" and not
-        is_gaurang_special %}
-        <a
-          href="{{ url_for('pages.user_management') }}"
-          class="sidebar-link {{ 'active' if active_page == 'user_management' else '' }}"
-        >
-          <span class="sidebar-icon">
-  <i class="fa fa-users" aria-hidden="true"></i>
-</span>
-<span class="sidebar-text">User Management</span>
-        </a>
-
-        <!-- LOGIN_ACTIVITY_SIDEBAR_V1 -->
-        <a
-          href="{{ url_for('pages.login_activity') }}"
-          class="sidebar-link {{ 'active' if active_page == 'login_activity' else '' }}"
-        >
-          <span class="sidebar-icon">
-            <i
-              class="fa fa-history"
-              aria-hidden="true"
-            ></i>
-          </span>
-
-          <span class="sidebar-text">
-            Login Activity
-          </span>
-        </a>
-        </a>
-{% endif %}{% endif %}{# /NMTG_SIDEBAR_LEGACY_OFF_V1 #}
-
-{# NMTG_SIDEBAR_GROUPS_V1 #}
-{% set nmtg_group_icons = {
-  'Planning': 'fa-calendar-check-o',
-  'Dispatch': 'fa-truck',
-  'Production': 'fa-cogs',
-  'OEE': 'fa-line-chart',
-  'Reports': 'fa-bar-chart',
-  'Setup': 'fa-cog'
-} %}
-{% set nmtg_skip = [] %}
-{% if not (oee_sidebar_access or session.get("role") == "plant_head") %}
-  {% set _ = nmtg_skip.extend(['oee_dashboard','oee_summary','oee_loss_settlement']) %}
-{% endif %}
-{% if not can_tool_uid %}
-  {% set _ = nmtg_skip.append('oee_tool_list') %}
+{# The catalog supplies authorized rows. These keys control sidebar placement only. #}
+{% set sidebar_groups = [
+  ('Reports', 'fa-bar-chart', ['page5', 'page4']),
+  ('Production Planning', 'fa-cogs', ['page1', 'page2', 'cnc_intake', 'cutting_plan']),
+  ('Materials & Subcontracting', 'fa-cubes', ['raw_material_shortage', 'subcontracting_planning']),
+  ('Traceability & Dispatch', 'fa-truck', ['page3', 'dispatch_planning', 'dispatch_traceability', 'dispatch_tracker']),
+  ('OEE & Tooling', 'fa-line-chart', ['oee_entry', 'oee_dashboard', 'oee_summary', 'tool_list']),
+  ('Workforce', 'fa-calendar-check-o', ['attendance', 'attendance_dashboard']),
+  ('Administration', 'fa-cog', ['user_management', 'page_rights', 'login_activity'])
+] %}
+{% set links = {} %}
+{% set role = session.get('role') %}
+{% set current_key = active_page|default('') %}
+{% if request.endpoint == 'dispatch_planning.page' %}
+  {# The two views share a Flask endpoint and active_page. Vue selects the view by path. #}
+  {% set current_key = 'dispatch_planning' if request.path == '/dispatch-planning/records' else 'dispatch_traceability' %}
+{% elif current_key == 'oee_machine_summary' %}
+  {% set current_key = 'oee_summary' %}
 {% endif %}
 
-{% for grp in nmtg_page_groups %}
-  {% set vis = namespace(n=0, active=false) %}
-  {% for pg in grp.pages %}
-    {% if pg.page_key not in nmtg_skip %}
-      {% set vis.n = vis.n + 1 %}
-      {% if (pg.active_key and active_page == pg.active_key) or (request.path in pg.active_paths) %}
-        {% set vis.active = true %}
-      {% endif %}
-    {% endif %}
+{% for pg in nmtg_pages %}
+  {% if (pg.page_key not in ['oee_dashboard', 'oee_summary'] or oee_sidebar_access or role == 'plant_head')
+        and (pg.page_key != 'tool_list' or can_tool_uid) %}
+    {% set href = request.script_root ~ '/dispatch-planning/traceability' if pg.page_key == 'dispatch_traceability' else pg.url %}
+    {% set active = pg.page_key == current_key or (pg.active_key and pg.active_key == current_key) or request.path in pg.active_paths %}
+    {% set _ = links.update({pg.page_key: dict(key=pg.page_key, label=pg.label, url=href, icon=pg.icon, active=active)}) %}
+  {% endif %}
+{% endfor %}
+
+{% if 'page1' in links and role in ['admin', 'supervisor', 'plant_head'] %}
+  {% set _ = links.update(cnc_intake=dict(key='cnc_intake', label='CNC / VMC Planning', url=url_for('cnc_intake.planning_page'),
+       icon='fa-cogs', active=request.endpoint == 'cnc_intake.planning_page')) %}
+{% endif %}
+{% if (role or '')|lower == 'admin' %}
+  {% set _ = links.update(oee_entry=dict(key='oee_entry', label='OEE Entry', url=url_for('quality_check.machine_oee_operator_page_v1'),
+       icon='fa-cogs', active=request.endpoint in ['quality_check.machine_oee_operator_page_v1', 'quality_check.machine_oee_operator_vue_page_v1'])) %}
+{% endif %}
+{# pages.login_activity requires user_management and excludes the special identities in permission_utils. #}
+{% if 'user_management' in links and role == 'admin' and session.get('user_id')|string|trim not in ['5', '33']
+      and session.get('username', '')|trim|lower != 'gaurang' %}
+  {% set _ = links.update(login_activity=dict(key='login_activity', label='Login Activity', url=url_for('pages.login_activity'),
+       icon='fa-history', active=request.endpoint == 'pages.login_activity')) %}
+{% endif %}
+
+{% for name, icon, keys in sidebar_groups %}
+  {% set visible = [] %}
+  {% for key in keys if key in links %}
+    {% set _ = visible.append(links[key]) %}
   {% endfor %}
-  {% if vis.n %}
-  <div class="nmtg-sb-group{{ ' is-open has-active' if vis.active else '' }}" data-group="{{ grp.group }}">
-    <button type="button" class="nmtg-sb-head" data-group="{{ grp.group }}">
-      <span class="sidebar-icon"><i class="fa {{ nmtg_group_icons.get(grp.group, 'fa-folder-o') }}" aria-hidden="true"></i></span>
-      <span class="sidebar-text">{{ grp.group }}</span>
-      <i class="fa fa-angle-down nmtg-sb-chev" aria-hidden="true"></i>
-    </button>
-    <div class="nmtg-sb-items">
-      {% for pg in grp.pages %}
-        {% if pg.page_key not in nmtg_skip %}
-        <a href="{{ pg.url }}"
-           class="sidebar-link {{ 'active' if (pg.active_key and active_page == pg.active_key) or (request.path in pg.active_paths) else '' }}"
-           title="{{ pg.label }}"
-           data-page-key="{{ pg.page_key }}">
-          <span class="sidebar-icon"><i class="fa {{ pg.icon }}" aria-hidden="true"></i></span>
-          <span class="sidebar-text">{{ pg.label }}</span>
-        </a>
-        {% endif %}
-      {% endfor %}
+  {% if visible %}
+    {% set expanded = visible|selectattr('active')|list|length > 0 %}
+    <div class="nmtg-sb-group{{ ' is-open has-active' if expanded else '' }}" data-group="{{ name }}">
+      <button type="button" class="nmtg-sb-head" title="{{ name }}" aria-label="{{ name }}"
+              aria-controls="sidebar-group-{{ loop.index }}" aria-expanded="{{ 'true' if expanded else 'false' }}">
+        <span class="sidebar-icon"><i class="fa {{ icon }}" aria-hidden="true"></i></span>
+        <span class="sidebar-text">{{ name }}</span>
+        <i class="fa fa-angle-down nmtg-sb-chev" aria-hidden="true"></i>
+      </button>
+      <div class="nmtg-sb-items" id="sidebar-group-{{ loop.index }}">
+        {% for link in visible %}
+          <a href="{{ link.url }}" class="sidebar-link{{ ' active' if link.active else '' }}"
+             data-page-key="{{ link.key }}" title="{{ link.label }}"{% if link.active %} aria-current="page"{% endif %}>
+            <span class="sidebar-icon"><i class="fa {{ link.icon }}" aria-hidden="true"></i></span>
+            <span class="sidebar-text">{{ link.label }}</span>
+          </a>
+        {% endfor %}
+      </div>
     </div>
-  </div>
   {% endif %}
 {% endfor %}
 
@@ -663,39 +497,111 @@ html.sidebar-collapsed-preload .nmtg-sb-head .sidebar-text{display:none;}
 body.sidebar-collapsed .nmtg-sb-group.has-active > .nmtg-sb-head,
 html.sidebar-collapsed-preload .nmtg-sb-group.has-active > .nmtg-sb-head{
  background:rgba(30,58,95,.12);box-shadow:inset 3px 0 0 #1e3a5f;}
-/* NMTG_SIDEBAR_FLYOUT_V1 */
-body.sidebar-collapsed .nmtg-sb-group{position:relative;}
-body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items{display:block !important;
- position:absolute;left:100%;top:0;min-width:215px;margin:0 0 0 6px;padding:6px;
- background:#fff;border:1px solid #e5e7eb;border-left:1px solid #e5e7eb;border-radius:6px;
- box-shadow:0 10px 26px rgba(15,42,77,.16);z-index:1200;}
-body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-text{display:inline !important;}
-body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-icon{display:inline-flex !important;}
-body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-link{padding:7px 10px;
- display:flex;align-items:center;gap:9px;white-space:nowrap;}
-body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-link.active::before{left:2px;}
+/* The fixed flyout crosses the scrolling rail without being clipped by it. */
+body.sidebar-collapsed .nmtg-sb-group.show-flyout > .nmtg-sb-items {
+  display:block !important; position:fixed; z-index:1200;
+  left:var(--flyout-left); top:var(--flyout-top);
+  width:max-content; min-width:215px; max-height:calc(100vh - 8px); overflow-y:auto;
+  margin:0; padding:6px; background:var(--theme-surface, #fff);
+  border:1px solid var(--theme-border, #e5e7eb); border-radius:6px;
+  box-shadow:0 10px 26px rgba(15,42,77,.16);
+}
+body.sidebar-collapsed .show-flyout > .nmtg-sb-items .sidebar-text{display:inline !important;}
+body.sidebar-collapsed .show-flyout > .nmtg-sb-items .sidebar-icon{display:inline-flex !important;}
+body.sidebar-collapsed .show-flyout > .nmtg-sb-items .sidebar-link{
+  width:100% !important;justify-content:flex-start;padding:7px 10px !important;white-space:nowrap;
+}
+body.sidebar-collapsed .show-flyout > .nmtg-sb-items .sidebar-link.active::before{left:2px;}
+html.jms-dark-theme .nmtg-sb-group .nmtg-sb-head{color:var(--theme-text);}
+html.jms-dark-theme .nmtg-sb-head:hover,
+html.jms-dark-theme .nmtg-sb-group.has-active > .nmtg-sb-head{background:var(--theme-surface-3);}
 </style>
 <script>
-(function(){
-  var KEY='jms_sidebar_groups';
-  function state(){try{return JSON.parse(localStorage.getItem(KEY))||{};}catch(e){return {};}}
-  function save(s){try{localStorage.setItem(KEY,JSON.stringify(s));}catch(e){}}
-  document.addEventListener('DOMContentLoaded',function(){
-    var s=state();
-    document.querySelectorAll('.nmtg-sb-group').forEach(function(g){
-      var name=g.getAttribute('data-group');
-      if(s[name]===true){g.classList.add('is-open');}
-      else if(s[name]===false && !g.querySelector('.sidebar-link.active')){g.classList.remove('is-open');}
+document.addEventListener('DOMContentLoaded', function () {
+  const groups = Array.from(document.querySelectorAll('.nmtg-sb-group'));
+  if (!groups.length) return;
+  const storageKey = 'jms_sidebar_groups';
+  const compact = () => document.body.classList.contains('sidebar-collapsed');
+  const header = group => group.querySelector('.nmtg-sb-head');
+  let flyout = null;
+
+  function preferences() {
+    try { return JSON.parse(localStorage.getItem(storageKey)) || {}; }
+    catch { return {}; }
+  }
+
+  function syncButton(group) {
+    const open = compact() ? group === flyout : group.classList.contains('is-open');
+    header(group).setAttribute('aria-expanded', String(open));
+  }
+
+  function positionFlyout() {
+    if (!flyout) return;
+    const rect = header(flyout).getBoundingClientRect();
+    const height = flyout.querySelector('.nmtg-sb-items').offsetHeight;
+    flyout.style.setProperty('--flyout-left', (rect.right - 1) + 'px');
+    flyout.style.setProperty('--flyout-top', Math.max(4, Math.min(rect.top, innerHeight - height - 4)) + 'px');
+  }
+
+  function setFlyout(next) {
+    const previous = flyout;
+    flyout = next;
+    if (previous) {
+      previous.classList.remove('show-flyout');
+      syncButton(previous);
+    }
+    if (next) {
+      next.classList.add('show-flyout');
+      positionFlyout();
+      syncButton(next);
+    }
+  }
+
+  const saved = preferences();
+  groups.forEach(group => {
+    const name = group.dataset.group;
+    group.classList.toggle('is-open', group.classList.contains('has-active') || saved[name] === true);
+    syncButton(group);
+    header(group).addEventListener('click', event => {
+      if (compact()) {
+        setFlyout(flyout === group && event.detail === 0 ? null : group);
+        return;
+      }
+      const state = preferences();
+      state[name] = group.classList.toggle('is-open');
+      syncButton(group);
+      try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
     });
-    document.querySelectorAll('.nmtg-sb-head').forEach(function(b){
-      b.addEventListener('click',function(){
-        var g=b.closest('.nmtg-sb-group');
-        g.classList.toggle('is-open');
-        var s2=state(); s2[b.getAttribute('data-group')]=g.classList.contains('is-open'); save(s2);
-      });
+    group.addEventListener('pointerenter', event => {
+      if (compact() && event.pointerType === 'mouse') setFlyout(group);
+    });
+    group.addEventListener('pointerleave', () => {
+      if (flyout === group && !group.contains(document.activeElement)) setFlyout(null);
+    });
+    group.addEventListener('focusout', event => {
+      if (flyout === group && !group.contains(event.relatedTarget)) setFlyout(null);
     });
   });
-})();
+
+  document.addEventListener('pointerdown', event => {
+    if (flyout && !flyout.contains(event.target)) setFlyout(null);
+  });
+  document.addEventListener('keydown', event => {
+    if (flyout && event.key === 'Escape') {
+      header(flyout).focus();
+      setFlyout(null);
+    }
+  });
+  groups[0].closest('.sidebar-links').addEventListener('scroll', positionFlyout);
+  window.addEventListener('resize', positionFlyout);
+  let wasCompact = compact();
+  new MutationObserver(() => {
+    if (compact() === wasCompact) return;
+    wasCompact = compact();
+    setFlyout(null);
+    groups.forEach(syncButton);
+  }).observe(document.body, {attributes:true, attributeFilter:['class']});
+});
 </script>
       </div>
 
@@ -1038,6 +944,11 @@ body.sidebar-collapsed .nmtg-sb-group:hover > .nmtg-sb-items .sidebar-link.activ
         </div>
     </div>
 </aside>
+
+{# OEE_ADMIN_SIDEBAR_NAV_V2 - Admin only; no change for Zone logins #}
+{% if (session.get('role') or '')|lower == 'admin' %}
+<script defer src="{{ url_for('static', filename='js/oee_admin_nav_v2.js') }}?v={{ version }}"></script>
+{% endif %}
 </body>
 </html>
 

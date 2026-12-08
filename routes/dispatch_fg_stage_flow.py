@@ -16,12 +16,12 @@ from routes.dispatch_fg_auto_approval import (
     approve_fg_department,
     AUTO_AUTHOR_PREFIX,
 )
-from routes.dispatch_fg_gate import fg_dispatch_blocking_reasons
 
 bp = Blueprint("dispatch_fg_stage_flow", __name__)
 
 STAGES = (
-    "ppc", "quality", "assembly", "assembly_qc", "packaging", "wooden_packing",
+    "ppc", "quality", "assembly", "assembly_qc", "assembly_pack",
+    "packaging", "wooden_packing",
     "store", "sales", "dispatch",
 )
 
@@ -36,6 +36,7 @@ STAGE_LABEL = {
     "quality": "Quality",
     "assembly": "Assembly",
     "assembly_qc": "Assembly Quality Check 2",
+    "assembly_pack": "Assembly + Box Pack",
     "packaging": "Packaging",
     "wooden_packing": "Wooden Packing",
     "store": "Store",
@@ -78,6 +79,9 @@ def _stage_permission(stage):
         return _fg_department_allowed("Assembly")
     if stage == "assembly_qc":
         return _dispatch_edit_allowed("quality_note")
+    if stage == "assembly_pack":
+        return (_fg_department_allowed("Assembly")
+                or _fg_department_allowed("Packaging"))
     if stage == "packaging":
         return _fg_department_allowed("Packaging")
     if stage == "wooden_packing":
@@ -329,7 +333,7 @@ def _complete_operation(cur, item_id, group, department,
             """,
             (
                 item_id, department, qty,
-                group["so_no"], group["work_order_no"],
+                group["so_no"] or "", group["work_order_no"],
                 group["parent_code"], group["assembly_name"],
                 actor, actor
             )
@@ -364,6 +368,225 @@ def _complete_operation(cur, item_id, group, department,
     return old
 
 
+
+# NMTG_ASSEMBLY_AUTO_PLAN_LOCAL_V1
+# Internal quantity-wise reconciliation planner.
+# No database writes, QC approvals or OEE entries.
+
+def _nmtg_assembly_auto_plan_v1(cur, group, assembly_qty):
+    from decimal import Decimal
+
+    qty = int(assembly_qty)
+    if qty <= 0:
+        raise ValueError("Assembly quantity must be positive")
+
+    wo = str(group.get("work_order_no") or "").strip()
+    fg = str(group.get("parent_code") or "").strip()
+
+    if not wo or not fg:
+        raise ValueError("WO and FG identification required")
+
+    cur.execute("""
+        SELECT child_code, quantity, uom
+        FROM bom_links
+        WHERE parent_code=%s
+          AND make_buy='A'
+          AND COALESCE(is_alternate,0)=0
+        ORDER BY id
+    """, (fg,))
+
+    bom_rows = cur.fetchall() or []
+    requirements = {}
+
+    for row in bom_rows:
+        code = str(row.get("child_code") or "").strip().upper()
+        ratio = Decimal(str(row.get("quantity") or 0))
+        uom = str(row.get("uom") or "").strip().lower()
+
+        if not code or ratio <= 0:
+            raise ValueError("Invalid assembled SFG BOM entry")
+
+        if uom not in ("nos.", "nos", "no.", "no"):
+            raise ValueError(
+                "SFG quantity unit requires review: " + code
+            )
+
+        requirements[code] = (
+            requirements.get(code, Decimal(0)) + ratio
+        )
+
+    if not requirements:
+        raise ValueError("No assembled SFG BOM components found")
+
+    cur.execute("""
+        SELECT
+            jc.job_card_no,
+            jc.child_code,
+            ji.id AS component_item_id,
+            ji.job_card_qty,
+            ji.wip_status
+        FROM job_cards jc
+        JOIN job_card_items ji
+          ON ji.job_card_no COLLATE utf8mb4_unicode_ci
+           = jc.job_card_no COLLATE utf8mb4_unicode_ci
+        WHERE jc.work_order_no=%s
+          AND jc.parent_code=%s
+          AND COALESCE(ji.is_deleted,0)=0
+        ORDER BY ji.id
+    """, (wo, fg))
+
+    candidates = {}
+    for row in cur.fetchall() or []:
+        code = str(row.get("child_code") or "").strip().upper()
+        if code in requirements:
+            candidates.setdefault(code, []).append(row)
+
+    result = {
+        "work_order_no": wo,
+        "parent_code": fg,
+        "assembly_qty": qty,
+        "components": [],
+        "total_required_sfg_qty": 0,
+        "read_only": True,
+    }
+
+    for code, ratio in requirements.items():
+        exact = ratio * qty
+
+        if exact != exact.to_integral_value():
+            raise ValueError(
+                "Non-integer SFG requirement: " + code
+            )
+
+        required = int(exact)
+        outstanding = required
+        allocations = []
+
+        if not candidates.get(code):
+            raise ValueError(
+                "No linked Job Card for assembled SFG " + code
+            )
+
+        for candidate in candidates[code]:
+            jc = str(candidate["job_card_no"])
+            item_id = int(candidate["component_item_id"])
+
+            cur.execute("""
+                SELECT process_name, is_completed
+                FROM job_card_process_days
+                WHERE job_card_no=%s
+                ORDER BY id
+            """, (jc,))
+
+            route = cur.fetchall() or []
+            names = [
+                str(r["process_name"] or "").strip()
+                for r in route
+            ]
+
+            qc_positions = [
+                i for i, name in enumerate(names)
+                if name.casefold() == "quality check"
+            ]
+
+            if len(qc_positions) != 1:
+                raise ValueError(
+                    "Missing/ambiguous QC route for JC " + jc
+                )
+
+            qc_index = qc_positions[0]
+
+            cur.execute("""
+                SELECT process_name,
+                       qty_available, qty_hold, qty_rejected
+                FROM job_card_stage_qty
+                WHERE job_card_item_id=%s
+            """, (item_id,))
+
+            balances = cur.fetchall() or []
+            indexed = {
+                name.casefold(): i
+                for i, name in enumerate(names)
+            }
+
+            available_sources = []
+
+            for balance in balances:
+                process = str(
+                    balance["process_name"] or ""
+                ).strip()
+
+                available = int(
+                    balance.get("qty_available") or 0
+                )
+
+                if available <= 0:
+                    continue
+
+                index = indexed.get(process.casefold())
+
+                if index is None:
+                    raise ValueError(
+                        "Unrecognized stage stock for JC " + jc
+                    )
+
+                if index < qc_index and (
+                    int(balance.get("qty_hold") or 0) > 0
+                    or int(balance.get("qty_rejected") or 0) > 0
+                ):
+                    raise ValueError(
+                        "Held/rejected stock requires review: " + jc
+                    )
+
+                available_sources.append(
+                    (index, available)
+                )
+
+            # Use the most advanced available stock first.
+            available_sources.sort(reverse=True)
+
+            for index, available in available_sources:
+                if outstanding <= 0:
+                    break
+
+                take = min(outstanding, available)
+
+                # Include all stages required before FG use.
+                path = names[index:]
+
+                allocations.append({
+                    "job_card_no": jc,
+                    "component_item_id": item_id,
+                    "source_stage": names[index],
+                    "qty": take,
+                    "proposed_route": path,
+                })
+
+                outstanding -= take
+
+            if outstanding == 0:
+                break
+
+        if outstanding:
+            raise ValueError(
+                code + ": insufficient recorded stage stock. "
+                + "Required=" + str(required)
+                + ", short=" + str(outstanding)
+            )
+
+        result["components"].append({
+            "child_code": code,
+            "bom_ratio": str(ratio),
+            "required_qty": required,
+            "allocations": allocations,
+        })
+
+        result["total_required_sfg_qty"] += required
+
+    return result
+
+
+
 def _next_assembly(cur, item_id, group, actor, remark, payload):
     approval = _approval_row(cur, item_id, lock=True)
 
@@ -374,13 +597,14 @@ def _next_assembly(cur, item_id, group, actor, remark, payload):
         blockers.append("PPC: " + ppc)
     if quality != "Approved":
         blockers.append("Quality: " + quality)
+    qty = _require_qty(payload)
+
     if blockers:
         raise ValueError(
             "Assembly cannot proceed until PPC and Quality are "
             "Approved. Current status: " + "; ".join(blockers)
         )
 
-    qty = _require_qty(payload)
     warning = _planned_qty_warning(cur, group, qty)
 
     _complete_operation(
@@ -492,7 +716,7 @@ def _next_assembly_qc(cur, item_id, group, actor, remark, payload):
             """,
             (
                 item_id, decision, qty,
-                group["so_no"], group["work_order_no"],
+                group["so_no"] or "", group["work_order_no"],
                 group["parent_code"], group["assembly_name"],
                 actor, actor
             )
@@ -566,23 +790,6 @@ def _revert_assembly_qc(cur, item_id, group, actor, remark):
 
 
 def _next_packaging(cur, item_id, group, actor, remark, payload):
-    route = str(payload.get("route") or "").strip()
-    from routes.dispatch_fg_product_flow import resolve_fg_product_flow
-
-    family = resolve_fg_product_flow(
-        group.get("assembly_name")
-    ).get("product_family")
-
-    if family == "Clutch":
-        if route not in ("Wooden Packing", "Store"):
-            raise ValueError(
-                "Clutch requires Wooden Packing or Store route"
-            )
-    elif route not in ("Store", "Direct Dispatch"):
-        raise ValueError(
-            "Select a movement destination: Store or Direct Dispatch"
-        )
-
     if _operation_status(
         cur, item_id, "Assembly", lock=True
     ) != "Completed":
@@ -595,7 +802,14 @@ def _next_packaging(cur, item_id, group, actor, remark, payload):
         )
 
     old_route = _route_of(movement)
-    if old_route not in ("Undecided", route) and not remark:
+    requested_route = str(payload.get("route") or "").strip()
+    route = requested_route or old_route
+    if requested_route:
+        from routes.dispatch_fg_product_flow import movement_destinations, resolve_fg_product_flow
+        family = resolve_fg_product_flow(group.get("assembly_name"))["product_family"]
+        if route not in movement_destinations(family) and not (family == "LA" and route == "Direct Dispatch"):
+            raise ValueError("Movement route is unavailable for this product family")
+    if requested_route and old_route not in ("Undecided", route) and not remark:
         raise ValueError(
             "Remark required when changing movement route"
         )
@@ -607,7 +821,7 @@ def _next_packaging(cur, item_id, group, actor, remark, payload):
         cur, item_id, group, "Packaging", actor, remark, qty
     )
 
-    if old_route != route:
+    if requested_route and old_route != route:
         cur.execute(
             """
             INSERT INTO dispatch_fg_movement
@@ -622,7 +836,7 @@ def _next_packaging(cur, item_id, group, actor, remark, payload):
             """,
             (
                 item_id, route, actor,
-                group["so_no"], group["work_order_no"],
+                group["so_no"] or "", group["work_order_no"],
                 group["parent_code"], group["assembly_name"]
             )
         )
@@ -635,6 +849,9 @@ def _next_packaging(cur, item_id, group, actor, remark, payload):
 
     # DEV-09N6: Auto Billing checkpoint for all products.
     from routes.dispatch_fg_gate import _nmtg_auto_internal_billing
+
+    if not requested_route:
+        return ("Completed" + (" & Approved" if auto else ""), warning)
 
     billing_done, billing_reason = _nmtg_auto_internal_billing(
         cur, item_id, group, actor
@@ -656,65 +873,13 @@ def _next_packaging(cur, item_id, group, actor, remark, payload):
 def _next_wooden_packing(
     cur, item_id, group, actor, remark, payload
 ):
-    # NMTG_DEV09N_BILLING_BEFORE_WOODEN_V1
-    # DEV-09N6: Support FGs packed before this patch.
-    from routes.dispatch_fg_gate import _nmtg_auto_internal_billing
-
-    billing_done, billing_reason = _nmtg_auto_internal_billing(
-        cur, item_id, group, actor
-    )
-
-    if not billing_done:
-        raise ValueError(
-            "Wooden Packing blocked: automatic internal Billing "
-            "not ready: " + billing_reason
-        )
-
-    cur.execute("""
-        SELECT COALESCE(sales_status,'Not Done') AS sales_status
-        FROM dispatch_planning_approvals
-        WHERE job_card_item_id=%s FOR UPDATE
-    """, (item_id,))
-
-    billing = cur.fetchone() or {}
-    if str(billing.get('sales_status') or 'Not Done') != 'Done':
-        raise ValueError(
-            'Wooden Packing blocked: mark Sales Billing Done in '
-            'Dispatch Planning Records after QC2 and Box Packing'
-        )
-
     from routes.dispatch_fg_product_flow import (
         require_clutch_qc2_for_packaging,
         resolve_fg_product_flow,
     )
 
-    flow = resolve_fg_product_flow(
-        group.get("assembly_name")
-    )
-
-    if flow.get("product_family") != "Clutch":
-        raise ValueError(
-            "Wooden Packing applies only to Freewheel Clutch"
-        )
-
-    movement = _movement_row(cur, item_id, lock=True)
-
-    if _route_of(movement) != "Wooden Packing":
-        raise ValueError(
-            "FG is not assigned to Wooden Packing"
-        )
-
-    if movement.get("store_received_at"):
-        raise ValueError(
-            "Store receipt already exists"
-        )
-
-    require_clutch_qc2_for_packaging(
-        cur,
-        item_id,
-        group.get("assembly_name"),
-        requested_route="Wooden Packing"
-    )
+    assembly = group.get("assembly_name")
+    require_clutch_qc2_for_packaging(cur, item_id, assembly)
 
     if _operation_status(
         cur, item_id, "Packaging", lock=True
@@ -735,10 +900,34 @@ def _next_wooden_packing(
     box_qty = box.get("operation_qty")
     qty = _require_qty(payload)
 
-    if (
+    cur.execute("""
+        SELECT department, qty_available, qty_hold, qty_rejected, qty_moved_out
+        FROM dispatch_fg_stage_qty WHERE job_card_item_id=%s
+        ORDER BY id FOR UPDATE
+    """, (item_id,))
+    balances = cur.fetchall()
+    if balances:
+        _verify_tracked_wooden_packing(cur, item_id, balances, qty, box_qty)
+    else:
+        family = resolve_fg_product_flow(assembly)["product_family"]
+        movement = _movement_row(cur, item_id, lock=True)
+        legacy_route = _route_of(movement)
+        legacy_wooden = legacy_route == "Wooden Packing" or (
+            legacy_route == "Store" and bool(movement.get("store_received_at"))
+        )
+        if legacy_route == "Store" and not legacy_wooden:
+            raise ValueError("Record the Store receipt before Wooden Box Pack")
+        if not legacy_wooden and family != "Clutch" and _operation_status(cur, item_id, "Wooden Packing", lock=True) != "In Progress":
+            raise ValueError("Wooden Packing is unavailable for this product family")
+        cur.execute("""
+            SELECT 1 FROM dispatch_fg_qty_movements WHERE job_card_item_id=%s LIMIT 1
+        """, (item_id,))
+        if cur.fetchone():
+            raise ValueError("FG movement history requires verified Wooden Packing stock")
+
+    if not balances and (
         box_qty is None
-        or int(box_qty) <= 0
-        or qty != int(box_qty)
+        or (int(box_qty) > 0 and qty != int(box_qty))
     ):
         raise ValueError(
             "Wooden Packing quantity must match "
@@ -756,6 +945,37 @@ def _next_wooden_packing(
     )
 
     return "Completed"
+
+
+def _verify_tracked_wooden_packing(cur, item_id, balances, qty, box_qty):
+    approvals = _approval_row(cur, item_id, lock=True)
+    if any(approvals.get(field) != "Approved" for field in ("ppc_status", "quality_status")):
+        raise ValueError("PPC and QC1 approval required")
+
+    if _operation_status(cur, item_id, "Wooden Packing", lock=True) in ("On Hold", "Rejected"):
+        raise ValueError("Existing Wooden Packing decision requires reconciliation")
+
+    wooden = [row for row in balances if row["department"] == "Wooden Packing"]
+    if len(wooden) != 1 or wooden[0]["qty_available"] != qty:
+        raise ValueError("Quantity must match the available Wooden Packing balance")
+    if any(wooden[0][field] for field in ("qty_hold", "qty_rejected", "qty_moved_out")):
+        raise ValueError("Wooden Packing balance requires reconciliation")
+
+    packaging = [row for row in balances if row["department"] == "Packaging"]
+    if (len(packaging) != 1 or box_qty is None or box_qty < qty
+            or packaging[0]["qty_moved_out"] != box_qty
+            or any(packaging[0][field] for field in ("qty_available", "qty_hold", "qty_rejected"))):
+        raise ValueError("Completed Box Packing balance requires reconciliation")
+
+    cur.execute("""
+        SELECT COALESCE(SUM(qty_moved), 0) AS received
+        FROM dispatch_fg_qty_movements
+        WHERE job_card_item_id=%s AND from_department='Packaging'
+          AND to_department='Wooden Packing' AND source_type='FG_PACKING_ROUTE'
+          AND movement_route='Wooden Packing' AND qty_moved>0
+    """, (item_id,))
+    if cur.fetchone()["received"] != qty:
+        raise ValueError("Wooden Packing balance does not match recorded physical transfers")
 
 
 def _revert_wooden_packing(
@@ -809,45 +1029,43 @@ def _revert_wooden_packing(
 
 def _next_store(cur, item_id, group, actor, remark, payload):
     movement = _movement_row(cur, item_id, lock=True)
-    route = _route_of(movement)
-
-    if route == "Direct Dispatch":
-        raise ValueError(
-            "Store is skipped on the Direct Dispatch route"
-        )
-    if route != "Store":
-        raise ValueError("FG is not assigned to the Store route")
     if movement.get("store_received_at"):
         raise ValueError("Store receipt already confirmed")
-    if _operation_status(
-        cur, item_id, "Packaging", lock=True
-    ) != "Completed":
+    if _route_of(movement) not in ("Store", "Undecided"):
+        raise ValueError("FG is not assigned to Store")
+    if _operation_status(cur, item_id, "Packaging", lock=True) != "Completed":
         raise ValueError("Packaging is not completed")
 
-    cur.execute(
-        """
-        UPDATE dispatch_fg_movement
-        SET store_received_by=%s, store_received_at=NOW()
-        WHERE job_card_item_id=%s
-          AND movement_route='Store'
-          AND store_received_at IS NULL
-        """,
-        (actor, item_id)
-    )
-    if cur.rowcount != 1:
-        raise ValueError("Store state changed; reload and retry")
+    from routes.dispatch_fg_traceability import record_store_receipt
 
+    record_store_receipt(cur, item_id, group, actor)
     _write_event(
         cur, item_id, group, "Stage Next", "Store",
         "Not Received", "Received", actor, remark
     )
-    auto = approve_fg_department(cur, item_id, "Store", actor)
+    auto = _route_of(movement) == "Store" and approve_fg_department(cur, item_id, "Store", actor)
     return "Received" + (" & Approved" if auto else "")
 
 
 def _next_sales(cur, item_id, group, actor, remark, payload):
-    reasons = fg_dispatch_blocking_reasons(
-        cur, item_id, require_sales=False
+    from routes.dispatch_so_billing import require_legacy_billing
+
+    require_legacy_billing(cur, item_id, group)
+    # NMTG_ADV_SO_ALLOC_V1: No whole-WO billing on split SO planning.
+    from routes.dispatch_planning import _advance_has_so_reservations
+    if _advance_has_so_reservations(cur, item_id):
+        raise ValueError(
+            'Whole-WO billing blocked: SO allocation exists; use '
+            'SO-wise billing after integration.'
+        )
+    from routes.dispatch_fg_product_flow import resolve_fg_product_flow
+    from routes.dispatch_fg_gate import fg_clutch_billing_blocking_reasons
+
+    family = resolve_fg_product_flow(group.get("assembly_name"))["product_family"]
+    reasons = (
+        fg_clutch_billing_blocking_reasons(cur, item_id, group)
+        if family == "Clutch"
+        else fg_dispatch_blocking_reasons(cur, item_id, require_sales=False)
     )
 
     approval = _approval_row(cur, item_id, lock=True)
@@ -895,7 +1113,73 @@ def _next_dispatch(cur, item_id, group, actor, remark, payload):
     )
 
 
+# NMTG_ASSEMBLY_PACK_V1
+# Standard flow merges Assembly and Box Packing into one action.
+def _next_assembly_pack(cur, item_id, group, actor, remark, payload):
+    from routes.dispatch_fg_product_flow import resolve_fg_product_flow
+    family = resolve_fg_product_flow(
+        group.get("assembly_name")
+    ).get("product_family")
+    if family == "Clutch":
+        raise ValueError(
+            "Freewheel Clutch uses Assembly, Quality Check 2 and "
+            "Box Packing as separate stages"
+        )
+    a_status, a_warn = _next_assembly(
+        cur, item_id, group, actor, remark, payload
+    )
+    if not str(a_status).startswith("Completed"):
+        return (a_status, a_warn)
+    p_status, p_warn = _next_packaging(
+        cur, item_id, group, actor, remark, payload
+    )
+    warn = "; ".join([w for w in (a_warn, p_warn) if w])
+    return ("Completed", warn)
+
+
+def _release_auto_sales(cur, item_id, group, actor, remark):
+    cur.execute('SELECT 1 FROM dispatch_so_billing_entries WHERE fg_item_id=%s LIMIT 1', (item_id,))
+    if cur.fetchone():
+        raise ValueError('Recorded billing requires reconciliation before reverting this stage.')
+    cur.execute(
+        "SELECT COALESCE(sales_status,'Not Done') AS s, "
+        "COALESCE(sales_updated_by,'') AS a "
+        "FROM dispatch_planning_approvals "
+        "WHERE job_card_item_id=%s FOR UPDATE",
+        (item_id,)
+    )
+    row = cur.fetchone() or {}
+    if str(row.get('s') or 'Not Done').strip() != 'Done':
+        return False
+    author = str(row.get('a') or '').strip()
+    if not author.startswith('SYSTEM_AUTO'):
+        raise ValueError(
+            'Sales Billing was marked Done manually'
+            + ((' by ' + author) if author else '')
+            + '. Revert Sales Billing first.'
+        )
+    cur.execute(
+        "UPDATE dispatch_planning_approvals "
+        "SET sales_status='Not Done', sales_updated_by=%s, "
+        "sales_updated_at=NOW() "
+        "WHERE job_card_item_id=%s",
+        (actor, item_id)
+    )
+    _write_event(
+        cur, item_id, group, 'Stage Revert', 'Sales',
+        'Done', 'Not Done', actor, remark
+    )
+    return True
+
+
+def _revert_assembly_pack(cur, item_id, group, actor, remark):
+    _revert_packaging(cur, item_id, group, actor, remark)
+    _revert_assembly(cur, item_id, group, actor, remark)
+    return "Not Started"
+
+
 NEXT_HANDLERS = {
+    "assembly_pack": _next_assembly_pack,
     # Derived stages. Unreachable behind the DERIVED_STAGES guard.
     "ppc": _derived_refusal_next,
     "quality": _derived_refusal_next,
@@ -999,11 +1283,8 @@ def _revert_packaging(cur, item_id, group, actor, remark):
     if movement.get("store_received_at"):
         raise ValueError("Revert Store receipt before reverting Packaging")
 
-    approval = _approval_row(cur, item_id, lock=True)
-    if str(
-        approval.get("sales_status") or "Not Done"
-    ).strip() == "Done":
-        raise ValueError("Revert Sales Billing before reverting Packaging")
+    # NMTG_AUTO_SALES_RELEASE_ON_REVERT_V1
+    _release_auto_sales(cur, item_id, group, actor, remark)
 
     _release_auto_status(cur, item_id, "Packaging")
     _reset_operation(cur, item_id, "Packaging")
@@ -1038,11 +1319,8 @@ def _revert_store(cur, item_id, group, actor, remark):
     if not movement.get("store_received_at"):
         raise ValueError("Store receipt is not recorded")
 
-    approval = _approval_row(cur, item_id, lock=True)
-    if str(
-        approval.get("sales_status") or "Not Done"
-    ).strip() == "Done":
-        raise ValueError("Revert Sales Billing before reverting Store")
+    # NMTG_AUTO_SALES_RELEASE_ON_REVERT_V1
+    _release_auto_sales(cur, item_id, group, actor, remark)
 
     _release_auto_status(cur, item_id, "Store")
 
@@ -1066,6 +1344,9 @@ def _revert_store(cur, item_id, group, actor, remark):
 
 
 def _revert_sales(cur, item_id, group, actor, remark):
+    from routes.dispatch_so_billing import require_legacy_billing
+
+    require_legacy_billing(cur, item_id, group, clearing=True)
     approval = _approval_row(cur, item_id, lock=True)
     old = str(approval.get("sales_status") or "Not Done").strip()
 
@@ -1099,6 +1380,7 @@ def _revert_dispatch(cur, item_id, group, actor, remark):
 
 
 REVERT_HANDLERS = {
+    "assembly_pack": _revert_assembly_pack,
     # Derived stages. Unreachable behind the DERIVED_STAGES guard.
     "ppc": _derived_refusal_revert,
     "quality": _derived_refusal_revert,
@@ -1167,22 +1449,22 @@ def stage_next():
                 require_clutch_qc2_for_packaging
             )
             require_clutch_qc2_for_packaging(
-                cur, item_id, group.get("assembly_name"),
-                requested_route=payload.get("route")
+                cur, item_id, group.get("assembly_name")
             )
         elif stage in ("store", "sales"):
             from routes.dispatch_fg_product_flow import (
                 require_clutch_qc2_before_downstream
             )
             require_clutch_qc2_before_downstream(
-                group.get("assembly_name")
+                group.get("assembly_name"), cur, item_id
             )
 
         # NMTG_FGPQ05B_LEGACY_GUARD
-        # Ledger-active FG items require quantity-aware actions.
+        # Wooden Packing validates its ledger inside its completion handler.
         if stage in (
             "assembly", "assembly_qc", "packaging",
-            "wooden_packing", "store", "dispatch"
+            "assembly_pack",
+            "store", "dispatch"
         ):
             cur.execute(
                 "SELECT id FROM dispatch_fg_stage_qty "
@@ -1264,6 +1546,7 @@ def stage_revert():
         # Ledger-active FG items require quantity-aware actions.
         if stage in (
             "assembly", "assembly_qc", "packaging",
+            "assembly_pack",
             "wooden_packing", "store", "dispatch"
         ):
             cur.execute(
@@ -1313,6 +1596,7 @@ def stage_revert():
     finally:
         cur.close()
         conn.close()
+
 
 
 # NMTG_DEV_FGPQ05A_ASSEMBLY_PREVIEW
@@ -1756,6 +2040,10 @@ def fg_partial_assembly_transfer():
                 "Source quantity conservation failed"
             )
 
+        _sync_operation_from_ledger(
+            cur, item_id, group, "Assembly",
+            actor, remark, None
+        )
         conn.commit()
 
         return jsonify(
@@ -1819,9 +2107,9 @@ def fg_partial_packaging_transfer():
             raise ValueError("Invalid item ID or quantity")
 
         route = str(data.get("route") or "").strip()
-        if route not in ("Store", "Direct Dispatch"):
+        if route not in ("Store", "Direct Dispatch", "Wooden Packing"):
             raise ValueError(
-                "Select Store or Direct Dispatch"
+                "Select the actual transfer destination"
             )
 
         request_id = str(data.get("request_id") or "").strip()
@@ -1833,11 +2121,13 @@ def fg_partial_packaging_transfer():
     except (ValueError, TypeError, AttributeError) as exc:
         return jsonify(success=False, error=str(exc)), 400
 
-    destination = (
-        "Store Pending"
-        if route == "Store"
-        else "Direct Dispatch Pending"
-    )
+    # NMTG_PACKING_WOODEN_DEST_V1
+    if route == "Store":
+        destination = "Store Pending"
+    elif route == "Wooden Packing":
+        destination = "Wooden Packing"
+    else:
+        destination = "Direct Dispatch Pending"
 
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
@@ -1855,15 +2145,14 @@ def fg_partial_packaging_transfer():
             group.get("assembly_name")
         ).get("product_family")
 
-        # Clutch requires quantity-wise QC2 and different routing.
-        # Do not bypass that process through this endpoint.
-        if family == "Clutch":
-            raise ValueError(
-                "Clutch partial Packing requires QC2 integration first"
-            )
+        from routes.dispatch_fg_product_flow import movement_destinations
 
+        if route not in movement_destinations(family):
+            raise ValueError(f"{route} is not allowed for {family}")
+
+        # Tracked Clutch stock reaches Packaging through the approved QC2 transfer.
         cur.execute("""
-            SELECT ppc_status, quality_status,
+            SELECT ppc_status, quality_status, assembly_status,
                    packaging_status, sales_status,
                    COALESCE(is_dispatched,0) AS dispatched
             FROM dispatch_planning_approvals
@@ -1881,9 +2170,7 @@ def fg_partial_packaging_transfer():
         if int(approval.get("dispatched") or 0):
             raise ValueError("FG already physically dispatched")
 
-        if approval.get("packaging_status") in (
-            "Approved", "On Hold", "Rejected"
-        ):
+        if approval.get("packaging_status") in ("On Hold", "Rejected"):
             raise ValueError(
                 "Legacy Packaging decision requires reconciliation"
             )
@@ -1894,7 +2181,7 @@ def fg_partial_packaging_transfer():
             )
 
         cur.execute("""
-            SELECT department, operation_status
+            SELECT department, operation_status, operation_qty
             FROM dispatch_fg_operations
             WHERE job_card_item_id=%s
             FOR UPDATE
@@ -1907,30 +2194,8 @@ def fg_partial_packaging_transfer():
             {}
         )
 
-        if packing.get("operation_status") in (
-            "Completed", "Approved", "On Hold", "Rejected"
-        ):
-            raise ValueError(
-                "Legacy Packaging operation already finalized"
-            )
-
-        # Do not mix a whole-WO legacy route with split routes.
-        cur.execute("""
-            SELECT movement_route, store_received_at
-            FROM dispatch_fg_movement
-            WHERE job_card_item_id=%s
-            FOR UPDATE
-        """, (item_id,))
-        legacy_route = cur.fetchone() or {}
-
-        if (
-            legacy_route.get("movement_route")
-                not in (None, "", "Undecided")
-            or legacy_route.get("store_received_at") is not None
-        ):
-            raise ValueError(
-                "Existing FG movement route needs reconciliation"
-            )
+        if _movement_row(cur, item_id, lock=True).get("store_received_at"):
+            raise ValueError("Existing Store receipt needs reconciliation")
 
         cur.execute("""
             SELECT id, department, qty_available,
@@ -1941,6 +2206,47 @@ def fg_partial_packaging_transfer():
             FOR UPDATE
         """, (item_id,))
         rows = cur.fetchall() or []
+
+        completed_batch = not rows and packing.get("operation_status") == "Completed"
+        if completed_batch:
+            from routes.dispatch_fg_product_flow import require_clutch_qc2_for_packaging
+
+            require_clutch_qc2_for_packaging(cur, item_id, group.get("assembly_name"))
+            if any(r["department"] == "Wooden Packing" and r["operation_status"] != "Not Started"
+                   for r in operations):
+                raise ValueError("Existing Wooden Packing operation requires reconciliation")
+            assembly = next((r for r in operations if r["department"] == "Assembly"), {})
+            if (
+                assembly.get("operation_status") != "Completed"
+                or assembly.get("operation_qty") != packing.get("operation_qty")
+                or any(approval.get(field) != "Approved" for field in ("assembly_status", "packaging_status"))
+            ):
+                raise ValueError("Completed Assembly and Box Packing quantities and approvals must agree")
+            if qty != packing.get("operation_qty"):
+                raise ValueError("Quantity must match the completed Box Packing quantity")
+        elif (
+            approval.get("packaging_status") == "Approved"
+            or packing.get("operation_status") in ("Completed", "Approved", "On Hold", "Rejected")
+        ):
+            raise ValueError("Legacy Packaging decision or operation requires reconciliation")
+
+        cur.execute("""
+            SELECT 1 FROM dispatch_fg_qty_movements WHERE job_card_item_id=%s LIMIT 1
+        """, (item_id,))
+        has_history = cur.fetchone() is not None
+        if completed_batch and has_history:
+            raise ValueError("Existing FG movement history requires stock reconciliation")
+        if not completed_batch and not has_history:
+            raise ValueError("Packing balance has no movement history")
+
+        if completed_batch:
+            # Open the ledger from verified, saved Box Packing output. Only the
+            # actual transfer below is a movement, and both writes are atomic.
+            cur.execute("""
+                INSERT INTO dispatch_fg_stage_qty (job_card_item_id, department, qty_available)
+                VALUES (%s, 'Packaging', %s)
+            """, (item_id, qty))
+            rows = [{"department": "Packaging", "qty_available": qty, "qty_hold": 0, "qty_rejected": 0}]
 
         source_rows = [
             r for r in rows
@@ -1967,17 +2273,6 @@ def fg_partial_packaging_transfer():
         if qty > available:
             raise ValueError(
                 "Quantity exceeds available Box Packing balance"
-            )
-
-        cur.execute("""
-            SELECT id
-            FROM dispatch_fg_qty_movements
-            WHERE job_card_item_id=%s
-            LIMIT 1
-        """, (item_id,))
-        if not cur.fetchone():
-            raise ValueError(
-                "Packing balance has no movement history"
             )
 
         cur.execute("""
@@ -2051,6 +2346,8 @@ def fg_partial_packaging_transfer():
                 "Destination quantity conservation failed"
             )
 
+        if not completed_batch:
+            _sync_operation_from_ledger(cur, item_id, group, "Packaging", actor, remark)
         conn.commit()
 
         return jsonify(
@@ -2153,12 +2450,13 @@ def fg_partial_store_receipt():
         if int(approvals.get("is_dispatched") or 0):
             raise ValueError("FG already dispatched")
 
-        if approvals.get("store_status") in (
-            "Approved", "On Hold", "Rejected"
-        ):
+        if approvals.get("store_status") in ("On Hold", "Rejected"):
             raise ValueError(
                 "Legacy Store decision requires reconciliation"
             )
+
+        from routes.dispatch_fg_product_flow import require_clutch_qc2_before_downstream
+        require_clutch_qc2_before_downstream(group.get("assembly_name"), cur, item_id)
 
         # Do not mix quantity receipt with a legacy Store receipt.
         cur.execute("""
@@ -2169,28 +2467,74 @@ def fg_partial_store_receipt():
         """, (item_id,))
         legacy = cur.fetchone() or {}
 
+        selected_route = _route_of(legacy)
+        if selected_route not in ("Undecided", "Store"):
+            raise ValueError("FG is not assigned to Store")
         if legacy.get("store_received_at") is not None:
             raise ValueError(
                 "Legacy Store receipt already exists"
             )
 
         cur.execute("""
-            SELECT id, department, qty_available,
-                   qty_hold, qty_rejected, qty_moved_out
-            FROM dispatch_fg_stage_qty
-            WHERE job_card_item_id=%s
+            SELECT department, qty_available, qty_hold, qty_rejected
+            FROM dispatch_fg_stage_qty WHERE job_card_item_id=%s
             ORDER BY id FOR UPDATE
         """, (item_id,))
-        rows = cur.fetchall() or []
-
-        pending = next(
-            (r for r in rows
-             if r["department"] == "Store Pending"),
-            None
-        )
-
+        rows = {row['department']: row for row in cur.fetchall()}
+        source_department = "Store Pending"
+        pending = rows.get(source_department)
         if pending is None:
-            raise ValueError("No Store Pending quantity")
+            # Confirm only stock being physically received. A legacy completed
+            # Packaging operation can initialize its remaining stock balance.
+            source_department = "Packaging"
+            pending = rows.get(source_department)
+            if not rows:
+                cur.execute("""
+                    SELECT operation_status, operation_qty
+                    FROM dispatch_fg_operations
+                    WHERE job_card_item_id=%s AND department='Packaging'
+                    FOR UPDATE
+                """, (item_id,))
+                packaging = cur.fetchone() or {}
+                quantity = int(packaging.get('operation_qty') or 0)
+                if packaging.get('operation_status') not in ('Completed', 'Approved') or quantity <= 0:
+                    raise ValueError("Completed Packaging quantity is unavailable")
+                cur.execute("""
+                    SELECT 1 FROM dispatch_fg_qty_movements
+                    WHERE job_card_item_id=%s LIMIT 1
+                """, (item_id,))
+                if cur.fetchone():
+                    raise ValueError("Existing FG movement history requires stock reconciliation")
+                if selected_route == "Store":
+                    from uuid import uuid4
+
+                    source_department = "Store Pending"
+                    cur.execute("""
+                        INSERT INTO dispatch_fg_qty_movements
+                            (job_card_item_id, from_department, to_department, qty_moved,
+                             movement_route, source_type, request_id, changed_by_user_id, changed_by, remarks)
+                        VALUES (%s,'Packaging','Store Pending',%s,'Store','FG_STORE_SEED',%s,%s,%s,%s)
+                    """, (item_id, quantity, str(uuid4()), session.get("user_id"), actor,
+                          "Seeded from completed Packaging quantity"))
+                cur.execute("""
+                    INSERT INTO dispatch_fg_stage_qty
+                        (job_card_item_id, department, qty_available)
+                    VALUES (%s, %s, %s)
+                """, (item_id, source_department, quantity))
+                pending = {'qty_available': quantity, 'qty_hold': 0, 'qty_rejected': 0}
+            elif pending and set(rows) == {'Packaging', 'Store Received'}:
+                cur.execute("""
+                    SELECT 1 FROM dispatch_fg_qty_movements
+                    WHERE job_card_item_id=%s AND from_department='Packaging'
+                      AND to_department='Store Received' AND source_type='FG_STORE_RECEIPT'
+                    LIMIT 1
+                """, (item_id,))
+                if not cur.fetchone():
+                    pending = None
+            else:
+                pending = None
+        if pending is None:
+            raise ValueError("No verified quantity available for Store receipt")
 
         if (
             int(pending["qty_hold"] or 0) != 0
@@ -2216,30 +2560,31 @@ def fg_partial_store_receipt():
         if cur.fetchone():
             raise ValueError("Duplicate receipt request")
 
-        # Require an actual prior Packing-to-Store movement.
-        cur.execute("""
-            SELECT COALESCE(SUM(qty_moved),0) AS sent
-            FROM dispatch_fg_qty_movements
-            WHERE job_card_item_id=%s
-              AND from_department='Packaging'
-              AND to_department='Store Pending'
-              AND movement_route='Store'
-        """, (item_id,))
-        sent = int((cur.fetchone() or {}).get("sent") or 0)
+        if source_department == "Store Pending":
+            # Require an actual prior Packing-to-Store movement.
+            cur.execute("""
+                SELECT COALESCE(SUM(qty_moved),0) AS sent
+                FROM dispatch_fg_qty_movements
+                WHERE job_card_item_id=%s
+                  AND from_department='Packaging'
+                  AND to_department='Store Pending'
+                  AND movement_route='Store'
+            """, (item_id,))
+            sent = int((cur.fetchone() or {}).get("sent") or 0)
 
-        if sent < available or sent <= 0:
-            raise ValueError(
-                "Store Pending ledger requires reconciliation"
-            )
+            if sent < available or sent <= 0:
+                raise ValueError(
+                    "Store Pending ledger requires reconciliation"
+                )
 
         cur.execute("""
             UPDATE dispatch_fg_stage_qty
             SET qty_available=qty_available-%s,
                 qty_moved_out=qty_moved_out+%s
             WHERE job_card_item_id=%s
-              AND department='Store Pending'
+              AND department=%s
               AND qty_available >= %s
-        """, (qty, qty, item_id, qty))
+        """, (qty, qty, item_id, source_department, qty))
 
         if cur.rowcount != 1:
             raise ValueError(
@@ -2262,12 +2607,12 @@ def fg_partial_store_receipt():
                 source_type, request_id, changed_by_user_id,
                 changed_by, remarks
             ) VALUES (
-                %s, 'Store Pending', 'Store Received',
+                %s, %s, 'Store Received',
                 %s, 'Store', 'FG_STORE_RECEIPT',
                 %s, %s, %s, %s
             )
         """, (
-            item_id, qty, request_id,
+            item_id, source_department, qty, request_id,
             session.get("user_id"), actor, remark
         ))
 
@@ -2281,11 +2626,22 @@ def fg_partial_store_receipt():
             for r in cur.fetchall()
         }
 
-        if balances.get("Store Pending") != available - qty:
+        if balances.get(source_department) != available - qty:
             raise RuntimeError("Store quantity conservation failed")
 
         if balances.get("Store Received", 0) < qty:
             raise RuntimeError("Store receipt verification failed")
+
+        if balances[source_department] == 0 and not balances.get("Packaging", 0):
+            from routes.dispatch_fg_traceability import record_store_receipt
+
+            record_store_receipt(cur, item_id, group, actor)
+            if selected_route == "Store":
+                approve_fg_department(cur, item_id, "Store", actor)
+            _write_event(
+                cur, item_id, group, "Stage Next", "Store",
+                "Not Received", "Received", actor, remark
+            )
 
         conn.commit()
 
@@ -2293,7 +2649,7 @@ def fg_partial_store_receipt():
             success=True,
             item_id=item_id,
             received_qty=qty,
-            pending_qty=balances["Store Pending"],
+            pending_qty=balances[source_department],
             total_store_received=balances["Store Received"],
             direct_dispatch_unchanged=True,
             request_id=request_id
@@ -2315,3 +2671,182 @@ def fg_partial_store_receipt():
         cur.close()
         conn.close()
 
+
+
+# NMTG_FGPQ13_QC2_PARTIAL
+# Clutch quantity move from Assembly QC2 to Box Packing.
+@bp.post("/api/dispatch-fg-stage/partial-qc2-transfer")
+def fg_partial_qc2_transfer():
+    import uuid
+    if not _signed_in():
+        return jsonify(success=False, error="Login required"), 401
+    if not _stage_permission("assembly_qc"):
+        return jsonify(success=False, error="Permission denied"), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(success=False, error="JSON required"), 400
+    try:
+        raw_id = str(data.get("item_id") or "").strip()
+        raw_qty = str(data.get("qty") or "").strip()
+        if not raw_id.isdecimal() or not raw_qty.isdecimal():
+            raise ValueError("Item ID and quantity must be integers")
+        item_id = int(raw_id)
+        qty = int(raw_qty)
+        if item_id <= 0 or not 1 <= qty <= 1000000:
+            raise ValueError("Invalid item ID or quantity")
+        request_id = str(data.get("request_id") or "").strip()
+        uuid.UUID(request_id)
+        if len(request_id) > 64:
+            raise ValueError("Invalid request ID")
+        remark = str(data.get("remark") or "").strip()[:1000]
+    except (ValueError, TypeError, AttributeError) as exc:
+        return jsonify(success=False, error=str(exc)), 400
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        group = _fg_identity(cur, item_id, lock=True)
+        actor = _actor()
+        cur.execute(
+            "SELECT COALESCE(is_dispatched,0) AS dispatched "
+            "FROM dispatch_planning_approvals "
+            "WHERE job_card_item_id=%s FOR UPDATE",
+            (item_id,)
+        )
+        if int((cur.fetchone() or {}).get("dispatched") or 0):
+            raise ValueError("FG already physically dispatched")
+        cur.execute(
+            "SELECT id FROM dispatch_fg_qty_movements "
+            "WHERE request_id=%s LIMIT 1",
+            (request_id,)
+        )
+        if cur.fetchone():
+            raise ValueError("Duplicate transfer request")
+        cur.execute(
+            "SELECT department, qty_available, qty_hold, qty_rejected "
+            "FROM dispatch_fg_stage_qty "
+            "WHERE job_card_item_id=%s ORDER BY id FOR UPDATE",
+            (item_id,)
+        )
+        rows = cur.fetchall() or []
+        sources = [r for r in rows if r["department"] == "Assembly QC2"]
+        if len(sources) != 1:
+            raise ValueError("QC2 balance missing or ambiguous")
+        source = sources[0]
+        if (int(source["qty_hold"] or 0) > 0
+                or int(source["qty_rejected"] or 0) > 0):
+            raise ValueError("QC2 hold or rejected quantity needs review")
+        available = int(source["qty_available"] or 0)
+        if qty > available:
+            raise ValueError("Quantity exceeds available QC2 balance")
+        cur.execute(
+            "UPDATE dispatch_fg_stage_qty "
+            "SET qty_available=qty_available-%s, "
+            "qty_moved_out=qty_moved_out+%s "
+            "WHERE job_card_item_id=%s "
+            "AND department=%s AND qty_available >= %s",
+            (qty, qty, item_id, "Assembly QC2", qty)
+        )
+        if cur.rowcount != 1:
+            raise ValueError("QC2 balance changed; refresh and retry")
+        cur.execute(
+            "INSERT INTO dispatch_fg_stage_qty "
+            "(job_card_item_id, department, qty_available) "
+            "VALUES (%s, %s, %s) "
+            "ON DUPLICATE KEY UPDATE "
+            "qty_available=qty_available+VALUES(qty_available)",
+            (item_id, "Packaging", qty)
+        )
+        cur.execute(
+            "INSERT INTO dispatch_fg_qty_movements "
+            "(job_card_item_id, from_department, to_department, "
+            "qty_moved, source_type, request_id, "
+            "changed_by_user_id, changed_by, remarks) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (item_id, "Assembly QC2", "Packaging", qty,
+             "FG_QC2_PARTIAL", request_id,
+             session.get("user_id"), actor, remark)
+        )
+        _write_event(
+            cur, item_id, group, "Partial Transfer", "Assembly QC2",
+            str(available), str(available - qty), actor, remark
+        )
+        _sync_operation_from_ledger(
+            cur, item_id, group, "Assembly QC2",
+            actor, remark, "Approved"
+        )
+        conn.commit()
+        return jsonify(
+            success=True, item_id=item_id, moved_qty=qty,
+            source_department="Assembly QC2",
+            next_department="Packaging",
+            source_remaining=available - qty,
+            request_id=request_id
+        )
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify(success=False, error=str(exc)), 409
+    except Exception:
+        conn.rollback()
+        current_app.logger.exception("FG QC2 partial transfer failed")
+        return jsonify(
+            success=False,
+            error="QC2 transfer failed; transaction rolled back"
+        ), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+# NMTG_LEDGER_OPERATION_SYNC_V1
+# One rule: whenever quantity moves, the department operation is
+# rewritten from the ledger, so both sources always agree.
+def _sync_operation_from_ledger(cur, item_id, group, department,
+                                actor, remark, status_override=None):
+    cur.execute(
+        "SELECT COALESCE(qty_available,0) AS avail, "
+        "COALESCE(qty_hold,0) AS hold, "
+        "COALESCE(qty_rejected,0) AS rej, "
+        "COALESCE(qty_moved_out,0) AS moved_qty "
+        "FROM dispatch_fg_stage_qty "
+        "WHERE job_card_item_id=%s AND department=%s",
+        (item_id, department)
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    moved = int(row["moved_qty"] or 0)
+    left = int(row["avail"] or 0)
+    if moved <= 0:
+        return None
+    status = status_override or ("Completed" if left == 0 else "In Progress")
+    old = _operation_status(cur, item_id, department, lock=True)
+    if old is None:
+        cur.execute(
+            "INSERT INTO dispatch_fg_operations "
+            "(job_card_item_id, department, operation_status, "
+            "operation_qty, so_no, work_order_no, parent_code, "
+            "assembly_name, started_by, started_at, "
+            "completed_by, completed_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW(),%s,NOW())",
+            (item_id, department, status, moved,
+             group["so_no"] or "", group["work_order_no"],
+             group["parent_code"], group["assembly_name"],
+             actor, actor)
+        )
+        old = "Not Started"
+    else:
+        cur.execute(
+            "UPDATE dispatch_fg_operations "
+            "SET operation_status=%s, operation_qty=%s, "
+            "started_by=COALESCE(NULLIF(TRIM(started_by),\x27\x27),%s), "
+            "started_at=COALESCE(started_at, NOW()), "
+            "completed_by=%s, completed_at=NOW() "
+            "WHERE job_card_item_id=%s AND department=%s",
+            (status, moved, actor, actor, item_id, department)
+        )
+    if old != status:
+        _write_event(
+            cur, item_id, group, "Stage Next", department,
+            str(old), status, actor, remark
+        )
+    return status

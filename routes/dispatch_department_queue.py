@@ -86,7 +86,17 @@ def department_queue():
 
         elif department == "store":
             department_condition = """
-                AND fm.movement_route = 'Store'
+                AND (
+                    fm.movement_route = 'Store'
+                    OR fm.store_received_at IS NOT NULL
+                    OR fp.operation_status='Completed'
+                    OR EXISTS (
+                        SELECT 1 FROM dispatch_fg_stage_qty sq
+                        WHERE sq.job_card_item_id=fg.item_id
+                          AND sq.department IN ('Store Pending','Store Received')
+                          AND sq.qty_available>0
+                    )
+                )
             """
 
         query = """
@@ -277,9 +287,6 @@ def department_queue():
                     continue
 
             else:
-                if route != "Store":
-                    continue
-
                 state = (
                     "completed"
                     if movement.get("store_received_at")

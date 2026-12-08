@@ -1,0 +1,34 @@
+# Coverage config for NMTG JMS.
+# Goal: find code that never executes during real use.
+
+[run]
+source = .
+relative_files = True
+branch = False
+sigterm = True
+parallel = True
+data_file = logs/.coverage
+omit =
+    .venv/*
+    frontend/*
+    static/*
+    templates/*
+    docs/*
+    db/*
+    deploy/*
+    scripts/*
+    logs/*
+    */__pycache__/*
+
+[report]
+show_missing = True
+skip_empty = True
+sort = Cover
+exclude_also =
+    if __name__ == .__main__.:
+    raise NotImplementedError
+    if TYPE_CHECKING:
+
+[html]
+directory = logs/htmlcov
+title = NMTG JMS - executed vs dead code

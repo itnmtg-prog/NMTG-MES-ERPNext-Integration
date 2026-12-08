@@ -1,4 +1,4 @@
-import "./wip-summary-enhance.js";
+// NMTG_WIP_MATRIX_NATIVE_V1 - native Vue WIP matrix
 import "./draft1-direct-fix.js";
 import { createApp } from "vue";
 import PrimeVue from "primevue/config";

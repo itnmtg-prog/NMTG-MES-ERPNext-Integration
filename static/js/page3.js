@@ -1,5 +1,8 @@
 let currentData = null;
 let pendingChange = null;
+let stageSaveInProgress = false;
+let qualitySaveInProgress = false;
+let jobCardLoadSequence = 0;
 
 const IS_GAURANG_SPECIAL = window.JMS_IS_GAURANG_SPECIAL === true || window.JMS_IS_GAURANG_SPECIAL === "true";
 const JMS_ROLE = String(window.JMS_USER_ROLE || "").trim().toLowerCase();
@@ -25,6 +28,7 @@ function canEditProcess(processName) {
 // ── Fetch job card ────────────────────────────────────────────────────────────
 async function fetchJobCard() {
   const jcNo = document.getElementById("jc-input").value.trim();
+  const sequence = ++jobCardLoadSequence;
   window.history.replaceState({}, "", "/page3");
   if (!jcNo) { showToast("Please enter a Job Card number", "error"); return; }
   // Hide operator grid when searching
@@ -39,6 +43,7 @@ async function fetchJobCard() {
   try {
     const res = await fetch(`/api/quality_check/fetch/${encodeURIComponent(jcNo)}`);
     const data = await res.json();
+    if (sequence !== jobCardLoadSequence || document.getElementById("jc-input").value.trim() !== jcNo) return;
     if (!data.success) {
       showToast(data.error, "error");
       document.getElementById("results-section").style.display = "none";
@@ -919,10 +924,10 @@ function renderResults(data) {
             ${qtyBadge}
             ${daysBadge}
           </div>
-          ${IS_GAURANG_SPECIAL ? `
+          ${IS_GAURANG_SPECIAL && state === "pending" && !inTime && !["drawing", "raw material", "rm", "quality check", "qc", "store", "assembly", "cutting"].includes(procKey) ? `
           <button
             onclick="event.stopPropagation(); removeProcess('${_jsq(jc.job_card_no)}', '${_jsq(item.item_name)}', '${_jsq(proc)}')"
-            title="Remove this process"
+            title="Remove through shared Process Master"
             style="position:absolute; top:4px; right:4px; background:rgba(239,68,68,0.12); border:none;
                    color:#ef4444; border-radius:4px; width:18px; height:18px; font-size:10px;
                    cursor:pointer; display:flex; align-items:center; justify-content:center;
@@ -1494,6 +1499,7 @@ document.addEventListener("click", function (event) {
 
 // ── Open stage modal ──────────────────────────────────────────────────────────
 function openStageModal(pillEl) {
+  if (stageSaveInProgress || qualitySaveInProgress) return;
   if (IS_PLANT_HEAD_READ_ONLY) {
     showToast("Plant Head access is read-only", "error");
     return;
@@ -1979,7 +1985,8 @@ window.addEventListener("resize", () => {
   }
 });
 
-function closeStageModal() {
+function closeStageModal(force = false) {
+  if (stageSaveInProgress && !force) return;
   document.getElementById("pq07c-source-route")?.remove();
   document.getElementById("stage-modal").classList.remove("open");
   pendingChange = null;
@@ -2208,21 +2215,20 @@ function showRmReasonIfNeeded(nextStage) {
 
 function confirmStageChange() {
   if (IS_OPERATOR_READ_ONLY) { showToast("This login has read-only access", "error"); return; }
-  if (!pendingChange) return;
-  if (!pendingChange) return;
+  if (!pendingChange || stageSaveInProgress || qualitySaveInProgress) return;
   // Show confirmation modal instead of proceeding directly
   document.getElementById("csm-from").textContent = pendingChange.currentStage;
   document.getElementById("csm-to").textContent = pendingChange.newStage;
+  document.getElementById("csm-direction").textContent = "Advance to the next stage.";
   document.getElementById("confirm-stage-modal").classList.add("open");
 }
 
 function closeConfirmStageModal() {
   document.getElementById("confirm-stage-modal").classList.remove("open");
-  const arrowIcon = document.querySelector("#confirm-stage-modal .fa-arrow-left");
-  if (arrowIcon) arrowIcon.className = "fa fa-arrow-right";
 }
 
 function openRollbackModal(jcNo, itemName, currentStage, previousStage) {
+  if (stageSaveInProgress || qualitySaveInProgress) return;
   if (Array.isArray(window.myAccessibleProcesses)) {
     const currentWip = (currentStage || "").trim().toLowerCase();
     const hasAccess = window.myAccessibleProcesses.some(
@@ -2234,16 +2240,50 @@ function openRollbackModal(jcNo, itemName, currentStage, previousStage) {
     }
   }
   pendingChange = { jcNo, itemName, currentStage, newStage: previousStage, isRollback: true };
-  document.getElementById("csm-from").textContent = previousStage;
-  document.getElementById("csm-to").textContent = currentStage;
-  const arrowIcon = document.querySelector("#confirm-stage-modal .fa-arrow-right");
-  if (arrowIcon) arrowIcon.className = "fa fa-arrow-left";
+  document.getElementById("csm-from").textContent = currentStage;
+  document.getElementById("csm-to").textContent = previousStage;
+  document.getElementById("csm-direction").textContent = "Return to the previous stage.";
   document.getElementById("confirm-stage-modal").classList.add("open");
 }
 
+async function saveTraceabilityAction(url, options, reconcile) {
+  const payload = JSON.parse(options.body);
+  return window.ERP.saveRequest(url, options, {
+    key: 'jc:' + payload.job_card_no,
+    reconcile
+  });
+}
+
+async function readSfgMovementReceipt(jobCardNo, requestId) {
+  const response = await fetch(
+    '/api/quality_check/fetch/' + encodeURIComponent(jobCardNo) + '?movement_request=' + encodeURIComponent(requestId),
+    { cache: 'no-store' }
+  );
+  const data = await response.json();
+  return response.ok && data.movement_receipt
+    ? { success: true, pq_sfg_movement_saved: true, message: 'Recorded movement verified.' } : null;
+}
+
+function reportTraceabilitySaveError(error) {
+  showToast(error.message, "error");
+  if (error.outcomeUnknown) fetchJobCard();
+}
+
 async function proceedStageChange() {
+  if (!pendingChange || stageSaveInProgress || qualitySaveInProgress) return;
+  stageSaveInProgress = true;
+  const buttons = [document.getElementById('modal-confirm-btn'), document.getElementById('csm-confirm-btn')];
+  buttons.forEach(button => { if (button) button.disabled = true; });
+  try {
+    await submitTraceabilityStageChange();
+  } finally {
+    stageSaveInProgress = false;
+    buttons.forEach(button => { if (button) button.disabled = false; });
+  }
+}
+
+async function submitTraceabilityStageChange() {
   closeConfirmStageModal();
-  if (!pendingChange) return;
 
   // ── Rollback flow ─────────────────────────────────────────────
   if (pendingChange.isRollback) {
@@ -2251,7 +2291,7 @@ async function proceedStageChange() {
     const changedBy = document.getElementById("bottom-supervisor")?.value || "Not Assigned";
 
     try {
-      const res = await fetch("/api/wip/rollback", {
+      const data = await saveTraceabilityAction("/api/wip/rollback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2263,16 +2303,16 @@ async function proceedStageChange() {
         })
       });
 
-      const data = await res.json();
 
       if (data.success) {
+        pendingChange = null;
         showToast(data.message, "success");
-        fetchJobCard();
+        await fetchJobCard();
       } else {
         showToast(data.error || "Rollback failed", "error");
       }
     } catch (e) {
-      showToast("Server error", "error");
+      reportTraceabilitySaveError(e);
     }
 
     return;
@@ -2344,7 +2384,6 @@ async function proceedStageChange() {
       showToast("Enter a whole Actual Qty within this route's available balance.", "error");
       return;
     }
-    if (pendingChange.pqSaving) return;
     pendingChange.pqRequestId = pendingChange.pqRequestId ||
       String(Date.now() * 1000 + Math.floor(Math.random() * 1000));
   }
@@ -2361,7 +2400,7 @@ async function proceedStageChange() {
     }
 
     try {
-      const res = await fetch("/api/wip/subcontract", {
+      const data = await saveTraceabilityAction("/api/wip/subcontract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2375,17 +2414,16 @@ async function proceedStageChange() {
         })
       });
 
-      const data = await res.json();
 
       if (data.success) {
-        closeStageModal();
+        closeStageModal(true);
         showToast(`${newStage} sent to subcontracting — ${vendorName}`, "success");
-        fetchJobCard();
+        await fetchJobCard();
       } else {
         showToast(data.error || "Failed", "error");
       }
     } catch (e) {
-      showToast("Server error", "error");
+      reportTraceabilitySaveError(e);
     }
 
     return;
@@ -2395,7 +2433,7 @@ async function proceedStageChange() {
   // complete current subcontract and move next process normally.
   if (isSubcontract) {
     try {
-      const res = await fetch("/api/wip/subcontract_complete", {
+      const data = await saveTraceabilityAction("/api/wip/subcontract_complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2406,17 +2444,16 @@ async function proceedStageChange() {
         })
       });
 
-      const data = await res.json();
 
       if (data.success) {
-        closeStageModal();
+        closeStageModal(true);
         showToast(data.message || "Subcontract completed", "success");
-        fetchJobCard();
+        await fetchJobCard();
       } else {
         showToast(data.error || "Update failed", "error");
       }
     } catch (e) {
-      showToast("Server error", "error");
+      reportTraceabilitySaveError(e);
     }
 
     return;
@@ -2428,13 +2465,11 @@ async function proceedStageChange() {
   const reworkRemarks = "";
 
   try {
-    if (pendingChange?.pqSfg) pendingChange.pqSaving = true;
     const modalActualQtyValue =
       document.getElementById("modal-actual-qty")?.value || null;
 
-    console.log("Sending actual_qty:", modalActualQtyValue);
 
-    const res = await fetch("/api/wip/update", {
+    const data = await saveTraceabilityAction("/api/wip/update", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -2452,28 +2487,28 @@ async function proceedStageChange() {
           source_process: pendingChange.currentStage,
           pq_request_id: pendingChange.pqRequestId
         } : {}),
-        rm_hold_reason: document.getElementById("rm-hold-reason-value")?.value || null
+        rm_hold_reason: document.getElementById("rm-hold-reason-value")?.value || null,
+        expected_current_stage: currentStage
       })
-    });
+    }, pendingChange.pqRequestId
+      ? () => readSfgMovementReceipt(jcNo, pendingChange.pqRequestId)
+      : undefined);
 
-    const data = await res.json();
 
     if (data.success) {
-      closeStageModal();
+      closeStageModal(true);
 
       let msg = `Stage changed to ${newStage}`;
       if (rejectedQty > 0) msg += ` | ${rejectedQty} rejected`;
       if (reworkQty > 0) msg += ` | ${reworkQty} sent for rework`;
 
       showToast(data.pq_sfg_movement_saved ? data.message : msg, "success");
-      fetchJobCard();
+      await fetchJobCard();
     } else {
       showToast(data.error || "Update failed", "error");
     }
   } catch (e) {
-    showToast("Server error — is Flask running?", "error");
-  } finally {
-    if (pendingChange?.pqSfg) pendingChange.pqSaving = false;
+    reportTraceabilitySaveError(e);
   }
 }
 
@@ -2481,16 +2516,17 @@ async function proceedStageChange() {
 document.addEventListener("click", function (e) {
   if (IS_OPERATOR_READ_ONLY) return;
   const modal = document.getElementById("stage-modal");
-  if (modal && e.target === modal) closeStageModal();
+  if (modal && e.target === modal) closeStageModal(true);
 });
 
 document.addEventListener("keydown", function (e) {
   if (IS_OPERATOR_READ_ONLY) return;
-  if (e.key === "Escape") closeStageModal();
+  if (e.key === "Escape") closeStageModal(true);
 });
 
 // ── Submit quality check ──────────────────────────────────────────────────────
 async function submitQualityCheck() {
+  if (stageSaveInProgress || qualitySaveInProgress) return;
   if (IS_OPERATOR_READ_ONLY) { showToast("This login has read-only access", "error"); return; }
   if (!currentData) return;
   const supervisor = document.getElementById("bottom-supervisor").value;
@@ -2526,27 +2562,22 @@ async function submitQualityCheck() {
 
   if (!valid) return;
 
+  const button = document.querySelector('.submit-bar .btn-submit');
+  qualitySaveInProgress = true;
+  if (button) button.disabled = true;
   try {
-    const res = await fetch("/api/quality_check", {
+    const data = await saveTraceabilityAction("/api/quality_check", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ job_card_no: currentData.job_card.job_card_no, details })
     });
-    const data = await res.json();
-    if (data.success) {
-      showToast(data.message, "success");
-      document.getElementById("results-section").style.display = "none";
-      document.getElementById("placeholder").style.display = "block";
-      document.getElementById("jc-input").value = "";
-      currentData = null;
-      // Show operator grid again after submit
-      if (IS_OPERATOR_READ_ONLY) {
-        const ov = document.getElementById("operator-view");
-        if (ov) { ov.style.display = "block"; loadOperatorView(); }
-      }
-    } else {
-      showToast(data.error, "error");
-    }
-  } catch (e) { showToast("Server error", "error"); }
+    showToast(data.message, "success");
+    fetchJobCard();
+  } catch (e) {
+    reportTraceabilitySaveError(e);
+  } finally {
+    qualitySaveInProgress = false;
+    if (button) button.disabled = false;
+  }
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────────
@@ -2646,23 +2677,25 @@ function closeRemoveProcessModal() {
 }
 
 async function confirmRemoveProcess() {
-  if (!_removeProcessPending) return;
+  if (!_removeProcessPending || stageSaveInProgress || qualitySaveInProgress) return;
   const { jobCardNo, itemName, processName } = _removeProcessPending;
+  if (!window.confirm("Remove " + processName + " from the shared Process Master? Eligible Job Cards with the same Child Code will also change. Completed or active manufacturing and historical mismatches are protected.")) return;
   const btn = document.getElementById("remove-process-confirm-btn");
   btn.textContent = "Removing...";
   btn.disabled = true;
+  stageSaveInProgress = true;
 
   try {
-    const res = await fetch("/api/wip/remove_process", {
+    const data = await saveTraceabilityAction("/api/wip/remove_process", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         job_card_no: jobCardNo,
         item_name: itemName,
         process_name: processName,
+        confirm_master_change: true,
       })
     });
-    const data = await res.json();
     closeRemoveProcessModal();
     if (data.success) {
       showToast(data.message, "success");
@@ -2672,8 +2705,9 @@ async function confirmRemoveProcess() {
     }
   } catch (e) {
     closeRemoveProcessModal();
-    showToast("Network error.", "error");
+    reportTraceabilitySaveError(e);
   } finally {
+    stageSaveInProgress = false;
     btn.textContent = "Remove";
     btn.disabled = false;
   }
@@ -4431,6 +4465,7 @@ function operatorOeeIsApplicable(card) {
   // Covers CNC/VMC variants such as:
   // CNC Machining, CNC Machining 1st Side, CNC Machining 2nd Side, etc.
   return (
+    processName === "finish operation" ||
     processName.startsWith("cnc machining") ||
     processName.startsWith("vmc machining")
   );
@@ -5406,6 +5441,7 @@ function operatorCollectOeePayloadV1(card) {
     .toLowerCase();
 
   if (
+    processName !== "finish operation" &&
     !processName.startsWith("cnc machining") &&
     !processName.startsWith("vmc machining")
   ) {
@@ -5563,6 +5599,7 @@ function operatorCollectOeePayloadV1(card) {
 
 
 async function confirmOperatorComplete() {
+  if (document.getElementById("operator-complete-confirm-btn")?.disabled) return;
   const activeIdx = _operatorActiveIdx;
   const card = operatorCards[activeIdx];
 
@@ -5690,7 +5727,7 @@ async function confirmOperatorComplete() {
   };
 
   try {
-    const response = await fetch("/api/wip/update", {
+    const data = await saveTraceabilityAction("/api/wip/update", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -5714,16 +5751,6 @@ async function confirmOperatorComplete() {
         oee: oeePayload
       })
     });
-
-    const data = await response.json();
-
-    if (!data.success) {
-      showToast(
-        data.error || "Failed to complete process",
-        "error"
-      );
-      return;
-    }
 
     closeOperatorCompleteModal();
 
@@ -5757,10 +5784,8 @@ async function confirmOperatorComplete() {
       await loadRecentlyCompleted();
     }
   } catch (error) {
-    showToast(
-      "Server error while completing the process.",
-      "error"
-    );
+    if (error.outcomeUnknown) await operatorRefreshWorkspaceV2(false);
+    showToast(error.message, "error");
   } finally {
     if (button && document.body.contains(button)) {
       button.innerHTML =
@@ -7129,6 +7154,7 @@ function operatorToggleUndoOtherV2() {
 
 
 async function confirmOperatorUndoV2() {
+  if (document.getElementById("operator-undo-confirm-btn-v2")?.disabled) return;
   const modal = document.getElementById(
     "operator-undo-modal-v2"
   );
@@ -7196,7 +7222,7 @@ async function confirmOperatorUndoV2() {
   }
 
   try {
-    const response = await fetch(
+    const data = await window.ERP.saveRequest(
       "/api/operator/undo_completion",
       {
         method: "POST",
@@ -7207,11 +7233,8 @@ async function confirmOperatorUndoV2() {
           completion_id: completionId,
           undo_reason: undoReason
         })
-      }
-    );
-
-    const data = await operatorReadJsonV2(
-      response
+      },
+      { key: 'operator-completion:' + completionId }
     );
 
     closeOperatorUndoModalV2();
@@ -7227,10 +7250,7 @@ async function confirmOperatorUndoV2() {
     await operatorRefreshWorkspaceV2(false);
 
   } catch (error) {
-    console.error(
-      "Operator Undo failed:",
-      error
-    );
+    if (error.outcomeUnknown) await operatorRefreshWorkspaceV2(false);
 
     operatorShowUndoInlineErrorV3(
       error.message ||
@@ -9084,6 +9104,7 @@ function openOperatorReceiveMaterialModalV3(card) {
 
 
 async function operatorSubmitReceiveMaterialV3() {
+  if (document.getElementById("operator-receive-submit-v3")?.disabled) return;
 
   const card =
     operatorReceiveMaterialCardV3;
@@ -9200,7 +9221,7 @@ async function operatorSubmitReceiveMaterialV3() {
 
   try {
 
-    const response = await fetch(
+    const result = await saveTraceabilityAction(
       "/api/wip/update",
       {
         method: "POST",
@@ -9237,22 +9258,6 @@ async function operatorSubmitReceiveMaterialV3() {
     );
 
 
-    const result =
-      await response.json();
-
-
-    if (
-      !response.ok
-      ||
-      result.success === false
-    ) {
-      throw new Error(
-        result.error
-        || "Unable to receive material."
-      );
-    }
-
-
     operatorCloseReceiveMaterialModalV3();
 
 
@@ -9282,10 +9287,7 @@ async function operatorSubmitReceiveMaterialV3() {
 
   } catch (error) {
 
-    console.error(
-      "Material receipt failed:",
-      error
-    );
+    if (error.outcomeUnknown) await operatorRefreshWorkspaceV2(false);
 
 
     showToast(

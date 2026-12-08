@@ -1,6 +1,7 @@
+import csv
 import re
 import time
-from io import BytesIO
+from io import BytesIO, StringIO
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
@@ -161,6 +162,28 @@ def _purchase_weight_mm_value(material):
         r"\s*MM\b",
         text,
     )
+
+    # RM_PARSER_NOSPACE_FALLBACK_V1
+    # Handle concatenated names like "RoundBarEN940MM"
+    # where grade runs into dimension with no spaces.
+    # Try last 3 then last 2 digits before MM, accept if 20-300mm.
+    if not values:
+        mm_match = re.search(
+            r"(\d{3,})\s*MM\b",
+            text,
+        )
+
+        if mm_match:
+            digits = mm_match.group(1)
+
+            for dim_len in (3, 2):
+                if len(digits) > dim_len:
+                    candidate = digits[-dim_len:]
+                    dim_val = int(candidate)
+
+                    if 20 <= dim_val <= 300:
+                        values = [candidate]
+                        break
 
     if not values:
         return None
@@ -826,6 +849,224 @@ def _parse_erp_stock_xls(file_bytes):
     return parsed_rows
 
 
+# ERP_STOCK_CSV_UPLOAD_V1
+def _parse_erp_stock_csv(file_bytes):
+
+    if not file_bytes:
+        raise ValueError(
+            "Uploaded ERP stock CSV file is empty."
+        )
+
+    text = None
+
+    # Support common ERP / Excel CSV encodings.
+    for encoding in (
+        "utf-8-sig",
+        "utf-16",
+        "cp1252",
+    ):
+        try:
+            text = file_bytes.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+
+    if text is None:
+        raise ValueError(
+            "Unable to decode ERP CSV file."
+        )
+
+    # Detect comma, semicolon or tab delimited CSV.
+    try:
+        dialect = csv.Sniffer().sniff(
+            text[:8192],
+            delimiters=",;\t",
+        )
+    except csv.Error:
+        dialect = csv.excel
+
+    reader = csv.reader(
+        StringIO(text),
+        dialect,
+    )
+
+    # Same ERP contract as XLS:
+    # Q = Material
+    # R = UOM
+    # S = Current Stock
+    MATERIAL_COL = 16
+    UOM_COL = 17
+    STOCK_COL = 18
+
+    grouped = {}
+    seen_source_rows = set()
+
+    source_row_count = 0
+    accepted_row_count = 0
+    skipped_row_count = 0
+    duplicate_row_count = 0
+
+    for values in reader:
+
+        if len(values) <= STOCK_COL:
+            skipped_row_count += 1
+            continue
+
+        material = _clean(
+            values[MATERIAL_COL]
+        )
+
+        uom = _clean(
+            values[UOM_COL]
+        )
+
+        stock_raw = values[
+            STOCK_COL
+        ]
+
+        source_row_count += 1
+
+        if not material or not uom:
+            skipped_row_count += 1
+            continue
+
+        material_lower = (
+            material
+            .strip()
+            .lower()
+        )
+
+        uom_lower = (
+            uom
+            .strip()
+            .lower()
+            .replace(".", "")
+        )
+
+        # Ignore ERP header rows.
+        if (
+            material_lower in (
+                "item details",
+                "item detail",
+                "material",
+                "material description",
+            )
+            and uom_lower in (
+                "uom",
+                "unit",
+                "unit of measure",
+            )
+        ):
+            skipped_row_count += 1
+            continue
+
+        try:
+            stock_text = (
+                str(stock_raw).strip()
+                if stock_raw not in (None, "")
+                else "0"
+            )
+
+            # Allow values such as 1,250.50.
+            stock_text = stock_text.replace(",", "")
+
+            current_stock = Decimal(
+                stock_text
+            )
+
+        except (
+            InvalidOperation,
+            TypeError,
+            ValueError,
+        ):
+            skipped_row_count += 1
+            continue
+
+        material_key = _material_key(
+            material
+        )
+
+        uom_key = _stock_uom_key(
+            uom
+        )
+
+        if (
+            not material_key
+            or not uom_key
+        ):
+            skipped_row_count += 1
+            continue
+
+        stock_key = (
+            material_key,
+            uom_key,
+        )
+
+        source_duplicate_key = (
+            material_key,
+            uom_key,
+            current_stock,
+        )
+
+        # Same duplicate rule as XLS:
+        # identical Material + UOM + Stock is counted once.
+        if source_duplicate_key in seen_source_rows:
+            duplicate_row_count += 1
+            continue
+
+        seen_source_rows.add(
+            source_duplicate_key
+        )
+
+        if stock_key not in grouped:
+
+            display_uom = uom
+
+            if uom_key == "mm":
+                display_uom = "mm"
+
+            elif uom_key == "no":
+                display_uom = "No"
+
+            grouped[stock_key] = {
+                "item_code": None,
+                "item_details": material,
+                "uom": display_uom,
+                "current_stock": Decimal("0"),
+                "rate": None,
+                "stock_value": None,
+                "item_category": "Raw Materials",
+                "item_group": "ERP QRS Import",
+            }
+
+        grouped[
+            stock_key
+        ]["current_stock"] += (
+            current_stock
+        )
+
+        accepted_row_count += 1
+
+    parsed_rows = list(
+        grouped.values()
+    )
+
+    if not parsed_rows:
+        raise ValueError(
+            "No valid ERP stock data found in CSV columns Q, R and S."
+        )
+
+    print(
+        "[ERP QRS CSV IMPORT] "
+        f"RowsRead={source_row_count} "
+        f"RowsAccepted={accepted_row_count} "
+        f"RowsSkipped={skipped_row_count} "
+        f"DuplicatesIgnored={duplicate_row_count} "
+        f"MaterialUOMGroups={len(parsed_rows)}"
+    )
+
+    return parsed_rows
+
 def _load_active_stock_upload():
     conn = None
     cursor = None
@@ -991,11 +1232,11 @@ def _attach_active_erp_stock_display(rows):
                 if stock < Decimal("0"):
                     stock = Decimal("0")
 
-                row["erp_stock"] = stock
+                row["erp_stock"] = stock_by_material[stock_key]
 
                 row["erp_stock_display"] = (
                     _format_shortage_qty(
-                        stock
+                        stock_by_material[stock_key]
                     )
                 )
 
@@ -1380,13 +1621,14 @@ def _load_raw_material_shortage(cutting_rows=None):
             FROM job_card_items ji
 
             JOIN job_cards jc
-                ON jc.job_card_no
-                 = ji.job_card_no
+                ON BINARY jc.job_card_no
+                 = BINARY ji.job_card_no
 
             JOIN job_card_process_days jpd
-                ON jpd.job_card_no
-                 = ji.job_card_no
-               AND jpd.process_name = 'Raw Material'
+                ON BINARY jpd.job_card_no
+                 = BINARY ji.job_card_no
+               AND LOWER(TRIM(jpd.process_name))
+                   = 'raw material'
                AND jpd.in_time IS NOT NULL
                AND jpd.out_time IS NULL
                AND COALESCE(jpd.is_completed, 0) = 0
@@ -1725,6 +1967,11 @@ def _load_raw_material_shortage(cutting_rows=None):
                     # RAW_MATERIAL_SHORTAGE_ITEM_COUNT_V1
                     "item_names": set(),
                     "days_in_stage": days,
+                    # PP_SO_ADVANCE_SPLIT_ROW_V1
+                    "so_item_count": 0,
+                    "advance_item_count": 0,
+                    "so_input_qty": Decimal("0"),
+                    "advance_input_qty": Decimal("0"),
                 }
 
             grouped[key]["shortage_qty"] += (
@@ -1745,10 +1992,16 @@ def _load_raw_material_shortage(cutting_rows=None):
                     grouped[key]["so_job_cards"].add(
                         job_card_no
                     )
+                    # PP_SO_ADVANCE_SPLIT_ROW_V1
+                    grouped[key]["so_item_count"] += 1
+                    grouped[key]["so_input_qty"] += qty
                 else:
                     grouped[key]["advance_job_cards"].add(
                         job_card_no
                     )
+                    # PP_SO_ADVANCE_SPLIT_ROW_V1
+                    grouped[key]["advance_item_count"] += 1
+                    grouped[key]["advance_input_qty"] += qty
 
             # RAW_MATERIAL_SHORTAGE_ITEM_COUNT_V1
             item_name = _clean(row.get("item_name"))
@@ -1882,6 +2135,11 @@ def _load_raw_material_shortage(cutting_rows=None):
                     "rm_required_qty": Decimal("0"),
                     "cutting_required_qty": Decimal("0"),
                     "cutting_item_count": 0,
+                    # PP_SO_ADVANCE_SPLIT_ROW_V1
+                    "so_item_count": 0,
+                    "advance_item_count": 0,
+                    "so_input_qty": Decimal("0"),
+                    "advance_input_qty": Decimal("0"),
                 }
 
             # Main Purchase Planning RM Requirement
@@ -1907,6 +2165,20 @@ def _load_raw_material_shortage(cutting_rows=None):
                     0,
                 )
                 or 0
+            )
+
+            # PP_SO_ADVANCE_SPLIT_ROW_V1
+            grouped[key]["so_item_count"] += int(
+                cutting_row.get("so_item_count", 0) or 0
+            )
+            grouped[key]["advance_item_count"] += int(
+                cutting_row.get("advance_item_count", 0) or 0
+            )
+            grouped[key]["so_input_qty"] += (
+                cutting_row.get("so_input_qty", Decimal("0")) or Decimal("0")
+            )
+            grouped[key]["advance_input_qty"] += (
+                cutting_row.get("advance_input_qty", Decimal("0")) or Decimal("0")
             )
 
             grouped[key]["so_job_cards"].update(
@@ -2068,11 +2340,11 @@ def _load_raw_material_shortage(cutting_rows=None):
                 # the inline editor and the edit audit log write
                 # against the snapshot, not against this adjusted view.
                 row["erp_stock_base"] = base_erp_stock
-                row["erp_stock"] = adjusted_erp_stock
+                row["erp_stock"] = base_erp_stock
 
                 row["erp_stock_display"] = (
                     _format_shortage_qty(
-                        adjusted_erp_stock
+                        base_erp_stock
                     )
                 )
 
@@ -2291,6 +2563,24 @@ def _load_raw_material_shortage(cutting_rows=None):
             for row in rows
         )
 
+        # PP_SO_ADVANCE_SPLIT_ROW_V1
+        pp_total_so_items = sum(
+            int(row.get("so_item_count") or 0)
+            for row in rows
+        )
+        pp_total_adv_items = sum(
+            int(row.get("advance_item_count") or 0)
+            for row in rows
+        )
+        pp_total_so_qty = sum(
+            (row.get("so_input_qty") or Decimal("0"))
+            for row in rows
+        )
+        pp_total_adv_qty = sum(
+            (row.get("advance_input_qty") or Decimal("0"))
+            for row in rows
+        )
+
         # RM_PURCHASE_WEIGHT_KG_V1
         total_purchase_weight_kg = sum(
             (
@@ -2373,6 +2663,75 @@ def _load_raw_material_shortage(cutting_rows=None):
         }
 
         rows.insert(0, total_row)
+
+        # PP_SO_ADVANCE_SPLIT_ROW_V1
+        if pp_total_so_items > 0 or pp_total_adv_items > 0:
+
+            _pp_so_lbl = (
+                str(pp_total_so_items) + " SO"
+                if pp_total_so_items > 0
+                else ""
+            )
+
+            _pp_adv_lbl = (
+                str(pp_total_adv_items) + " Adv"
+                if pp_total_adv_items > 0
+                else ""
+            )
+
+            _pp_split_items = (
+                _pp_so_lbl + " / " + _pp_adv_lbl
+                if _pp_so_lbl and _pp_adv_lbl
+                else _pp_so_lbl or _pp_adv_lbl
+            )
+
+            _pp_so_qty_lbl = (
+                _format_shortage_qty(pp_total_so_qty) + " SO"
+                if pp_total_so_items > 0
+                else ""
+            )
+
+            _pp_adv_qty_lbl = (
+                _format_shortage_qty(pp_total_adv_qty) + " Adv"
+                if pp_total_adv_items > 0
+                else ""
+            )
+
+            _pp_split_qty = (
+                _pp_so_qty_lbl + " / " + _pp_adv_qty_lbl
+                if _pp_so_qty_lbl and _pp_adv_qty_lbl
+                else _pp_so_qty_lbl or _pp_adv_qty_lbl
+            )
+
+            rows.insert(1, {
+                "material": "",
+                "uom": "",
+                "required_qty": None,
+                "required_display": "",
+                "erp_stock": None,
+                "erp_stock_base": None,
+                "erp_stock_display": "",
+                "erp_stock_consumed_qty": Decimal("0"),
+                "stock_matched": False,
+                "stock_match_count": 0,
+                "stock_editable": False,
+                "stock_item_id": None,
+                "planning_remark": "",
+                "shortage_qty": None,
+                "shortage_display": "",
+                "purchase_weight_kg": None,
+                "purchase_weight_display": "",
+                "purchase_weight_type": "",
+                "input_qty": None,
+                "input_qty_display": _pp_split_qty,
+                "item_count": None,
+                "item_count_display": _pp_split_items,
+                "jc_plan_display": "",
+                "days_in_stage": "",
+                "is_total": True,
+                "is_split_row": True,
+                "erp_stock_edit": None,
+            })
 
         elapsed = time.perf_counter() - started
 
@@ -2488,12 +2847,16 @@ def _load_cutting_pending():
             FROM job_card_items ji
 
             JOIN job_cards jc
-              ON jc.job_card_no = ji.job_card_no
+              ON BINARY jc.job_card_no
+               = BINARY ji.job_card_no
 
             JOIN job_card_process_days jpd
-              ON jpd.job_card_no = ji.job_card_no
+              ON BINARY jpd.job_card_no
+               = BINARY ji.job_card_no
 
-             AND jpd.process_name = 'Cutting'
+             AND LOWER(
+                    TRIM(jpd.process_name)
+                 ) = 'cutting'
 
              AND jpd.in_time IS NOT NULL
              AND jpd.out_time IS NULL
@@ -2722,6 +3085,11 @@ def _load_cutting_pending():
                     "so_job_cards": set(),
                     "advance_job_cards": set(),
                     "item_count": 0,
+                    # CP_SO_ADVANCE_SPLIT_ROW_V1
+                    "so_item_count": 0,
+                    "advance_item_count": 0,
+                    "so_input_qty": Decimal("0"),
+                    "advance_input_qty": Decimal("0"),
                     "days_in_stage": days,
                 }
 
@@ -2741,15 +3109,20 @@ def _load_cutting_pending():
                 row.get("so_no")
             )
 
+            # CP_SO_ADVANCE_SPLIT_ROW_V1
             if job_card_no:
                 if so_no:
                     grouped[key][
                         "so_job_cards"
                     ].add(job_card_no)
+                    grouped[key]["so_item_count"] += 1
+                    grouped[key]["so_input_qty"] += qty
                 else:
                     grouped[key][
                         "advance_job_cards"
                     ].add(job_card_no)
+                    grouped[key]["advance_item_count"] += 1
+                    grouped[key]["advance_input_qty"] += qty
 
             grouped[key]["item_count"] += 1
 
@@ -2903,6 +3276,27 @@ def _load_cutting_pending():
                 for row in rows
             )
 
+            # CP_SO_ADVANCE_SPLIT_ROW_V1
+            cp_total_so_items = sum(
+                int(row.get("so_item_count") or 0)
+                for row in rows
+            )
+
+            cp_total_adv_items = sum(
+                int(row.get("advance_item_count") or 0)
+                for row in rows
+            )
+
+            cp_total_so_qty = sum(
+                (row.get("so_input_qty") or Decimal("0"))
+                for row in rows
+            )
+
+            cp_total_adv_qty = sum(
+                (row.get("advance_input_qty") or Decimal("0"))
+                for row in rows
+            )
+
             total_so_count = len(
                 total_so_job_cards
             )
@@ -2962,6 +3356,60 @@ def _load_cutting_pending():
                 0,
                 total_row,
             )
+
+            # CP_SO_ADVANCE_SPLIT_ROW_V1
+            if cp_total_so_items > 0 or cp_total_adv_items > 0:
+
+                _cp_so_lbl = (
+                    str(cp_total_so_items) + " SO"
+                    if cp_total_so_items > 0
+                    else ""
+                )
+
+                _cp_adv_lbl = (
+                    str(cp_total_adv_items) + " Adv"
+                    if cp_total_adv_items > 0
+                    else ""
+                )
+
+                _cp_split_items = (
+                    _cp_so_lbl + " / " + _cp_adv_lbl
+                    if _cp_so_lbl and _cp_adv_lbl
+                    else _cp_so_lbl or _cp_adv_lbl
+                )
+
+                _cp_so_qty_lbl = (
+                    _format_shortage_qty(cp_total_so_qty) + " SO"
+                    if cp_total_so_items > 0
+                    else ""
+                )
+
+                _cp_adv_qty_lbl = (
+                    _format_shortage_qty(cp_total_adv_qty) + " Adv"
+                    if cp_total_adv_items > 0
+                    else ""
+                )
+
+                _cp_split_qty = (
+                    _cp_so_qty_lbl + " / " + _cp_adv_qty_lbl
+                    if _cp_so_qty_lbl and _cp_adv_qty_lbl
+                    else _cp_so_qty_lbl or _cp_adv_qty_lbl
+                )
+
+                rows.insert(1, {
+                    "material": "",
+                    "uom": "",
+                    "cutting_required": None,
+                    "cutting_required_display": "",
+                    "input_qty": None,
+                    "input_qty_display": _cp_split_qty,
+                    "item_count": None,
+                    "item_count_display": _cp_split_items,
+                    "jc_plan_display": "",
+                    "days_in_stage": "",
+                    "is_total": True,
+                    "is_split_row": True,
+                })
 
         elapsed = (
             time.perf_counter()
@@ -3029,11 +3477,14 @@ def _load_rm_stage_pending():
             FROM job_card_items ji
 
             JOIN job_cards jc
-                ON jc.job_card_no = ji.job_card_no
+                ON BINARY jc.job_card_no
+                 = BINARY ji.job_card_no
 
             JOIN job_card_process_days jpd
-                ON jpd.job_card_no = ji.job_card_no
-               AND jpd.process_name = 'Raw Material'
+                ON BINARY jpd.job_card_no
+                 = BINARY ji.job_card_no
+               AND LOWER(TRIM(jpd.process_name))
+                   = 'raw material'
                AND jpd.in_time IS NOT NULL
                AND jpd.out_time IS NULL
                AND COALESCE(jpd.is_completed, 0) = 0
@@ -3228,6 +3679,11 @@ def _load_rm_stage_pending():
                     "so_job_cards": set(),
                     "advance_job_cards": set(),
                     "item_count": 0,
+                    # RM_STAGE_SO_ADVANCE_SPLIT_V1
+                    "so_item_count": 0,
+                    "advance_item_count": 0,
+                    "so_input_qty": Decimal("0"),
+                    "advance_input_qty": Decimal("0"),
                     "days_in_stage": days,
                 }
 
@@ -3242,15 +3698,20 @@ def _load_rm_stage_pending():
                 row.get("job_card_no")
             )
 
+            # RM_STAGE_SO_ADVANCE_SPLIT_V1
             if job_card_no:
                 if _clean(row.get("so_no")):
                     grouped[key]["so_job_cards"].add(
                         job_card_no
                     )
+                    grouped[key]["so_item_count"] += 1
+                    grouped[key]["so_input_qty"] += qty
                 else:
                     grouped[key]["advance_job_cards"].add(
                         job_card_no
                     )
+                    grouped[key]["advance_item_count"] += 1
+                    grouped[key]["advance_input_qty"] += qty
 
             grouped[key]["days_in_stage"] = max(
                 grouped[key]["days_in_stage"],
@@ -3326,6 +3787,27 @@ def _load_rm_stage_pending():
                 for row in rows
             )
 
+            # RM_STAGE_SO_ADVANCE_SPLIT_V1
+            total_so_items = sum(
+                int(row.get("so_item_count") or 0)
+                for row in rows
+            )
+
+            total_adv_items = sum(
+                int(row.get("advance_item_count") or 0)
+                for row in rows
+            )
+
+            total_so_qty = sum(
+                (row.get("so_input_qty") or Decimal("0"))
+                for row in rows
+            )
+
+            total_adv_qty = sum(
+                (row.get("advance_input_qty") or Decimal("0"))
+                for row in rows
+            )
+
             total_days = max(
                 int(row.get("days_in_stage") or 0)
                 for row in rows
@@ -3397,6 +3879,62 @@ def _load_rm_stage_pending():
                 "days_in_stage": total_days,
                 "is_total": True,
             })
+
+            # RM_STAGE_SO_ADVANCE_SPLIT_ROW_V1
+            # Summary row showing SO vs Advance breakdown.
+            if total_so_items > 0 or total_adv_items > 0:
+
+                so_label = (
+                    str(total_so_items) + " SO"
+                    if total_so_items > 0
+                    else ""
+                )
+
+                adv_label = (
+                    str(total_adv_items) + " Adv"
+                    if total_adv_items > 0
+                    else ""
+                )
+
+                split_items_display = (
+                    so_label + " / " + adv_label
+                    if so_label and adv_label
+                    else so_label or adv_label
+                )
+
+                so_qty_label = (
+                    _format_shortage_qty(total_so_qty) + " SO"
+                    if total_so_items > 0
+                    else ""
+                )
+
+                adv_qty_label = (
+                    _format_shortage_qty(total_adv_qty) + " Adv"
+                    if total_adv_items > 0
+                    else ""
+                )
+
+                split_qty_display = (
+                    so_qty_label + " / " + adv_qty_label
+                    if so_qty_label and adv_qty_label
+                    else so_qty_label or adv_qty_label
+                )
+
+                rows.insert(1, {
+                    "material": "",
+                    "uom": "",
+                    "required_qty": None,
+                    "required_display": "",
+                    "input_qty": None,
+                    "input_qty_display": split_qty_display,
+                    "item_count": None,
+                    "item_count_display": split_items_display,
+                    "jc_plan_display": "",
+                    "days_in_stage": "",
+                    "is_total": True,
+                    "is_split_row": True,
+                })
+
 
         elapsed = time.perf_counter() - started
 
@@ -3691,7 +4229,7 @@ def upload_stock():
             url_for(
                 "raw_material_shortage.index",
                 stock_upload="error",
-                stock_message="Please select an ERP stock .xls file.",
+                stock_message="Please select an ERP stock .xls or .csv file.",
             )
         )
 
@@ -3699,21 +4237,31 @@ def upload_stock():
         uploaded.filename
     )[:255]
 
-    if not original_filename.lower().endswith(".xls"):
+    filename_lower = original_filename.lower()
+
+    if not (
+        filename_lower.endswith(".xls")
+        or filename_lower.endswith(".csv")
+    ):
         return redirect(
             url_for(
                 "raw_material_shortage.index",
                 stock_upload="error",
-                stock_message="Only ERP .xls stock files are supported.",
+                stock_message="Only ERP .xls and .csv stock files are supported.",
             )
         )
 
     try:
         file_bytes = uploaded.read()
 
-        stock_rows = _parse_erp_stock_xls(
-            file_bytes
-        )
+        if filename_lower.endswith(".csv"):
+            stock_rows = _parse_erp_stock_csv(
+                file_bytes
+            )
+        else:
+            stock_rows = _parse_erp_stock_xls(
+                file_bytes
+            )
 
     except Exception as exc:
         return redirect(
@@ -4112,21 +4660,31 @@ def update_material_receipt_status():
 )
 def update_planning_row():
 
-    role = _clean(
-        session.get("role")
-    ).lower()
+    # RM_PURCHASE_PLANNING_DYNAMIC_EDIT_ACCESS_V1
+    # Purchase Planning inline edit follows System Page Access.
+    conn_access = None
+    cursor_access = None
 
-    is_gaurang_special = (
-        is_gaurang_special_user()
-    )
+    try:
+        conn_access = get_connection()
+        cursor_access = conn_access.cursor()
 
-    if (
-        role not in ("admin", "plant_head", "purchase")
-        and not is_gaurang_special
-    ):
-        return redirect(
-            url_for("pages.index")
-        )
+        if not has_page_access(
+            cursor_access,
+            session.get("role"),
+            session.get("user_id"),
+            PAGE_RAW_MATERIAL_PLANNING,
+        ):
+            return redirect(
+                url_for("pages.index")
+            )
+
+    finally:
+        if cursor_access:
+            cursor_access.close()
+
+        if conn_access:
+            conn_access.close()
 
     material = _clean(
         request.form.get("material")
@@ -5216,6 +5774,169 @@ def index():
         )
     )
 
+    # RM_AVAILABLE_MATERIAL_TAB_V1
+    # Split into purchase (shortage > 0) and available (shortage <= 0).
+    _pp_data = [
+        r for r in shortage_rows
+        if not r.get("is_total")
+        and not r.get("is_split_row")
+        and (
+            r.get("shortage_qty")
+            or Decimal("0")
+        ) > 0
+    ]
+
+    _av_data = [
+        r for r in shortage_rows
+        if not r.get("is_total")
+        and not r.get("is_split_row")
+        and (
+            r.get("shortage_qty")
+            or Decimal("0")
+        ) <= 0
+    ]
+
+    def _build_tab_rows(data_rows):
+        if not data_rows:
+            return []
+
+        t_input = sum(
+            (r.get("input_qty") or Decimal("0"))
+            for r in data_rows
+        )
+        t_items = sum(
+            int(r.get("item_count") or 0)
+            for r in data_rows
+        )
+        t_so_items = sum(
+            int(r.get("so_item_count") or 0)
+            for r in data_rows
+        )
+        t_adv_items = sum(
+            int(r.get("advance_item_count") or 0)
+            for r in data_rows
+        )
+        t_so_qty = sum(
+            (r.get("so_input_qty") or Decimal("0"))
+            for r in data_rows
+        )
+        t_adv_qty = sum(
+            (r.get("advance_input_qty") or Decimal("0"))
+            for r in data_rows
+        )
+
+        t_shortage_by_uom = {}
+        t_so_jcs = set()
+        t_adv_jcs = set()
+        for r in data_rows:
+            u = r.get("uom") or ""
+            t_shortage_by_uom.setdefault(u, Decimal("0"))
+            t_shortage_by_uom[u] += (
+                r.get("shortage_qty") or Decimal("0")
+            )
+            t_so_jcs.update(r.get("so_job_cards", set()))
+            t_adv_jcs.update(r.get("advance_job_cards", set()))
+
+        if len(t_shortage_by_uom) == 1:
+            t_uom, t_short = next(iter(t_shortage_by_uom.items()))
+            t_short_disp = _format_shortage_qty(t_short)
+        else:
+            t_uom = ""
+            t_short = None
+            t_short_disp = ""
+
+        t_so_c = len(t_so_jcs)
+        t_adv_c = len(t_adv_jcs)
+        if t_so_c > 0 and t_adv_c > 0:
+            t_jc_plan = str(t_so_c) + " SO / Advance Plan"
+        elif t_so_c > 0:
+            t_jc_plan = str(t_so_c) + " SO"
+        elif t_adv_c > 0:
+            t_jc_plan = "Advance Plan"
+        else:
+            t_jc_plan = ""
+
+        t_pw = sum(
+            (r.get("purchase_weight_kg") or Decimal("0"))
+            for r in data_rows
+            if r.get("purchase_weight_kg") is not None
+        )
+        pw_incomplete = any(
+            not _is_forging_ring(r.get("material"))
+            and _stock_uom_key(r.get("uom")) == "mm"
+            and (r.get("shortage_qty") or Decimal("0")) > 0
+            and r.get("purchase_weight_kg") is None
+            for r in data_rows
+        )
+
+        total_row = {
+            "material": "TOTAL",
+            "uom": t_uom,
+            "required_qty": None,
+            "required_display": "",
+            "erp_stock": None,
+            "erp_stock_base": None,
+            "erp_stock_display": "",
+            "erp_stock_consumed_qty": Decimal("0"),
+            "stock_matched": False,
+            "stock_match_count": 0,
+            "stock_editable": False,
+            "stock_item_id": None,
+            "planning_remark": "",
+            "shortage_qty": t_short,
+            "shortage_display": t_short_disp,
+            "purchase_weight_kg": None if pw_incomplete else t_pw,
+            "purchase_weight_display": "-" if pw_incomplete else _format_purchase_weight_kg(t_pw),
+            "purchase_weight_type": "total",
+            "input_qty": t_input,
+            "input_qty_display": _format_shortage_qty(t_input),
+            "jc_plan_display": t_jc_plan,
+            "item_count": t_items,
+            "item_count_display": str(t_items),
+            "days_in_stage": "",
+            "is_total": True,
+            "erp_stock_edit": None,
+        }
+
+        result = [total_row]
+
+        if t_so_items > 0 or t_adv_items > 0:
+            so_l = str(t_so_items) + " SO" if t_so_items > 0 else ""
+            adv_l = str(t_adv_items) + " Adv" if t_adv_items > 0 else ""
+            split_items = (so_l + " / " + adv_l) if so_l and adv_l else (so_l or adv_l)
+            so_q = _format_shortage_qty(t_so_qty) + " SO" if t_so_items > 0 else ""
+            adv_q = _format_shortage_qty(t_adv_qty) + " Adv" if t_adv_items > 0 else ""
+            split_qty = (so_q + " / " + adv_q) if so_q and adv_q else (so_q or adv_q)
+            result.append({
+                "material": "", "uom": "",
+                "required_qty": None, "required_display": "",
+                "erp_stock": None, "erp_stock_base": None,
+                "erp_stock_display": "",
+                "erp_stock_consumed_qty": Decimal("0"),
+                "stock_matched": False, "stock_match_count": 0,
+                "stock_editable": False, "stock_item_id": None,
+                "planning_remark": "",
+                "shortage_qty": None, "shortage_display": "",
+                "purchase_weight_kg": None,
+                "purchase_weight_display": "",
+                "purchase_weight_type": "",
+                "input_qty": None,
+                "input_qty_display": split_qty,
+                "item_count": None,
+                "item_count_display": split_items,
+                "jc_plan_display": "",
+                "days_in_stage": "",
+                "is_total": True,
+                "is_split_row": True,
+                "erp_stock_edit": None,
+            })
+
+        result.extend(data_rows)
+        return result
+
+    purchase_rows = _build_tab_rows(_pp_data)
+    available_rows = _build_tab_rows(_av_data)
+
     # RM_STAGE_PENDING_LOADER_V1
     # Raw Material Planning tab shows Raw Material stage only.
     # Purchase Planning keeps the combined RM + Cutting set.
@@ -5241,6 +5962,10 @@ def index():
         active_page="raw_material_shortage",
         is_gaurang_special=is_gaurang_special,
         shortage_rows=shortage_rows,
+
+        # RM_AVAILABLE_MATERIAL_TAB_V1
+        purchase_rows=purchase_rows,
+        available_rows=available_rows,
 
         # RM_STAGE_PENDING_LOADER_V1
         rm_stage_rows=rm_stage_rows,

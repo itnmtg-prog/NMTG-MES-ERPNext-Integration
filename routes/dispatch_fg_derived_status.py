@@ -17,21 +17,11 @@ from collections import defaultdict
 from routes.dispatch_auto_approval import (
     GROUP_FIELDS,
     _group_key,
-    _is_c_level_description,
-    _route_milestones,
     _fetch_target_records,
+    _required_sfg_members,
+    _route_requirements,
 )
 
-QC_PROCESS_NAME = "quality check"
-
-
-def _qc_positions(route):
-    return [
-        index
-        for index, stage in enumerate(route)
-        if str(stage.get("process_name") or "").strip().casefold()
-        == QC_PROCESS_NAME
-    ]
 
 
 def _fg_group_key(cur, item_id):
@@ -56,16 +46,6 @@ def _fg_group_key(cur, item_id):
     return tuple(row.get(field) for field in GROUP_FIELDS)
 
 
-def _is_l1_member(member):
-    """The writer's Level 1 test, copied by reference not by hand."""
-    return (
-        int(member.get("has_direct_assembly_link") or 0) == 1
-        and int(member.get("has_nested_assembly_link") or 0) == 0
-        and bool(str(member.get("hierarchy_item_name") or "").strip())
-        and not _is_c_level_description(member.get("hierarchy_item_name"))
-    )
-
-
 def _routes_for(cur, job_card_numbers):
     routes = defaultdict(list)
 
@@ -75,8 +55,7 @@ def _routes_for(cur, job_card_numbers):
 
         cur.execute("""
             SELECT id, job_card_no, process_name,
-                   COALESCE(is_completed, 0) AS is_completed,
-                   out_time
+                   COALESCE(is_completed, 0) AS is_completed
             FROM job_card_process_days
             WHERE job_card_no IN (""" + placeholders + """)
             ORDER BY job_card_no, id
@@ -132,26 +111,17 @@ def explain_fg_clearance(cur, item_id):
     )
     result["is_dispatched"] = int(primary.get("is_dispatched") or 0)
 
-    l1_members = [m for m in members if _is_l1_member(m)]
+    l1_members = _required_sfg_members(members)
+    required_ids = {member["item_id"] for member in l1_members}
 
     for member in members:
-        if _is_l1_member(member):
+        if member["item_id"] in required_ids:
             continue
         result["excluded"].append({
             "job_card_no": str(member.get("job_card_no") or ""),
             "child_code": str(member.get("child_code") or ""),
             "item_name": str(member.get("hierarchy_item_name") or ""),
-            "reason": (
-                "not a direct BOM assembly child"
-                if int(member.get("has_direct_assembly_link") or 0) != 1
-                else "nested below Level 1"
-                if int(member.get("has_nested_assembly_link") or 0) == 1
-                else "C level item description"
-                if _is_c_level_description(
-                    member.get("hierarchy_item_name")
-                )
-                else "no BOM item description"
-            ),
+            "reason": "outside the required SFG set for this FG",
         })
 
     l1_job_cards = sorted({
@@ -163,7 +133,7 @@ def explain_fg_clearance(cur, item_id):
 
     if not l1_job_cards:
         reason = (
-            "No Level 1 assembled child job card is linked to this FG, "
+            "No required SFG job card is linked to this FG, "
             "so automatic clearance cannot evaluate it"
         )
         result["ppc_blockers"].append(reason)
@@ -183,51 +153,28 @@ def explain_fg_clearance(cur, item_id):
         child_code = code_by_card.get(card, "")
         label = card + (" (" + child_code + ")" if child_code else "")
 
-        # Authoritative readiness, from the writer's own function.
-        ppc_ready, quality_ready = _route_milestones(route)
-
-        positions = _qc_positions(route)
+        pre_qc, qc_rows = _route_requirements(route)
+        pending = [
+            str(stage.get("process_name") or "") for stage in pre_qc
+            if int(stage.get("is_completed") or 0) != 1
+        ]
+        qc_completed = bool(qc_rows) and all(
+            int(stage.get("is_completed") or 0) == 1 for stage in qc_rows
+        )
         entry = {
             "job_card_no": card,
             "child_code": child_code,
             "label": label,
             "process_count": len(route),
-            "qc_row_count": len(positions),
-            "ppc_ready": bool(ppc_ready),
-            "quality_ready": bool(quality_ready),
-            "pre_qc_total": 0,
-            "pre_qc_done": 0,
-            "pre_qc_pending": [],
-            "qc_completed": False,
-            "fail_closed": "",
+            "qc_row_count": len(qc_rows),
+            "ppc_ready": bool(qc_rows) and not pending,
+            "quality_ready": qc_completed and not pending,
+            "pre_qc_total": len(pre_qc),
+            "pre_qc_done": len(pre_qc) - len(pending),
+            "pre_qc_pending": pending,
+            "qc_completed": qc_completed,
+            "fail_closed": "" if qc_rows else "no Quality Check process on the route",
         }
-
-        if len(positions) == 0:
-            entry["fail_closed"] = "no Quality Check process on the route"
-        elif len(positions) > 1:
-            entry["fail_closed"] = (
-                str(len(positions))
-                + " Quality Check rows on the route, which is ambiguous"
-            )
-        elif positions[0] < 1:
-            entry["fail_closed"] = (
-                "Quality Check is the first process, so there is no "
-                "pre QC work to verify"
-            )
-        else:
-            qc_index = positions[0]
-            pre_qc = route[:qc_index]
-            pending = [
-                str(p.get("process_name") or "")
-                for p in pre_qc
-                if not int(p.get("is_completed") or 0)
-            ]
-            entry["pre_qc_total"] = len(pre_qc)
-            entry["pre_qc_done"] = len(pre_qc) - len(pending)
-            entry["pre_qc_pending"] = pending
-            entry["qc_completed"] = bool(
-                int(route[qc_index].get("is_completed") or 0)
-            )
 
         if entry["fail_closed"]:
             message = label + ": " + entry["fail_closed"]

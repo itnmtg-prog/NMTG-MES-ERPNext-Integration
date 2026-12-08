@@ -7,6 +7,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 export default defineConfig({
+  // NMTG_DATA_VIEW_TABLE_V1
+  resolve: {
+    dedupe: ["vue", "primevue"]
+  },
+
   plugins: [
     vue()
   ],

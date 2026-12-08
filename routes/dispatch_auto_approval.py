@@ -1,10 +1,10 @@
-# NMTG_AUTO_APPROVAL_V22
-# LOCAL: Targeted FG PPC/Quality approval from L1 Traceability completion.
+# Targeted FG PPC and QC1 approvals from saved Job Card completion flags.
 # Actual Job Card process routes are authoritative.
 # Manual approval decisions are never overwritten.
 
 import re
 from collections import defaultdict
+import re
 
 
 SYSTEM_AUTHOR = "SYSTEM - Traceability"
@@ -47,47 +47,41 @@ def _group_key(row):
     return tuple(row.get(field) for field in GROUP_FIELDS)
 
 
+def _required_sfg_members(members):
+    """Prefer direct assembled SFGs, with a saved Job Card fallback for missing BOM links."""
+    sfg = [
+        member for member in members
+        if str(member.get("child_code") or "").strip()
+        and not _is_c_level_description(
+            member.get("hierarchy_item_name") or member.get("item_name")
+        )
+    ]
+    direct = [member for member in sfg if member.get("has_direct_assembly_link")]
+    return direct or [member for member in sfg if not member.get("has_nested_assembly_link")]
+
+
+def _route_requirements(route):
+    """Return required production and QC rows up to the last saved Quality Check."""
+    qc_rows = [
+        (index, stage) for index, stage in enumerate(route)
+        if " ".join(str(stage.get("process_name") or "").split()).casefold() == "quality check"
+    ]
+    if not qc_rows:
+        return [], []
+    quality_indices = {index for index, _ in qc_rows}
+    production = [
+        stage for index, stage in enumerate(route[:qc_rows[-1][0]])
+        if index not in quality_indices
+    ]
+    return production, [stage for _, stage in qc_rows]
+
+
 def _route_milestones(route):
-    """Return PPC/Quality readiness from one saved Job Card route."""
-    quality_positions = [
-        index
-        for index, stage in enumerate(route)
-        if str(stage.get("process_name") or "").strip().casefold()
-        == "quality check"
-    ]
-
-    # Missing or duplicate Quality Check stages are ambiguous and fail closed.
-    if len(quality_positions) != 1:
+    production, quality = _route_requirements(route)
+    if not quality:
         return False, False
-
-    quality_index = quality_positions[0]
-    if quality_index < 1:
-        return False, False
-
-    ppc_ready = all(
-        int(stage.get("is_completed") or 0) == 1
-        for stage in route[:quality_index]
-    )
-    quality_ready = (
-        ppc_ready
-        and int(route[quality_index].get("is_completed") or 0) == 1
-    )
-    return ppc_ready, quality_ready
-
-
-def _route_milestone_rows(route):
-    """Return the saved pre-Quality and Quality completion rows."""
-    quality_positions = [
-        index
-        for index, stage in enumerate(route)
-        if str(stage.get("process_name") or "").strip().casefold()
-        == "quality check"
-    ]
-    if len(quality_positions) != 1 or quality_positions[0] < 1:
-        return None, None
-
-    quality_index = quality_positions[0]
-    return route[quality_index - 1], route[quality_index]
+    ppc_ready = all(int(stage.get("is_completed") or 0) == 1 for stage in production)
+    return ppc_ready, ppc_ready and all(int(stage.get("is_completed") or 0) == 1 for stage in quality)
 
 
 def _normalized_process_name(value):
@@ -224,7 +218,7 @@ def _target_group_keys(cursor, job_card_no=None, assembly_keys=None):
                     assembly_name
                 FROM job_cards
                 WHERE job_card_no = %s
-                  AND NULLIF(TRIM(so_no), '') IS NOT NULL
+                  AND NULLIF(TRIM(parent_code), '') IS NOT NULL
                   AND NULLIF(TRIM(work_order_no), '') IS NOT NULL
                   AND NULLIF(TRIM(assembly_name), '') IS NOT NULL
             """, (target,))
@@ -244,7 +238,7 @@ def _target_group_keys(cursor, job_card_no=None, assembly_keys=None):
                     FROM job_cards
                     WHERE TRIM(job_card_no) REGEXP '^[0-9]+$'
                       AND CAST(TRIM(job_card_no) AS UNSIGNED) = %s
-                      AND NULLIF(TRIM(so_no), '') IS NOT NULL
+                      AND NULLIF(TRIM(parent_code), '') IS NOT NULL
                       AND NULLIF(TRIM(work_order_no), '') IS NOT NULL
                       AND NULLIF(TRIM(assembly_name), '') IS NOT NULL
                     LIMIT 2
@@ -262,10 +256,29 @@ def _target_group_keys(cursor, job_card_no=None, assembly_keys=None):
 
 
 def _fetch_target_records(cursor, group_keys):
-    records = []
+    # NMTG_DP_REQ_REUSE_V5: Within the planning rows API only, reuse
+    # hierarchy records already loaded for auto approvals when calculating
+    # FG stage quantities. The cache lives in Flask's request context.
+    # Other endpoints continue to read fresh rows as before.
+    from flask import g, has_request_context
 
-    for offset in range(0, len(group_keys), 100):
-        batch = group_keys[offset:offset + 100]
+    cache = (
+        getattr(g, '_nmtg_dp_group_cache_v5', None)
+        if has_request_context() else None
+    )
+    records = []
+    if cache is None:
+        fetch_keys = group_keys
+    else:
+        # Copy to prevent the stage calculation from modifying cached rows.
+        for key in group_keys:
+            records.extend(dict(row) for row in cache.get(key, ()))
+        fetch_keys = list(dict.fromkeys(
+            key for key in group_keys if key not in cache
+        ))
+
+    for offset in range(0, len(fetch_keys), 100):
+        batch = fetch_keys[offset:offset + 100]
         root_codes = sorted({
             str(key[3]).strip()
             for key in batch
@@ -366,7 +379,21 @@ def _fetch_target_records(cursor, group_keys):
               AND (""" + clauses + """)
             ORDER BY ji.id
         """, tuple(root_codes) + group_params)
-        records.extend(cursor.fetchall() or [])
+        fetched = cursor.fetchall() or []
+        records.extend(fetched)
+        if cache is not None:
+            # Cache only when every returned row matches an exact group key.
+            # If the database collation matches a non-exact spelling, leave
+            # this batch uncached; the original fetched result remains intact.
+            by_key = {key: [] for key in batch}
+            for row in fetched:
+                key = _group_key(row)
+                if key not in by_key:
+                    break
+                by_key[key].append(dict(row))
+            else:
+                for key in batch:
+                    cache[key] = tuple(by_key[key])
 
     return records
 
@@ -376,9 +403,8 @@ def synchronize_automatic_approvals(
     """
     Synchronize only explicitly targeted FG assembly groups.
 
-    BOM data is used only to verify hierarchy relationships. PPC and Quality
-    completion are calculated exclusively from each Job Card's saved
-    job_card_process_days route, ordered by its persisted row id.
+    Determine required SFGs within the existing FG group. The saved route
+    order and completion flags are the only inputs to process readiness.
     """
     cursor = connection.cursor(dictionary=True)
 
@@ -400,7 +426,7 @@ def synchronize_automatic_approvals(
         job_cards = set()
 
         for members in groups.values():
-            if any(int(member["is_dispatched"] or 0) for member in members):
+            if any(member.get("is_dispatched") for member in members):
                 continue
 
             primary = min(members, key=lambda member: int(member["item_id"]))
@@ -409,7 +435,8 @@ def synchronize_automatic_approvals(
                 primary["ppc_updated_by"],
                 primary["ppc_note"],
             )
-            quality_needed = not _manual_decision(
+            ppc_can_clear = ppc_needed or _status(primary["ppc_status"]) == "Approved"
+            quality_needed = ppc_can_clear and not _manual_decision(
                 primary["quality_status"],
                 primary["quality_updated_by"],
                 primary["quality_note"],
@@ -417,38 +444,21 @@ def synchronize_automatic_approvals(
             if not (ppc_needed or quality_needed):
                 continue
 
-            # A final L1 milestone must be a directly linked assembled child.
-            # Nested links are L0/deeper hierarchy. A direct child carrying the
-            # established -C designation is also L0, but the suffix alone is
-            # never sufficient: the verified BOM assembly link is required.
-            l1_members = [
-                member
-                for member in members
-                if int(member.get("has_direct_assembly_link") or 0) == 1
-                and int(member.get("has_nested_assembly_link") or 0) == 0
-                and bool(str(member.get("hierarchy_item_name") or "").strip())
-                and not _is_c_level_description(
-                    member.get("hierarchy_item_name")
-                )
-            ]
-            if not l1_members:
-                continue
-
-            l1_job_cards = sorted({
-                str(member.get("job_card_no") or "").strip()
-                for member in l1_members
+            sfg_job_cards = sorted({
+                str(member["job_card_no"]).strip()
+                for member in _required_sfg_members(members)
                 if str(member.get("job_card_no") or "").strip()
             })
-            if not l1_job_cards:
+            if not sfg_job_cards:
                 continue
 
             candidates.append((
                 int(primary["item_id"]),
-                l1_job_cards,
+                sfg_job_cards,
                 ppc_needed,
                 quality_needed,
             ))
-            job_cards.update(l1_job_cards)
+            job_cards.update(sfg_job_cards)
 
         if not candidates:
             return 0
@@ -464,8 +474,7 @@ def synchronize_automatic_approvals(
                     id,
                     job_card_no,
                     process_name,
-                    is_completed,
-                    out_time
+                    is_completed, out_time
                 FROM job_card_process_days
                 WHERE job_card_no IN (""" + placeholders + """)
                 ORDER BY job_card_no, id
@@ -474,10 +483,10 @@ def synchronize_automatic_approvals(
                 processes[str(process["job_card_no"]).strip()].append(process)
 
         approval_candidates = []
-        for item_id, l1_job_cards, ppc_needed, quality_needed in candidates:
+        for item_id, sfg_job_cards, ppc_needed, quality_needed in candidates:
             results = [
                 _route_milestones(processes.get(job_card, []))
-                for job_card in l1_job_cards
+                for job_card in sfg_job_cards
             ]
             ppc_eligible = ppc_needed and all(result[0] for result in results)
             quality_eligible = (
@@ -486,44 +495,19 @@ def synchronize_automatic_approvals(
             if not (ppc_eligible or quality_eligible):
                 continue
 
-            milestone_rows = [
-                _route_milestone_rows(processes.get(job_card, []))
-                for job_card in l1_job_cards
-            ]
+            ready_routes = [_route_requirements(processes[card]) for card in sfg_job_cards]
             approval_candidates.append((
-                item_id,
-                ppc_eligible,
-                quality_eligible,
-                [rows[0] for rows in milestone_rows],
-                [rows[1] for rows in milestone_rows],
+                item_id, ppc_eligible, quality_eligible,
+                [row for production, _ in ready_routes for row in production],
+                [row for _, quality in ready_routes for row in quality],
             ))
 
         if not approval_candidates:
             return 0
 
-        audit_job_cards = {
-            str(row.get("job_card_no") or "").strip()
-            for candidate in approval_candidates
-            for rows in (candidate[3], candidate[4])
-            for row in rows
-            if str(row.get("job_card_no") or "").strip()
-        }
-        audit_matches = _load_completion_audits(cursor, audit_job_cards)
+        audit_matches = _load_completion_audits(cursor, job_cards)
         updates = 0
-
-        for (
-            item_id,
-            ppc_eligible,
-            quality_eligible,
-            ppc_milestones,
-            quality_milestones,
-        ) in approval_candidates:
-            ppc_author = _approval_author(ppc_milestones, audit_matches)
-            quality_author = _approval_author(
-                quality_milestones,
-                audit_matches,
-            )
-
+        for item_id, ppc_eligible, quality_eligible, production, quality in approval_candidates:
             cursor.execute("""
                 INSERT IGNORE INTO dispatch_planning_approvals
                     (job_card_item_id)
@@ -540,7 +524,7 @@ def synchronize_automatic_approvals(
                       AND COALESCE(ppc_status, 'Pending') = 'Pending'
                       AND COALESCE(TRIM(ppc_updated_by), '') = ''
                       AND COALESCE(TRIM(ppc_note), '') = ''
-                """, (ppc_author, item_id))
+                """, (_approval_author(production, audit_matches), item_id))
                 updates += cursor.rowcount
 
             if quality_eligible:
@@ -550,10 +534,11 @@ def synchronize_automatic_approvals(
                         quality_updated_by = %s,
                         quality_updated_at = NOW()
                     WHERE job_card_item_id = %s
+                      AND ppc_status = 'Approved'
                       AND COALESCE(quality_status, 'Pending') = 'Pending'
                       AND COALESCE(TRIM(quality_updated_by), '') = ''
                       AND COALESCE(TRIM(quality_note), '') = ''
-                """, (quality_author, item_id))
+                """, (_approval_author(quality, audit_matches), item_id))
                 updates += cursor.rowcount
 
         if updates:
@@ -566,3 +551,14 @@ def synchronize_automatic_approvals(
 
     finally:
         cursor.close()
+
+
+def synchronize_after_process_completion(connection, job_card_no):
+    """Run after the process commit so a sync failure cannot undo production."""
+    from flask import current_app
+
+    try:
+        return synchronize_automatic_approvals(connection, job_card_no=job_card_no)
+    except Exception:
+        current_app.logger.exception("FG approval synchronization failed for JC %s", job_card_no)
+        return 0

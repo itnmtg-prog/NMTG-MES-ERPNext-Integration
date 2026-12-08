@@ -346,9 +346,9 @@ def oee_results():
                 )
 
                 if (
-                    process_key.startswith(
+                    (process_key == "finish operation" or process_key.startswith(
                         "cnc machining"
-                    )
+                    ))
                     or process_key.startswith(
                         "vmc machining"
                     )
@@ -981,6 +981,3442 @@ def oee_entry_get(entry_id):
         try: conn.close()
         except Exception: pass
 
+
+@oee_bp.route("/api/oee/entry/<int:entry_id>/combinable", methods=["GET"])
+def oee_entry_combinable_v1(entry_id):
+    """Combinable processes for an entry's edit drawer: the route stages
+    from the entry's own process forward (no subcontract / QC / Store),
+    plus the set currently combined on this entry."""
+    role = str(_sess().get("role") or "").strip().lower()
+    if role not in ("operator", "supervisor", "admin", "plant_head"):
+        return _utf8_jsonify({"success": False, "error": "OEE access denied."}), 403
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            "SELECT id, job_card_no, job_card_item_id, process_name "
+            "FROM oee_entries WHERE id=%s LIMIT 1",
+            (entry_id,),
+        )
+        e = cursor.fetchone()
+        if not e:
+            return _utf8_jsonify({"success": False, "error": "OEE entry not found."}), 404
+        anchor = str(e.get("process_name") or "").strip()
+        jc = str(e.get("job_card_no") or "").strip()
+        cursor.execute(
+            "SELECT process_name, COALESCE(is_subcontract,0) AS sub "
+            "FROM job_card_process_days WHERE job_card_no=%s "
+            "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+            (jc,),
+        )
+        route = cursor.fetchall() or []
+        options = []
+        for r in route:
+            kk = _oee_cre_key(r["process_name"])
+            nm = str(r["process_name"]).strip()
+            if int(r["sub"] or 0) == 1:
+                continue
+            if kk == _oee_cre_key("Quality Check") or kk.startswith("store"):
+                continue
+            options.append(nm)
+        cursor.execute(
+            "SELECT process_name FROM oee_run_processes WHERE oee_entry_id=%s "
+            "ORDER BY route_sequence",
+            (entry_id,),
+        )
+        current = [str(r["process_name"]).strip() for r in (cursor.fetchall() or [])]
+        if not current:
+            current = [anchor] if anchor else []
+        return _utf8_jsonify({
+            "success": True,
+            "anchor": anchor,
+            "options": options,
+            "current": current,
+        })
+    finally:
+        try:
+            cursor.close()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@oee_bp.route("/api/oee-machine/auto-advance-previous", methods=["POST"])
+def oee_auto_advance_previous_v1():
+    """DRAFT: auto-create OEE entries for the stages between where the
+    quantity currently sits and a target process, excluding CNC 1st Side,
+    so the operator can run the target stage. Subcontract stages are moved
+    through without an entry."""
+    role = str(_sess().get("role") or "").strip().lower()
+    if role not in ("operator", "supervisor", "admin", "plant_head"):
+        return _utf8_jsonify({"success": False, "error": "OEE access denied."}), 403
+    data = _body()
+    jc = str(data.get("job_card_no") or "").strip()
+    item_name = str(data.get("item_name") or "").strip()
+    target = str(data.get("target_process") or "").strip()
+    try:
+        machine_id = int(data.get("machine_id") or 0)
+    except (TypeError, ValueError):
+        machine_id = 0
+    op_master = data.get("operator_master_id")
+    op_user = data.get("operator_user_id") or _sess().get("user_id")
+    op_emp = data.get("operator_employee_no")
+    op_name = str(data.get("operator_name") or "").strip()
+    shift = str(data.get("shift_name") or "Shift 1").strip()
+    edate = str(data.get("entry_date") or "").strip()
+    if not jc or not target:
+        return _utf8_jsonify({"success": False, "error": "job_card_no and target_process are required."}), 400
+
+    def kk(v):
+        return " ".join(str(v or "").strip().lower().split())
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        if not edate:
+            cursor.execute("SELECT CURDATE() AS d")
+            edate = str(cursor.fetchone()["d"])
+        if item_name:
+            cursor.execute("SELECT id FROM job_card_items WHERE job_card_no=%s AND item_name=%s LIMIT 1", (jc, item_name))
+        else:
+            cursor.execute("SELECT id, item_name FROM job_card_items WHERE job_card_no=%s LIMIT 1", (jc,))
+        it = cursor.fetchone()
+        if not it:
+            return _utf8_jsonify({"success": False, "error": "Job card item not found."}), 404
+        item_id = int(it["id"])
+        if not item_name:
+            item_name = str(it.get("item_name") or "")
+
+        mach = {}
+        if machine_id:
+            cursor.execute("SELECT machine_no, machine_name, machine_category, zone FROM oee_machines WHERE id=%s LIMIT 1", (machine_id,))
+            mach = cursor.fetchone() or {}
+
+        cursor.execute(
+            "SELECT id, process_name, COALESCE(is_subcontract,0) AS sub "
+            "FROM job_card_process_days WHERE job_card_no=%s "
+            "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+            (jc,),
+        )
+        route = cursor.fetchall() or []
+        keys = [kk(r["process_name"]) for r in route]
+        try:
+            target_idx = keys.index(kk(target))
+        except ValueError:
+            return _utf8_jsonify({"success": False, "error": "Target process not in route."}), 400
+
+        cursor.execute(
+            "SELECT process_name, COALESCE(qty_available,0) AS a "
+            "FROM job_card_stage_qty WHERE job_card_item_id=%s", (item_id,),
+        )
+        avail = {}
+        for r in cursor.fetchall() or []:
+            avail[kk(r["process_name"])] = int(r["a"] or 0)
+        # OEE_AUTOADV_PARTIAL_V1: advance only quantity already produced past
+        # CNC 1st Side; do not pull un-produced pieces still waiting at 1st Side.
+        first_side_idx = -1
+        for i in range(len(keys)):
+            if keys[i] == kk("CNC Machining 1st Side"):
+                first_side_idx = i
+                break
+        src_idx = None
+        for i in range(len(keys)):
+            if i <= first_side_idx:
+                continue
+            if avail.get(keys[i], 0) > 0:
+                src_idx = i
+                break
+        if src_idx is None:
+            return _utf8_jsonify({"success": False, "error": "No produced quantity available past CNC 1st Side. Complete a CNC 1st Side entry first."}), 409
+        if src_idx >= target_idx:
+            return _utf8_jsonify({"success": False, "error": "Quantity is already at or past the target stage."}), 409
+        Q = avail[keys[src_idx]]
+
+        def stage(proc):
+            cursor.execute(
+                "SELECT id, COALESCE(qty_available,0) AS a, COALESCE(qty_moved_out,0) AS m "
+                "FROM job_card_stage_qty WHERE job_card_item_id=%s "
+                "AND LOWER(TRIM(process_name))=LOWER(TRIM(%s)) LIMIT 1 FOR UPDATE",
+                (item_id, proc),
+            )
+            return cursor.fetchone()
+
+        filled = []
+        for ri in range(src_idx, target_idx):
+            P = str(route[ri]["process_name"]).strip()
+            Pnext = str(route[ri + 1]["process_name"]).strip()
+            is_first = (kk(P) == kk("CNC Machining 1st Side"))
+            is_sub = int(route[ri]["sub"] or 0) == 1
+            srow = stage(P)
+            if not srow or int(srow["a"]) < Q:
+                return _utf8_jsonify({"success": False, "error": "Not enough quantity at '" + P + "' to advance."}), 409
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available-%s, "
+                "qty_moved_out=qty_moved_out+%s, updated_at=NOW() WHERE id=%s",
+                (Q, Q, srow["id"]),
+            )
+            drow = stage(Pnext)
+            if drow:
+                cursor.execute("UPDATE job_card_stage_qty SET qty_available=qty_available+%s, updated_at=NOW() WHERE id=%s", (Q, drow["id"]))
+            else:
+                cursor.execute(
+                    "INSERT INTO job_card_stage_qty (job_card_item_id, job_card_no, process_name, qty_available) VALUES (%s,%s,%s,%s)",
+                    (item_id, jc, Pnext, Q),
+                )
+            cursor.execute(
+                "INSERT INTO job_card_qty_movements (job_card_item_id, job_card_no, from_process, to_process, qty_moved, qty_pending_after, source_type, source_id, created_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,'AUTO',0,NOW())",
+                (item_id, jc, P, Pnext, Q, int(srow["a"]) - Q),
+            )
+            cursor.execute(
+                "UPDATE job_card_process_days SET in_time=COALESCE(in_time,NOW()), out_time=NOW(), is_completed=1, end_date=CURDATE() "
+                "WHERE id=%s", (route[ri]["id"],),
+            )
+            if (not is_first) and (not is_sub):
+                cursor.execute(
+                    "INSERT INTO oee_entries "
+                    "(job_card_item_id, job_card_no, item_name, process_name, machine_id, machine_no, machine_name, machine_category, zone, "
+                    "operator_user_id, operator_master_id, operator_employee_no, operator_name, entry_date, shift_name, "
+                    "start_time, end_time, cycle_minutes, cycle_seconds, load_unload_minutes, load_unload_seconds, "
+                    "ok_qty, rejected_qty, hold_qty, total_qty, planned_minutes, entry_state, record_status, remarks, created_at) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'00:00:00','00:00:00',0,0,0,0,%s,0,0,%s,0,'COMPLETED','active','AUTO_PREV_STAGE',NOW())",
+                    (item_id, jc, item_name, P, machine_id, (mach.get("machine_no") or ""), (mach.get("machine_name") or ""),
+                     (mach.get("machine_category") or ""), (mach.get("zone") or ""), op_user, op_master, (op_emp or ""), (op_name or ""),
+                     edate, shift, Q, Q),
+                )
+                filled.append(P)
+
+        cursor.execute("UPDATE job_card_items SET wip_status=%s WHERE id=%s", (target, item_id))
+        conn.commit()
+        from routes.dispatch_auto_approval import synchronize_after_process_completion
+        synchronize_after_process_completion(conn, jc)
+        return _utf8_jsonify({"success": True, "filled": filled, "target": target, "qty": Q})
+    except Exception as ex:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return _utf8_jsonify({"success": False, "error": "Auto-advance failed: " + str(ex)}), 500
+    finally:
+        try:
+            cursor.close()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+
+
+# OEE_PROCESS_CHANGE_REFLOW_V1
+# Change an OEE entry's single process to any other stage in the job
+# card route (earlier or later) and re-flow the quantity ledger:
+# reverse this entry's current movement, relocate the quantity to the
+# chosen stage, re-apply the forward movement to that stage's next
+# step, reset wip_status, and collapse any combined span to the single
+# new process. Reversible later by the same reverse helper.
+def _oee_process_change_reflow_v1(cursor, existing, merged, new_proc):
+    entry_id = int(existing["id"])
+    item_id = int(existing.get("job_card_item_id") or 0)
+    jc = str(existing.get("job_card_no") or "").strip()
+    old_proc = str(existing.get("process_name") or "").strip()
+    new_proc = str(new_proc or "").strip()
+    ok = int(merged.get("ok_qty") or 0)
+    rej = int(merged.get("rejected_qty") or 0)
+    hold = int(merged.get("hold_qty") or 0)
+    total = ok + rej + hold
+
+    if item_id <= 0:
+        return False, "This entry has no job card item link."
+    if not new_proc:
+        return False, "A process is required."
+    if _oee_cre_key(new_proc) == _oee_cre_key(old_proc):
+        return True, None
+
+    cursor.execute(
+        "SELECT id, process_name, COALESCE(is_subcontract,0) AS sub "
+        "FROM job_card_process_days WHERE job_card_no=%s "
+        "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+        (jc,),
+    )
+    route = cursor.fetchall() or []
+    keys = [_oee_cre_key(r["process_name"]) for r in route]
+    try:
+        new_idx = keys.index(_oee_cre_key(new_proc))
+    except ValueError:
+        return False, "Process '%s' is not in this job card's route." % new_proc
+    new_name = str(route[new_idx]["process_name"]).strip()
+    new_next = ""
+    if (new_idx + 1) < len(route):
+        new_next = str(route[new_idx + 1]["process_name"]).strip()
+
+    rok, rerr = _oee_reverse_movements_on_delete_v1(cursor, entry_id)
+    if not rok:
+        return False, rerr
+
+    def _stage(proc):
+        cursor.execute(
+            "SELECT id, COALESCE(qty_available,0) AS a FROM job_card_stage_qty "
+            "WHERE job_card_item_id=%s AND LOWER(TRIM(process_name))=LOWER(TRIM(%s)) "
+            "LIMIT 1 FOR UPDATE",
+            (item_id, proc),
+        )
+        return cursor.fetchone()
+
+    def _ensure(proc):
+        r = _stage(proc)
+        if r:
+            return r
+        cursor.execute(
+            "INSERT INTO job_card_stage_qty (job_card_item_id, job_card_no, "
+            "process_name, qty_available) VALUES (%s,%s,%s,0)",
+            (item_id, jc, proc),
+        )
+        return _stage(proc)
+
+    resting = old_proc
+
+    if total > 0:
+        rs = _ensure(resting)
+        if int(rs["a"]) < total:
+            return False, ("Quantity for this entry is no longer available at '%s'; "
+                           "reverse later movements in Traceability first." % resting)
+        # relocate the whole lot from the old resting stage to the new process
+        cursor.execute(
+            "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+            "updated_at=NOW() WHERE id=%s",
+            (total, rs["id"]),
+        )
+        ns = _ensure(new_name)
+        cursor.execute(
+            "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+            "updated_at=NOW() WHERE id=%s",
+            (total, ns["id"]),
+        )
+        src = _ensure(new_name)
+        if new_next:
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "qty_moved_out=qty_moved_out+%s, qty_hold=qty_hold+%s, "
+                "qty_rejected=qty_rejected+%s, updated_at=NOW() WHERE id=%s",
+                (total, ok, hold, rej, src["id"]),
+            )
+            dest = _ensure(new_next)
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (ok, dest["id"]),
+            )
+            cursor.execute(
+                "INSERT INTO job_card_qty_movements (job_card_item_id, job_card_no, "
+                "from_process, to_process, qty_moved, qty_rejected, qty_hold, "
+                "qty_pending_after, source_type, source_id, created_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'OEE',%s,NOW())",
+                (item_id, jc, new_name, new_next, ok, rej, hold, 0, entry_id),
+            )
+            cursor.execute(
+                "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+                (new_next, item_id),
+            )
+        else:
+            # new process is the final route stage: qty rests here
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "qty_hold=qty_hold+%s, qty_rejected=qty_rejected+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (rej + hold, hold, rej, src["id"]),
+            )
+            cursor.execute(
+                "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+                (new_name, item_id),
+            )
+
+    cursor.execute("DELETE FROM oee_run_processes WHERE oee_entry_id=%s", (entry_id,))
+    cursor.execute(
+        "INSERT INTO oee_run_processes (oee_entry_id, job_card_no, job_card_item_id, "
+        "process_day_id, process_name, route_sequence, is_start_process, is_end_process) "
+        "VALUES (%s,%s,%s,%s,%s,%s,1,1)",
+        (entry_id, jc, item_id, route[new_idx]["id"], new_name, new_idx + 1),
+    )
+    return True, None
+
+
+
+# OEE_SPAN_REFLOW_V1
+# Unified edit reflow for an OEE entry's process selection. Accepts a
+# list of 1..N route processes (any direction). One name = plain
+# process change (replace); two or more = a combined run spanning the
+# earliest to the latest selected stage. Reverses the entry's current
+# movement, relocates the quantity to the span start, completes the
+# in-span route stages, pushes OK qty past the span end, resets
+# wip_status, rebuilds oee_run_processes, and sets the entry's primary
+# process to the span start. Reversible by the same reverse helper.
+def _oee_span_reflow_v1(cursor, existing, merged, names):
+    entry_id = int(existing["id"])
+    item_id = int(existing.get("job_card_item_id") or 0)
+    jc = str(existing.get("job_card_no") or "").strip()
+    old_proc = str(existing.get("process_name") or "").strip()
+    ok = int(merged.get("ok_qty") or 0)
+    rej = int(merged.get("rejected_qty") or 0)
+    hold = int(merged.get("hold_qty") or 0)
+    total = ok + rej + hold
+
+    names = [str(x or "").strip() for x in (names or []) if str(x or "").strip()]
+    if not names:
+        return False, "Select at least one process."
+    if item_id <= 0:
+        return False, "This entry has no job card item link."
+
+    cursor.execute(
+        "SELECT id, process_name, COALESCE(is_subcontract,0) AS sub "
+        "FROM job_card_process_days WHERE job_card_no=%s "
+        "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+        (jc,),
+    )
+    route = cursor.fetchall() or []
+    keys = [_oee_cre_key(r["process_name"]) for r in route]
+
+    sel_idx = []
+    for n in names:
+        try:
+            sel_idx.append(keys.index(_oee_cre_key(n)))
+        except ValueError:
+            return False, "Process '%s' is not in this job card's route." % n
+    sel_idx = sorted(set(sel_idx))
+    start_idx, end_idx = sel_idx[0], sel_idx[-1]
+
+    for i in range(start_idx, end_idx + 1):
+        r = route[i]
+        kk = _oee_cre_key(r["process_name"])
+        if int(r["sub"] or 0) == 1:
+            return False, "Subcontract process '%s' cannot be part of this run." % str(r["process_name"]).strip()
+        if kk == _oee_cre_key("Quality Check") or kk.startswith("store"):
+            return False, "'%s' cannot be part of this run." % str(r["process_name"]).strip()
+
+    start_name = str(route[start_idx]["process_name"]).strip()
+    after_name = ""
+    if (end_idx + 1) < len(route):
+        after_name = str(route[end_idx + 1]["process_name"]).strip()
+
+    # no-op guard: identical selection to what the entry already carries
+    cursor.execute(
+        "SELECT process_name FROM oee_run_processes WHERE oee_entry_id=%s ORDER BY route_sequence",
+        (entry_id,),
+    )
+    cur = [_oee_cre_key(r["process_name"]) for r in (cursor.fetchall() or [])]
+    if not cur and old_proc:
+        cur = [_oee_cre_key(old_proc)]
+    if sorted(set(_oee_cre_key(route[i]["process_name"]) for i in sel_idx)) == sorted(set(cur)):
+        return True, None
+
+    rok, rerr = _oee_reverse_movements_on_delete_v1(cursor, entry_id)
+    if not rok:
+        # OEE_SPAN_LABEL_ONLY_V1 fallback: the quantity can't be cleanly
+        # reversed (a later entry consumed it, or stale balances). Correct the
+        # entry's process/combine record and the OEE Summary label only; leave
+        # the physical quantity ledger (stage_qty / movements) untouched.
+        cursor.execute("DELETE FROM oee_run_processes WHERE oee_entry_id=%s", (entry_id,))
+        for _i in sel_idx:
+            cursor.execute(
+                "INSERT INTO oee_run_processes (oee_entry_id, job_card_no, job_card_item_id, "
+                "process_day_id, process_name, route_sequence, is_start_process, is_end_process) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                (entry_id, jc, item_id, route[_i]["id"], str(route[_i]["process_name"]).strip(),
+                 _i + 1, 1 if _i == start_idx else 0, 1 if _i == end_idx else 0),
+            )
+        cursor.execute("UPDATE oee_entries SET process_name=%s WHERE id=%s", (start_name, entry_id))
+        return True, None
+
+    def _stage(proc):
+        cursor.execute(
+            "SELECT id, COALESCE(qty_available,0) AS a FROM job_card_stage_qty "
+            "WHERE job_card_item_id=%s AND LOWER(TRIM(process_name))=LOWER(TRIM(%s)) "
+            "LIMIT 1 FOR UPDATE",
+            (item_id, proc),
+        )
+        return cursor.fetchone()
+
+    def _ensure(proc):
+        r = _stage(proc)
+        if r:
+            return r
+        cursor.execute(
+            "INSERT INTO job_card_stage_qty (job_card_item_id, job_card_no, "
+            "process_name, qty_available) VALUES (%s,%s,%s,0)",
+            (item_id, jc, proc),
+        )
+        return _stage(proc)
+
+    resting = old_proc
+    if total > 0:
+        rs = _ensure(resting)
+        if int(rs["a"]) < total:
+            return False, ("Quantity for this entry is no longer available at '%s'; "
+                           "reverse later movements in Traceability first." % resting)
+        if _oee_cre_key(resting) != _oee_cre_key(start_name):
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "updated_at=NOW() WHERE id=%s",
+                (total, rs["id"]),
+            )
+            ns = _ensure(start_name)
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (total, ns["id"]),
+            )
+        for i in range(start_idx + 1, end_idx + 1):
+            cursor.execute(
+                "UPDATE job_card_process_days SET in_time=COALESCE(in_time,NOW()), "
+                "out_time=NOW(), is_completed=1, end_date=CURDATE() WHERE id=%s",
+                (route[i]["id"],),
+            )
+        src = _ensure(start_name)
+        if after_name:
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "qty_moved_out=qty_moved_out+%s, qty_hold=qty_hold+%s, "
+                "qty_rejected=qty_rejected+%s, updated_at=NOW() WHERE id=%s",
+                (total, ok, hold, rej, src["id"]),
+            )
+            dest = _ensure(after_name)
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (ok, dest["id"]),
+            )
+            cursor.execute(
+                "INSERT INTO job_card_qty_movements (job_card_item_id, job_card_no, "
+                "from_process, to_process, qty_moved, qty_rejected, qty_hold, "
+                "qty_pending_after, source_type, source_id, created_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'OEE',%s,NOW())",
+                (item_id, jc, start_name, after_name, ok, rej, hold, 0, entry_id),
+            )
+            cursor.execute(
+                "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+                (after_name, item_id),
+            )
+        else:
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=GREATEST(qty_available-%s,0), "
+                "qty_hold=qty_hold+%s, qty_rejected=qty_rejected+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (rej + hold, hold, rej, src["id"]),
+            )
+            cursor.execute(
+                "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+                (start_name, item_id),
+            )
+
+    cursor.execute("DELETE FROM oee_run_processes WHERE oee_entry_id=%s", (entry_id,))
+    for i in sel_idx:
+        cursor.execute(
+            "INSERT INTO oee_run_processes (oee_entry_id, job_card_no, job_card_item_id, "
+            "process_day_id, process_name, route_sequence, is_start_process, is_end_process) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            (entry_id, jc, item_id, route[i]["id"], str(route[i]["process_name"]).strip(),
+             i + 1, 1 if i == start_idx else 0, 1 if i == end_idx else 0),
+        )
+    cursor.execute("UPDATE oee_entries SET process_name=%s WHERE id=%s", (start_name, entry_id))
+    return True, None
+
+# OEE_CORRECTION_PREVIEW_V1
+# Read-only correction assessment. Existing save routes are untouched.
+@oee_bp.route("/api/oee/entry/correction-preview", methods=["GET"])
+def oee_entry_correction_preview_v1():
+    from decimal import Decimal, InvalidOperation
+
+    role = str(_sess().get("role") or "").strip().lower()
+    if role not in ("admin", "supervisor", "plant_head"):
+        return _utf8_jsonify({
+            "success": False, "error": "Access denied."
+        }), 403
+
+    p = _args()
+
+    def _whole(value):
+        if isinstance(value, bool):
+            raise ValueError("Quantity must be a non-negative whole number.")
+        try:
+            v = Decimal(str(value).strip())
+        except (InvalidOperation, ValueError):
+            raise ValueError("Quantity must be a non-negative whole number.")
+        if not v.is_finite() or v < 0 or v != v.to_integral_value():
+            raise ValueError("Quantity must be a non-negative whole number.")
+        return int(v)
+
+    try:
+        entry_id = _whole(p.get("entry_id", ""))
+        if entry_id < 1:
+            raise ValueError("Positive entry_id is required.")
+    except ValueError as exc:
+        return _utf8_jsonify({
+            "success": False, "error": str(exc)
+        }), 400
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            "SELECT id, job_card_item_id, job_card_no, process_name, "
+            "ok_qty, rejected_qty, hold_qty, record_status, entry_state "
+            "FROM oee_entries WHERE id=%s LIMIT 1",
+            (entry_id,)
+        )
+        e = cursor.fetchone()
+
+        if not e:
+            return _utf8_jsonify({
+                "success": False, "error": "Entry not found."
+            }), 404
+
+        fields = ("ok_qty", "rejected_qty", "hold_qty")
+        old = {k: int(e.get(k) or 0) for k in fields}
+
+        try:
+            new = {k: _whole(p.get(k, old[k])) for k in fields}
+        except ValueError as exc:
+            return _utf8_jsonify({
+                "success": False, "error": str(exc)
+            }), 400
+
+        delta = {k: new[k] - old[k] for k in fields}
+
+        old_jc = str(e.get("job_card_no") or "").strip()
+        old_proc = str(e.get("process_name") or "").strip()
+        new_jc = str(p.get("job_card_no", old_jc)).strip()
+        new_proc = str(p.get("process_name", old_proc)).strip()
+
+        def key(s):
+            return " ".join(str(s or "").strip().casefold().split())
+
+        identity_change = (
+            new_jc != old_jc or key(new_proc) != key(old_proc)
+        )
+
+        cursor.execute(
+            "SELECT id, job_card_item_id, job_card_no, "
+            "from_process, to_process, "
+            "COALESCE(qty_moved,0) AS qty_moved, "
+            "COALESCE(qty_rejected,0) AS qty_rejected, "
+            "COALESCE(qty_hold,0) AS qty_hold, "
+            "COALESCE(qty_pending_after,0) AS qty_pending_after "
+            "FROM job_card_qty_movements "
+            "WHERE UPPER(TRIM(source_type))=%s AND source_id=%s "
+            "ORDER BY id LIMIT 3",
+            ("OEE", entry_id)
+        )
+
+        moves = cursor.fetchall() or []
+        mv = moves[0] if len(moves) == 1 else None
+        stages = []
+
+        if mv and e.get("job_card_item_id"):
+            cursor.execute(
+                "SELECT process_name, "
+                "COALESCE(qty_available,0) AS qty_available, "
+                "COALESCE(qty_moved_out,0) AS qty_moved_out, "
+                "COALESCE(qty_hold,0) AS qty_hold, "
+                "COALESCE(qty_rejected,0) AS qty_rejected "
+                "FROM job_card_stage_qty WHERE job_card_item_id=%s "
+                "AND (LOWER(TRIM(process_name))=LOWER(TRIM(%s)) "
+                "OR LOWER(TRIM(process_name))=LOWER(TRIM(%s)))",
+                (
+                    e["job_card_item_id"],
+                    mv["from_process"],
+                    mv["to_process"]
+                )
+            )
+            stages = cursor.fetchall() or []
+
+        result = "REVIEW_REQUIRED"
+        reason = "Correction requires full ledger validation."
+        dependencies = {"checked": False}
+
+        if str(e.get("record_status") or "").lower() != "active":
+            result = "INACTIVE_ENTRY"
+            reason = "Entry is not active."
+
+        elif new == old and not identity_change:
+            result = "NO_CHANGE"
+            reason = "Requested values match the entry."
+
+        elif identity_change:
+            result = "IDENTITY_CHANGE"
+            reason = "JC/process reassignment requires lineage validation."
+
+        elif not e.get("job_card_item_id"):
+            result = "MISSING_ITEM_LINK"
+            reason = "Job Card item relationship requires verification."
+
+        elif len(moves) != 1:
+            result = "MOVEMENT_LINK_REVIEW"
+            reason = "Exactly one linked OEE movement was expected."
+
+        elif (
+            int(mv.get("job_card_item_id") or 0)
+            != int(e["job_card_item_id"])
+            or str(mv.get("job_card_no") or "").strip() != old_jc
+            or key(mv.get("from_process")) != key(old_proc)
+        ):
+            result = "MOVEMENT_IDENTITY_MISMATCH"
+            reason = "Movement identity differs from the OEE entry."
+
+        elif any(
+            int(mv.get(m) or 0) != old[k]
+            for m, k in (
+                ("qty_moved", "ok_qty"),
+                ("qty_rejected", "rejected_qty"),
+                ("qty_hold", "hold_qty")
+            )
+        ):
+            result = "EXISTING_LEDGER_MISMATCH"
+            reason = "OEE quantity already differs from movement history."
+
+        elif delta["rejected_qty"] or delta["hold_qty"]:
+            result = "QUALITY_DELTA_REVIEW"
+            reason = "Hold/rejection correction requires separate accounting."
+
+        elif not str(mv.get("to_process") or "").strip():
+            result = "TERMINAL_MOVEMENT_REVIEW"
+            reason = "Terminal-stage correction requires reconciliation."
+
+        else:
+            frm = [
+                s for s in stages
+                if key(s.get("process_name")) == key(mv["from_process"])
+            ]
+            dst = [
+                s for s in stages
+                if key(s.get("process_name")) == key(mv["to_process"])
+            ]
+
+            if (
+                len(frm) != 1 or len(dst) != 1
+                or key(mv["from_process"]) == key(mv["to_process"])
+            ):
+                result = "STAGE_LINK_REVIEW"
+                reason = "Unique source and destination stages required."
+
+            else:
+                d = delta["ok_qty"]
+                src_post = int(frm[0]["qty_available"]) - d
+                dst_post = int(dst[0]["qty_available"]) + d
+                moved_post = int(frm[0]["qty_moved_out"]) + d
+
+                if min(src_post, dst_post, moved_post) < 0:
+                    result = "NEGATIVE_BALANCE_RISK"
+                    reason = "Proposed correction creates a negative balance."
+                else:
+                    # OEE_CORRECTION_DOWNSTREAM_PREVIEW_V2
+                    # Diagnostic only. No physical ledger mutations.
+                    cursor.execute(
+                        "SELECT COUNT(*) AS cnt, "
+                        "COALESCE(SUM(COALESCE(qty_moved,0)),0) AS moved, "
+                        "COALESCE(SUM(COALESCE(qty_rejected,0)),0) AS rejected, "
+                        "COALESCE(SUM(COALESCE(qty_hold,0)),0) AS held "
+                        "FROM job_card_qty_movements "
+                        "WHERE job_card_no=%s AND job_card_item_id=%s "
+                        "AND id>%s AND "
+                        "LOWER(TRIM(from_process))=LOWER(TRIM(%s))",
+                        (
+                            old_jc,
+                            int(e["job_card_item_id"]),
+                            int(mv["id"]),
+                            mv["to_process"]
+                        )
+                    )
+                    later = cursor.fetchone() or {}
+
+                    cursor.execute(
+                        "SELECT COUNT(*) AS n, "
+                        "COALESCE(SUM(CASE WHEN COALESCE(is_completed,0)<>0 "
+                        "OR out_time IS NOT NULL THEN 1 ELSE 0 END),0) AS done "
+                        "FROM job_card_process_days "
+                        "WHERE job_card_no=%s AND "
+                        "LOWER(TRIM(process_name))=LOWER(TRIM(%s))",
+                        (old_jc, mv["to_process"])
+                    )
+                    route = cursor.fetchone() or {}
+
+                    cursor.execute(
+                        "SELECT COALESCE(SUM(COALESCE(qty_moved,0)),0) AS moved "
+                        "FROM job_card_qty_movements "
+                        "WHERE job_card_no=%s AND job_card_item_id=%s "
+                        "AND LOWER(TRIM(from_process))=LOWER(TRIM(%s))",
+                        (
+                            old_jc,
+                            int(e["job_card_item_id"]),
+                            mv["from_process"]
+                        )
+                    )
+                    recorded_source = cursor.fetchone() or {}
+
+                    dependencies = {
+                        "checked": True,
+                        "later_destination_movements": int(later.get("cnt") or 0),
+                        "later_destination_qty_moved": int(later.get("moved") or 0),
+                        "later_destination_qty_rejected": int(later.get("rejected") or 0),
+                        "later_destination_qty_held": int(later.get("held") or 0),
+                        "destination_route_occurrences": int(route.get("n") or 0),
+                        "destination_route_closed": int(route.get("done") or 0),
+                        "source_ledger_moved_total": int(recorded_source.get("moved") or 0),
+                        "source_stage_moved_out": int(frm[0]["qty_moved_out"])
+                    }
+
+                    if dependencies["later_destination_movements"] or any(
+                        int(dst[0][k]) > 0
+                        for k in ("qty_moved_out", "qty_rejected", "qty_hold")
+                    ):
+                        # OEE_DOWNSTREAM_BALANCE_ASSESSMENT_V3
+                        # Evaluate aggregate flow without assuming lot lineage.
+                        cursor.execute(
+                            "SELECT COALESCE(SUM(COALESCE(qty_moved,0)),0) "
+                            "AS incoming FROM job_card_qty_movements "
+                            "WHERE job_card_item_id=%s "
+                            "AND LOWER(TRIM(to_process))=LOWER(TRIM(%s))",
+                            (int(e["job_card_item_id"]), mv["to_process"])
+                        )
+                        incoming = int(
+                            (cursor.fetchone() or {}).get("incoming") or 0
+                        )
+
+                        destination_accounted = sum(
+                            int(dst[0][k] or 0)
+                            for k in (
+                                "qty_available",
+                                "qty_moved_out",
+                                "qty_rejected",
+                                "qty_hold"
+                            )
+                        )
+
+                        reduction = max(-delta["ok_qty"], 0)
+                        source_consistent = (
+                            dependencies["source_ledger_moved_total"]
+                            == dependencies["source_stage_moved_out"]
+                        )
+                        destination_consistent = (
+                            incoming == destination_accounted
+                        )
+                        enough_remaining = (
+                            int(dst[0]["qty_available"]) >= reduction
+                        )
+
+                        dependencies["destination_incoming"] = incoming
+                        dependencies["destination_accounted"] = destination_accounted
+                        dependencies["source_history_consistent"] = source_consistent
+                        dependencies["destination_history_consistent"] = destination_consistent
+                        dependencies["enough_unprocessed_destination_qty"] = enough_remaining
+                        dependencies["proposed_reduction"] = reduction
+
+                        if (
+                            reduction > 0
+                            and source_consistent
+                            and destination_consistent
+                            and enough_remaining
+                        ):
+                            result = "DOWNSTREAM_BALANCE_CANDIDATE"
+                            reason = (
+                                "Current aggregate balances could absorb the "
+                                "reduction despite downstream activity. "
+                                "Lot ownership, completion state and other "
+                                "dependencies still require verification."
+                            )
+                        else:
+                            result = "DOWNSTREAM_RECONCILIATION_REQUIRED"
+                            reason = (
+                                "The requested correction cannot be established "
+                                "from the current aggregate balances alone."
+                            )
+
+                    elif dependencies["destination_route_occurrences"] != 1:
+                        result = "ROUTE_OCCURRENCE_REVIEW"
+                        reason = "Destination route occurrence is missing or ambiguous."
+
+                    elif dependencies["destination_route_closed"]:
+                        result = "COMPLETED_ROUTE_REVIEW"
+                        reason = "Destination process completion needs reconciliation."
+
+                    elif (
+                        dependencies["source_ledger_moved_total"]
+                        != dependencies["source_stage_moved_out"]
+                    ):
+                        result = "INCOMPLETE_MOVEMENT_HISTORY"
+                        reason = (
+                            "Source stage and recorded movement totals differ. "
+                            "Automatic correction is not yet safe."
+                        )
+
+                    else:
+                        result = "ISOLATED_DELTA_REVIEW"
+                        reason = (
+                            "No downstream dependency detected by these checks. "
+                            "Full transactional validation is still required."
+                        )
+
+        return _utf8_jsonify({
+            "success": True,
+            "mode": "READ_ONLY",
+            "entry_id": entry_id,
+            "classification": result,
+            "reason": reason,
+            "current": {
+                "job_card_no": old_jc,
+                "process_name": old_proc,
+                **old
+            },
+            "requested": {
+                "job_card_no": new_jc,
+                "process_name": new_proc,
+                **new
+            },
+            "quantity_delta": delta,
+            "linked_movement_count": len(moves),
+            "linked_movement": mv,
+            "stage_snapshots": stages,
+            "dependency_checks": dependencies,
+            "writes_performed": False
+        })
+
+    except Exception:
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Correction preview could not be completed."
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+# OEE_ISOLATED_PHYSICAL_CORRECTION_V1
+# Separate correction route. Existing entry and edit routes unchanged.
+@oee_bp.route("/api/oee/entry/isolated-ok-correction", methods=["POST"])
+def oee_isolated_ok_correction_v1():
+    from decimal import Decimal, InvalidOperation
+    from routes.oee_calculations import calculate_confirmed_excel_fields
+    from routes.oee_persistence import get_oee_formula_profile
+
+    actor = _sess()
+    role = str(actor.get("role") or "").strip().lower()
+    if role != "admin" or not actor.get("user_id"):
+        return _utf8_jsonify({
+            "success": False, "error": "Admin access required."
+        }), 403
+
+    payload = _body()
+    allowed = {
+        "entry_id", "expected_ok_qty", "new_ok_qty",
+        "reason", "confirm", "mode", "dry_run", "rollback_test"
+    }
+    if not isinstance(payload, dict) or set(payload) - allowed:
+        return _utf8_jsonify({
+            "success": False, "error": "Unsupported correction fields."
+        }), 400
+
+    # OEE_CORRECTION_TRANSACTION_ROLLBACK_TEST_V1
+    dry_run = payload.get("dry_run") is True
+    rollback_test = payload.get("rollback_test") is True
+
+    if dry_run and rollback_test:
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Only one test mode may be selected."
+        }), 400
+
+    if (
+        payload.get("mode") != "physical_stage_delta"
+        or (not dry_run and not rollback_test
+            and payload.get("confirm") is not True)
+    ):
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Explicit physical correction mode and confirmation required."
+        }), 400
+
+    # Disable real commits while DEV transaction testing is incomplete.
+    if not dry_run and not rollback_test:
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Real corrections are disabled pending DEV validation."
+        }), 409
+
+    def whole(value):
+        if isinstance(value, bool):
+            raise ValueError("Quantities must be whole numbers.")
+        try:
+            number = Decimal(str(value).strip())
+        except (InvalidOperation, ValueError):
+            raise ValueError("Quantities must be whole numbers.")
+        if (
+            not number.is_finite()
+            or number < 0
+            or number != number.to_integral_value()
+        ):
+            raise ValueError("Quantities must be non-negative whole numbers.")
+        return int(number)
+
+    try:
+        entry_id = whole(payload.get("entry_id"))
+        expected_ok = whole(payload.get("expected_ok_qty"))
+        new_ok = whole(payload.get("new_ok_qty"))
+        if entry_id < 1:
+            raise ValueError("Positive entry ID required.")
+        reason = str(payload.get("reason") or "").strip()
+        if not 8 <= len(reason) <= 500:
+            raise ValueError("Reason must be 8 to 500 characters.")
+    except ValueError as exc:
+        return _utf8_jsonify({
+            "success": False, "error": str(exc)
+        }), 400
+
+    conn = None
+    cursor = None
+    user_id = int(actor["user_id"])
+    user_name = str(
+        actor.get("full_name") or actor.get("username") or ""
+    )
+
+    def norm(value):
+        return " ".join(str(value or "").strip().casefold().split())
+
+    try:
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            "SELECT * FROM oee_entries WHERE id=%s LIMIT 1 FOR UPDATE",
+            (entry_id,)
+        )
+        entry = cursor.fetchone()
+        if (
+            not entry
+            or str(entry.get("record_status") or "").lower() != "active"
+            or str(entry.get("entry_state") or "").upper() != "COMPLETED"
+            or entry.get("activity_type")
+        ):
+            raise ValueError("ACTIVE_COMPLETED_PRODUCTION_ENTRY_REQUIRED")
+
+        item_id = int(entry.get("job_card_item_id") or 0)
+        old_ok = int(entry.get("ok_qty") or 0)
+        if not item_id or old_ok != expected_ok:
+            raise ValueError("ITEM_LINK_OR_STALE_OEE_VALUE")
+        if new_ok == old_ok:
+            raise ValueError("NO_QUANTITY_CHANGE")
+
+        jc = str(entry.get("job_card_no") or "").strip()
+        process = str(entry.get("process_name") or "").strip()
+        if not jc or not process:
+            raise ValueError("ENTRY_IDENTITY_MISSING")
+
+        cursor.execute(
+            "SELECT id, job_card_item_id, job_card_no, "
+            "from_process, to_process, "
+            "COALESCE(qty_moved,0) AS ok, "
+            "COALESCE(qty_rejected,0) AS rej, "
+            "COALESCE(qty_hold,0) AS held, "
+            "COALESCE(qty_pending_after,0) AS pending "
+            "FROM job_card_qty_movements "
+            "WHERE UPPER(TRIM(source_type))=%s AND source_id=%s "
+            "ORDER BY id LIMIT 2 FOR UPDATE",
+            ("OEE", entry_id)
+        )
+        moves = cursor.fetchall() or []
+        if len(moves) != 1:
+            raise ValueError("MISSING_OR_MULTIPLE_LINKED_MOVEMENTS")
+
+        mv = moves[0]
+        frm = str(mv.get("from_process") or "").strip()
+        to = str(mv.get("to_process") or "").strip()
+
+        if (
+            int(mv.get("job_card_item_id") or 0) != item_id
+            or str(mv.get("job_card_no") or "").strip() != jc
+            or norm(frm) != norm(process)
+            or not to or norm(frm) == norm(to)
+            or int(mv["ok"]) != old_ok
+            or int(mv["rej"]) != int(entry.get("rejected_qty") or 0)
+            or int(mv["held"]) != int(entry.get("hold_qty") or 0)
+        ):
+            raise ValueError("MOVEMENT_IDENTITY_OR_BASELINE_MISMATCH")
+
+        cursor.execute(
+            "SELECT process_name FROM oee_run_processes "
+            "WHERE oee_entry_id=%s ORDER BY route_sequence",
+            (entry_id,)
+        )
+        names = [
+            norm(row.get("process_name"))
+            for row in (cursor.fetchall() or [])
+        ]
+        if len(names) > 1 or (names and names != [norm(frm)]):
+            raise ValueError("COMBINED_PROCESS_REQUIRES_RECONCILIATION")
+
+        cursor.execute(
+            "SELECT id, actual_qty, pending_qty, wip_status, job_card_qty "
+            "FROM job_card_items WHERE id=%s AND job_card_no=%s "
+            "LIMIT 1 FOR UPDATE",
+            (item_id, jc)
+        )
+        item = cursor.fetchone()
+        if not item:
+            raise ValueError("ITEM_NOT_FOUND")
+
+        cursor.execute(
+            "SELECT id, process_name, qty_available, qty_moved_out, "
+            "qty_hold, qty_rejected FROM job_card_stage_qty "
+            "WHERE job_card_item_id=%s AND "
+            "(LOWER(TRIM(process_name))=LOWER(TRIM(%s)) OR "
+            "LOWER(TRIM(process_name))=LOWER(TRIM(%s))) "
+            "ORDER BY id FOR UPDATE",
+            (item_id, frm, to)
+        )
+        stages = cursor.fetchall() or []
+        sources = [
+            r for r in stages if norm(r["process_name"]) == norm(frm)
+        ]
+        destinations = [
+            r for r in stages if norm(r["process_name"]) == norm(to)
+        ]
+        if len(sources) != 1 or len(destinations) != 1:
+            raise ValueError("UNIQUE_STAGE_ROWS_REQUIRED")
+        src, dst = sources[0], destinations[0]
+
+        if (
+            int(mv["pending"]) != int(src["qty_available"])
+            or int(item.get("actual_qty") or 0) != old_ok
+            or int(item.get("pending_qty") or 0)
+               != int(src["qty_available"])
+            or norm(item.get("wip_status")) != norm(frm)
+        ):
+            raise ValueError("HISTORICAL_OR_ITEM_SNAPSHOT_REVIEW")
+
+        cursor.execute(
+            "SELECT id, process_name, COALESCE(is_completed,0) AS done, "
+            "out_time FROM job_card_process_days "
+            "WHERE job_card_no=%s AND "
+            "(LOWER(TRIM(process_name))=LOWER(TRIM(%s)) OR "
+            "LOWER(TRIM(process_name))=LOWER(TRIM(%s))) "
+            "ORDER BY id FOR UPDATE",
+            (jc, frm, to)
+        )
+        route_rows = cursor.fetchall() or []
+        for name in (frm, to):
+            matches = [
+                r for r in route_rows
+                if norm(r["process_name"]) == norm(name)
+            ]
+            if (
+                len(matches) != 1
+                or int(matches[0]["done"])
+                or matches[0]["out_time"] is not None
+            ):
+                raise ValueError("PROCESS_COMPLETION_DEPENDENCY")
+
+        cursor.execute(
+            "SELECT id FROM job_card_qty_movements "
+            "WHERE job_card_item_id=%s AND id>%s AND "
+            "(LOWER(TRIM(from_process))=LOWER(TRIM(%s)) OR "
+            "LOWER(TRIM(from_process))=LOWER(TRIM(%s))) AND "
+            "(COALESCE(qty_moved,0)+COALESCE(qty_hold,0)+"
+            "COALESCE(qty_rejected,0))>0 LIMIT 1 FOR UPDATE",
+            (item_id, mv["id"], frm, to)
+        )
+        # OEE_DOWNSTREAM_ROLLBACK_CANDIDATE_V1
+        # Later production is not automatically a reason to reject.
+        # This path is restricted to transaction rollback testing.
+        later_related = bool(cursor.fetchone())
+        downstream_activity = later_related or any(
+            int(dst[k] or 0) > 0
+            for k in ("qty_moved_out", "qty_hold", "qty_rejected")
+        )
+
+        test_delta = new_ok - old_ok
+
+        if downstream_activity:
+            if not rollback_test:
+                raise ValueError(
+                    "DOWNSTREAM_REQUIRES_ROLLBACK_ONLY_TEST"
+                )
+
+            if test_delta >= 0:
+                raise ValueError(
+                    "DOWNSTREAM_INCREASE_REQUIRES_RECONCILIATION"
+                )
+
+            if int(dst["qty_available"]) < -test_delta:
+                raise ValueError(
+                    "DOWNSTREAM_UNPROCESSED_QUANTITY_SHORTFALL"
+                )
+
+        cursor.execute(
+            "SELECT id FROM oee_entries "
+            "WHERE job_card_item_id=%s AND id>%s "
+            "AND record_status=%s "
+            "AND (activity_type IS NULL OR TRIM(activity_type)=%s) "
+            "AND (LOWER(TRIM(process_name))=LOWER(TRIM(%s)) OR "
+            "LOWER(TRIM(process_name))=LOWER(TRIM(%s))) "
+            "LIMIT 1 FOR UPDATE",
+            (item_id, entry_id, "active", "", frm, to)
+        )
+        if cursor.fetchone():
+            raise ValueError("LATER_RELATED_OEE_ENTRY_EXISTS")
+
+        if any(
+            int(dst[k] or 0)
+            for k in ("qty_moved_out", "qty_hold", "qty_rejected")
+        ):
+            if not (rollback_test and downstream_activity):
+                raise ValueError("DESTINATION_ALREADY_PROCESSED")
+
+        cursor.execute(
+            "SELECT COALESCE(SUM(COALESCE(qty_moved,0)),0) AS total "
+            "FROM job_card_qty_movements WHERE job_card_item_id=%s "
+            "AND LOWER(TRIM(from_process))=LOWER(TRIM(%s))",
+            (item_id, frm)
+        )
+        if int(cursor.fetchone()["total"]) != int(src["qty_moved_out"]):
+            raise ValueError("INCOMPLETE_SOURCE_MOVEMENT_HISTORY")
+
+        cursor.execute(
+            "SELECT COALESCE(SUM(COALESCE(qty_moved,0)),0) AS total "
+            "FROM job_card_qty_movements WHERE job_card_item_id=%s "
+            "AND LOWER(TRIM(to_process))=LOWER(TRIM(%s))",
+            (item_id, to)
+        )
+        # Destination conservation includes quantities already processed.
+        destination_incoming = int(cursor.fetchone()["total"])
+        destination_accounted = sum(
+            int(dst[k] or 0)
+            for k in (
+                "qty_available",
+                "qty_moved_out",
+                "qty_rejected",
+                "qty_hold"
+            )
+        )
+
+        if destination_incoming != destination_accounted:
+            raise ValueError("INCOMPLETE_DESTINATION_HISTORY")
+
+        delta = new_ok - old_ok
+        new_src_a = int(src["qty_available"]) - delta
+        new_src_m = int(src["qty_moved_out"]) + delta
+        new_dst_a = int(dst["qty_available"]) + delta
+
+        if min(new_src_a, new_src_m, new_dst_a) < 0 or new_src_a <= 0:
+            raise ValueError("NEGATIVE_BALANCE_OR_COMPLETION_CHANGE")
+
+        completion_id = int(entry.get("operator_completion_id") or 0)
+        if completion_id:
+            cursor.execute(
+                "SELECT id, status, submitted_ok_qty, "
+                "submitted_rejected_qty, submitted_hold_qty "
+                "FROM operator_completion_log "
+                "WHERE id=%s LIMIT 1 FOR UPDATE",
+                (completion_id,)
+            )
+            log = cursor.fetchone()
+            if (
+                not log
+                or str(log["status"]).lower() != "active"
+                or int(log["submitted_ok_qty"] or 0) != old_ok
+                or int(log["submitted_rejected_qty"] or 0)
+                   != int(entry.get("rejected_qty") or 0)
+                or int(log["submitted_hold_qty"] or 0)
+                   != int(entry.get("hold_qty") or 0)
+            ):
+                raise ValueError("COMPLETION_LOG_BASELINE_MISMATCH")
+
+        cursor.execute(
+            "SELECT loss_code_snapshot AS code, loss_minutes AS minutes "
+            "FROM oee_entry_losses WHERE oee_entry_id=%s",
+            (entry_id,)
+        )
+        losses = cursor.fetchall() or []
+        try:
+            profile = get_oee_formula_profile(
+                str(entry.get("machine_no") or "").strip()
+            )
+        except Exception:
+            profile = {
+                "pr_loss_codes": set(),
+                "ar_loss_codes": set(),
+                "target_deduct_code": "A1"
+            }
+
+        loss_map = {
+            str(r["code"] or "").strip().upper():
+            max(float(r["minutes"] or 0), 0.0)
+            for r in losses
+        }
+
+        result = calculate_confirmed_excel_fields(
+            start_time=_oee_fmt_time_val(entry.get("start_time")) or "",
+            end_time=_oee_fmt_time_val(entry.get("end_time")) or "",
+            cycle_minutes=int(entry.get("cycle_minutes") or 0),
+            cycle_seconds=int(entry.get("cycle_seconds") or 0),
+            load_unload_minutes=int(entry.get("load_unload_minutes") or 0),
+            load_unload_seconds=int(entry.get("load_unload_seconds") or 0),
+            production_qty=new_ok,
+            rejection_qty=int(entry.get("rejected_qty") or 0),
+            rework_qty=int(entry.get("hold_qty") or 0),
+            ar_loss_minutes=sum(
+                loss_map.get(c, 0.0)
+                for c in profile.get("ar_loss_codes", [])
+            ),
+            pr_loss_minutes=sum(
+                loss_map.get(c, 0.0)
+                for c in profile.get("pr_loss_codes", [])
+            ),
+            target_deduction_minutes=loss_map.get(
+                profile.get("target_deduct_code") or "A1", 0.0
+            )
+        )
+
+        derived = {
+            "planned_minutes": "planned_minutes",
+            "run_minutes": "run_minutes",
+            "total_loss_minutes": "total_loss_minutes",
+            "ideal_cycle_minutes": "ideal_cycle_minutes",
+            "target_qty": "target_qty",
+            "total_qty": "total_qty",
+            "plan_vs_actual": "plan_vs_actual",
+            "available_time_minutes": "available_time_minutes",
+            "ar_loss_minutes": "ar_loss_minutes",
+            "utilization_minutes": "utilization_minutes",
+            "pr_loss_minutes": "pr_loss_minutes",
+            "after_pr_minutes": "after_pr_loss_minutes",
+            "detailed_ar_ratio": "ar_ratio",
+            "detailed_pr_ratio": "pr_ratio",
+            "detailed_qr_ratio": "qr_ratio",
+            "detailed_oee_ratio": "detailed_oee_ratio"
+        }
+
+        fields = ["ok_qty"] + list(derived)
+        values = [new_ok] + [
+            result.get(derived[k]) for k in derived
+        ]
+
+        if dry_run:
+            conn.rollback()
+            return _utf8_jsonify({
+                "success": True,
+                "mode": "VALIDATED_DRY_RUN",
+                "writes_performed": False,
+                "entry_id": entry_id,
+                "old_ok_qty": old_ok,
+                "new_ok_qty": new_ok,
+                "delta": delta,
+                "movement_id": mv["id"],
+                "source_available_before": int(src["qty_available"]),
+                "source_available_after": new_src_a,
+                "destination_available_before": int(dst["qty_available"]),
+                "destination_available_after": new_dst_a
+            }), 200
+
+        cursor.execute(
+            "UPDATE job_card_stage_qty "
+            "SET qty_available=%s, qty_moved_out=%s, updated_at=NOW() "
+            "WHERE id=%s",
+            (new_src_a, new_src_m, src["id"])
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("SOURCE_STAGE_CHANGED")
+
+        cursor.execute(
+            "UPDATE job_card_stage_qty "
+            "SET qty_available=%s, updated_at=NOW() WHERE id=%s",
+            (new_dst_a, dst["id"])
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("DESTINATION_STAGE_CHANGED")
+
+        cursor.execute(
+            "UPDATE job_card_qty_movements "
+            "SET qty_moved=%s, qty_pending_after=%s WHERE id=%s",
+            (new_ok, new_src_a, mv["id"])
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("MOVEMENT_CHANGED")
+
+        cursor.execute(
+            "UPDATE job_card_items "
+            "SET actual_qty=%s, pending_qty=%s WHERE id=%s",
+            (new_ok, new_src_a, item_id)
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("ITEM_SNAPSHOT_CHANGED")
+
+        if completion_id:
+            cursor.execute(
+                "UPDATE operator_completion_log "
+                "SET submitted_ok_qty=%s WHERE id=%s",
+                (new_ok, completion_id)
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("COMPLETION_LOG_CHANGED")
+
+        sets = ", ".join(k + "=%s" for k in fields)
+        cursor.execute(
+            "UPDATE oee_entries SET " + sets +
+            ", updated_at=NOW(), updated_by=%s WHERE id=%s",
+            tuple(values) + (user_id, entry_id)
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("OEE_ENTRY_CHANGED")
+
+        for field in ("ok_qty", "ledger.qty_moved"):
+            cursor.execute(
+                "INSERT INTO oee_entry_audit_log "
+                "(oee_entry_id, action, field_name, old_value, "
+                "new_value, reason, changed_by, changed_by_name, "
+                "changed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,NOW())",
+                (
+                    entry_id, "update", field,
+                    str(old_ok), str(new_ok),
+                    reason, user_id, user_name
+                )
+            )
+
+        if rollback_test:
+            conn.rollback()
+            return _utf8_jsonify({
+                "success": True,
+                "mode": "TRANSACTION_ROLLBACK_TEST",
+                "writes_rolled_back": True,
+                "entry_id": entry_id,
+                "old_ok_qty": old_ok,
+                "new_ok_qty": new_ok,
+                "delta": delta
+            }), 200
+
+        conn.commit()
+        return _utf8_jsonify({
+            "success": True,
+            "entry_id": entry_id,
+            "old_ok_qty": old_ok,
+            "new_ok_qty": new_ok,
+            "delta": delta,
+            "mode": "ISOLATED_PHYSICAL_CORRECTION"
+        }), 200
+
+    except ValueError as exc:
+        if conn is not None:
+            conn.rollback()
+        return _utf8_jsonify({
+            "success": False,
+            "error": str(exc),
+            "classification": "REQUIRES_SEPARATE_RECONCILIATION"
+        }), 409
+
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Correction transaction failed; no changes committed."
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+# JMS_OEE_LEDGER_SAFE_DELTA_V1
+# Reconcile one attributable two-stage OK-quantity decrease.
+# Intended for reuse inside the normal Save Changes transaction.
+def _oee_ledger_safe_delta_v1(cursor, existing, new_ok):
+    def n(value):
+        return int(value or 0)
+
+    def check(condition, reason):
+        if not condition:
+            raise ValueError(reason)
+
+    old_ok = n(existing.get("ok_qty"))
+    delta = old_ok - new_ok
+
+    # JMS_OEE_BIDIRECTIONAL_QTY_V1
+    check(delta != 0, "OK Qty is unchanged.")
+    check(
+        n(existing.get("rejected_qty")) == 0
+        and n(existing.get("hold_qty")) == 0,
+        "V1 requires zero rejection and hold quantities."
+    )
+
+    item_id = n(existing.get("job_card_item_id"))
+    check(item_id > 0, "OEE entry has no linked JC item.")
+
+    cursor.execute(
+        "SELECT id,job_card_no,job_card_qty,actual_qty,pending_qty "
+        "FROM job_card_items WHERE id=%s FOR UPDATE",
+        (item_id,)
+    )
+    item = cursor.fetchone()
+
+    check(
+        item is not None
+        and str(item["job_card_no"]) == str(existing["job_card_no"]),
+        "JC item linkage mismatch."
+    )
+
+    cursor.execute(
+        "SELECT id,from_process,to_process,qty_moved,"
+        "qty_rejected,qty_hold,qty_pending_after "
+        "FROM job_card_qty_movements "
+        "WHERE job_card_item_id=%s "
+        "AND source_type='OEE' AND source_id=%s "
+        "ORDER BY id FOR UPDATE",
+        (item_id, existing["id"])
+    )
+
+    moves = cursor.fetchall() or []
+    check(len(moves) == 1, "Expected one matching OEE movement.")
+
+    move = moves[0]
+    source = str(move["from_process"] or "")
+    dest = str(move["to_process"] or "")
+
+    check(
+        source == str(existing.get("process_name") or "")
+        and dest and source != dest,
+        "Unsupported source/destination process mapping."
+    )
+
+    check(
+        n(move["qty_moved"]) == old_ok
+        and n(move["qty_rejected"]) == 0
+        and n(move["qty_hold"]) == 0,
+        "Movement quantities do not match OEE entry."
+    )
+
+    cursor.execute(
+        "SELECT id,process_name,qty_available,qty_moved_out,"
+        "qty_rejected,qty_hold "
+        "FROM job_card_stage_qty "
+        "WHERE job_card_item_id=%s "
+        "AND process_name IN (%s,%s) "
+        "ORDER BY id FOR UPDATE",
+        (item_id, source, dest)
+    )
+
+    stages = cursor.fetchall() or []
+    st = {row["process_name"]: row for row in stages}
+
+    check(
+        len(stages) == 2 and len(st) == 2
+        and source in st and dest in st,
+        "Missing or duplicate stage rows."
+    )
+
+    a, b = st[source], st[dest]
+
+    check(
+        all(
+            n(x["qty_rejected"]) == 0
+            and n(x["qty_hold"]) == 0
+            for x in (a, b)
+        ),
+        "Stage has rejected or hold quantity."
+    )
+
+    cursor.execute(
+        "SELECT id FROM job_card_qty_movements "
+        "WHERE job_card_item_id=%s AND from_process=%s "
+        "ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        (item_id, source)
+    )
+    last = cursor.fetchone()
+
+    check(
+        last and n(last["id"]) == n(move["id"]),
+        "Newer source-stage movement exists."
+    )
+
+    cursor.execute(
+        "SELECT id FROM job_card_qty_movements "
+        "WHERE job_card_item_id=%s AND to_process=%s "
+        "ORDER BY id FOR UPDATE",
+        (item_id, dest)
+    )
+
+    incoming = cursor.fetchall() or []
+
+    check(
+        len(incoming) == 1
+        and n(incoming[0]["id"]) == n(move["id"]),
+        "Destination has other incoming movements."
+    )
+
+    check(
+        n(a["qty_moved_out"]) == old_ok
+        and n(a["qty_available"]) == n(move["qty_pending_after"]),
+        "Source stage and movement ledger do not agree."
+    )
+
+    check(
+        n(a["qty_available"]) + delta >= 0,
+        "Insufficient source-stage quantity for OK Qty increase."
+    )
+
+    check(
+        n(b["qty_available"]) >= delta
+        and n(b["qty_available"]) + n(b["qty_moved_out"]) == old_ok,
+        "Destination has insufficient or inconsistent quantity."
+    )
+
+    check(
+        n(item["actual_qty"]) == old_ok
+        and n(item["pending_qty"]) == n(a["qty_available"])
+        and n(item["job_card_qty"]) == old_ok + n(item["pending_qty"]),
+        "JC item totals do not agree with this movement."
+    )
+
+    check(
+        n(item["pending_qty"]) + delta >= 0,
+        "Insufficient JC pending quantity for OK Qty increase."
+    )
+
+    before = dict(
+        oee_ok=old_ok,
+        movement_qty=n(move["qty_moved"]),
+        movement_pending=n(move["qty_pending_after"]),
+        source_available=n(a["qty_available"]),
+        source_moved=n(a["qty_moved_out"]),
+        dest_available=n(b["qty_available"]),
+        dest_moved=n(b["qty_moved_out"]),
+        item_actual=n(item["actual_qty"]),
+        item_pending=n(item["pending_qty"])
+    )
+
+    after = dict(before)
+    after.update(
+        oee_ok=new_ok,
+        movement_qty=new_ok,
+        movement_pending=before["movement_pending"] + delta,
+        source_available=before["source_available"] + delta,
+        source_moved=before["source_moved"] - delta,
+        dest_available=before["dest_available"] - delta,
+        item_actual=before["item_actual"] - delta,
+        item_pending=before["item_pending"] + delta
+    )
+
+    check(
+        min(
+            after["source_available"],
+            after["source_moved"],
+            after["dest_available"],
+            after["dest_moved"],
+            after["item_actual"],
+            after["item_pending"],
+            after["movement_pending"],
+            after["movement_qty"]
+        ) >= 0,
+        "Correction would create negative quantities."
+    )
+
+    cursor.execute(
+        "UPDATE job_card_stage_qty "
+        "SET qty_available=%s,qty_moved_out=%s,updated_at=NOW() "
+        "WHERE id=%s",
+        (
+            after["source_available"],
+            after["source_moved"],
+            a["id"]
+        )
+    )
+    check(cursor.rowcount == 1, "Source stage update failed.")
+
+    cursor.execute(
+        "UPDATE job_card_stage_qty "
+        "SET qty_available=%s,updated_at=NOW() WHERE id=%s",
+        (after["dest_available"], b["id"])
+    )
+    check(cursor.rowcount == 1, "Destination stage update failed.")
+
+    cursor.execute(
+        "UPDATE job_card_qty_movements "
+        "SET qty_moved=%s,qty_pending_after=%s WHERE id=%s",
+        (new_ok, after["movement_pending"], move["id"])
+    )
+    check(cursor.rowcount == 1, "Movement update failed.")
+
+    cursor.execute(
+        "UPDATE job_card_items "
+        "SET actual_qty=%s,pending_qty=%s WHERE id=%s",
+        (after["item_actual"], after["item_pending"], item_id)
+    )
+    check(cursor.rowcount == 1, "JC item update failed.")
+
+    return {
+        "before": before,
+        "after": after,
+        "movement_id": n(move["id"]),
+        "item_id": item_id,
+        "from_process": source,
+        "to_process": dest
+    }
+
+
+@oee_bp.route(
+    "/api/oee/entry/qty-reconcile-rollback-test",
+    methods=["POST"]
+)
+def oee_qty_reconcile_rollback_test_v1():
+    from decimal import Decimal, InvalidOperation
+
+    who = _sess()
+
+    if str(who.get("role") or "").strip().lower() not in (
+        "admin", "plant_head"
+    ):
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Admin access required."
+        }), 403
+
+    data = _body()
+
+    try:
+        if not isinstance(data, dict) or set(data) != {
+            "entry_id", "new_ok_qty"
+        }:
+            raise ValueError("Expected entry_id and new_ok_qty.")
+
+        def whole(x):
+            if isinstance(x, bool):
+                raise ValueError("Expected whole numbers.")
+            try:
+                d = Decimal(str(x))
+            except (ValueError, InvalidOperation):
+                raise ValueError("Expected whole numbers.")
+            if not d.is_finite() or d < 0 or d != d.to_integral_value():
+                raise ValueError("Expected nonnegative whole numbers.")
+            return int(d)
+
+        entry_id = whole(data["entry_id"])
+        new_ok = whole(data["new_ok_qty"])
+
+        if entry_id < 1:
+            raise ValueError("Positive entry_id required.")
+
+    except ValueError as exc:
+        return _utf8_jsonify({
+            "success": False, "error": str(exc)
+        }), 400
+
+    conn = None
+    cur = None
+
+    try:
+        conn = get_connection()
+        conn.start_transaction()
+        cur = conn.cursor(dictionary=True)
+
+        cur.execute("SELECT DATABASE() AS db_name")
+        db_name = str(cur.fetchone()["db_name"])
+
+        if db_name.lower() != "jms_demo2":
+            raise ValueError("Test restricted to DEV schema jms_demo2.")
+
+        cur.execute(
+            "SELECT TABLE_NAME,ENGINE "
+            "FROM information_schema.TABLES "
+            "WHERE TABLE_SCHEMA=DATABASE() "
+            "AND TABLE_NAME IN "
+            "('oee_entries','job_card_items',"
+            "'job_card_stage_qty','job_card_qty_movements')"
+        )
+
+        engines = {
+            r["TABLE_NAME"]: str(r["ENGINE"] or "").upper()
+            for r in (cur.fetchall() or [])
+        }
+
+        if len(engines) != 4 or any(
+            v != "INNODB" for v in engines.values()
+        ):
+            raise ValueError(
+                "Rollback requires InnoDB on all four tables."
+            )
+
+        cur.execute(
+            "SELECT * FROM oee_entries WHERE id=%s FOR UPDATE",
+            (entry_id,)
+        )
+        existing = cur.fetchone()
+
+        if existing is None or str(
+            existing.get("record_status") or ""
+        ).lower() != "active":
+            raise ValueError("Active OEE entry not found.")
+
+        result = _oee_ledger_safe_delta_v1(
+            cur, existing, new_ok
+        )
+
+        # JMS_OEE_FULL_CHAIN_ROLLBACK_V1
+        # Test downstream snapshots inside this same transaction.
+        snapshot_result = _oee_restate_stage_pending_v1(
+            cur,
+            result["item_id"],
+            result["to_process"]
+        )
+        result["downstream_snapshot"] = snapshot_result
+
+        # Simulate the OEE update within the same transaction.
+        # This endpoint has NO COMMIT operation.
+        cur.execute(
+            "UPDATE oee_entries SET ok_qty=%s WHERE id=%s",
+            (new_ok, entry_id)
+        )
+
+        if cur.rowcount != 1:
+            raise ValueError("OEE test update failed.")
+
+        cur.execute(
+            "SELECT ok_qty FROM oee_entries WHERE id=%s",
+            (entry_id,)
+        )
+
+        if int(cur.fetchone()["ok_qty"]) != new_ok:
+            raise ValueError("Uncommitted OEE verification failed.")
+
+        conn.rollback()
+
+        cur.execute(
+            "SELECT ok_qty FROM oee_entries WHERE id=%s",
+            (entry_id,)
+        )
+
+        if int(cur.fetchone()["ok_qty"]) != result["before"]["oee_ok"]:
+            raise RuntimeError("OEE rollback verification failed.")
+
+        # Confirm downstream snapshots were also rolled back.
+        for change in snapshot_result["changes"]:
+            cur.execute(
+                "SELECT qty_pending_after "
+                "FROM job_card_qty_movements WHERE id=%s",
+                (change["movement_id"],)
+            )
+            restored = cur.fetchone()
+
+            if (
+                not restored
+                or int(restored["qty_pending_after"])
+                != change["before"]
+            ):
+                raise RuntimeError(
+                    "Downstream snapshot rollback failed."
+                )
+
+        result.update(
+            success=True,
+            rolled_back=True,
+            committed=False,
+            entry_id=entry_id,
+            full_chain_verified=True
+        )
+
+        return _utf8_jsonify(result), 200
+
+    except ValueError as exc:
+        if conn is not None:
+            conn.rollback()
+
+        return _utf8_jsonify({
+            "success": False,
+            "error": str(exc),
+            "rolled_back": True
+        }), 409
+
+    except Exception as exc:
+        if conn is not None:
+            conn.rollback()
+
+        return _utf8_jsonify({
+            "success": False,
+            "error": str(exc),
+            "rolled_back": True
+        }), 500
+
+    finally:
+        if cur is not None:
+            cur.close()
+        if conn is not None:
+            conn.close()
+
+# JMS_OEE_STAGE_PENDING_RESTATE_V1
+# Recalculate historical pending snapshots for a stage with
+# exactly one verified incoming movement.
+def _oee_restate_stage_pending_v1(cursor, item_id, process):
+    item_id = int(item_id)
+    process = str(process or "").strip()
+
+    if item_id <= 0 or not process:
+        raise ValueError("Valid JC item and process required.")
+
+    cursor.execute(
+        "SELECT id,qty_available,qty_moved_out,"
+        "qty_hold,qty_rejected "
+        "FROM job_card_stage_qty "
+        "WHERE job_card_item_id=%s AND process_name=%s "
+        "FOR UPDATE",
+        (item_id, process)
+    )
+    stages = cursor.fetchall() or []
+
+    if len(stages) != 1:
+        raise ValueError("Stage must have exactly one balance row.")
+
+    stage = stages[0]
+
+    if int(stage["qty_hold"] or 0) != 0 or int(
+        stage["qty_rejected"] or 0
+    ) != 0:
+        raise ValueError("Stage has hold/rejected quantities.")
+
+    cursor.execute(
+        "SELECT id,qty_moved FROM job_card_qty_movements "
+        "WHERE job_card_item_id=%s AND to_process=%s "
+        "ORDER BY id FOR UPDATE",
+        (item_id, process)
+    )
+    incoming = cursor.fetchall() or []
+
+    if len(incoming) != 1:
+        raise ValueError(
+            "Only single-incoming stages are supported."
+        )
+
+    running = int(incoming[0]["qty_moved"] or 0)
+
+    cursor.execute(
+        "SELECT id,qty_moved,qty_rejected,qty_hold,"
+        "qty_pending_after "
+        "FROM job_card_qty_movements "
+        "WHERE job_card_item_id=%s AND from_process=%s "
+        "ORDER BY id FOR UPDATE",
+        (item_id, process)
+    )
+    outgoing = cursor.fetchall() or []
+
+    changes = []
+    moved_total = 0
+
+    for movement in outgoing:
+        if (
+            int(movement["qty_rejected"] or 0) != 0
+            or int(movement["qty_hold"] or 0) != 0
+        ):
+            raise ValueError(
+                "Movement contains rejected/hold quantity."
+            )
+
+        qty = int(movement["qty_moved"] or 0)
+
+        if qty < 0 or qty > running:
+            raise ValueError("Movement quantity exceeds available stock.")
+
+        running -= qty
+        moved_total += qty
+
+        old_pending = int(movement["qty_pending_after"] or 0)
+
+        if old_pending != running:
+            changes.append({
+                "movement_id": int(movement["id"]),
+                "before": old_pending,
+                "after": running
+            })
+
+    if (
+        running != int(stage["qty_available"] or 0)
+        or moved_total != int(stage["qty_moved_out"] or 0)
+    ):
+        raise ValueError(
+            "Movement totals do not match stage balances."
+        )
+
+    for change in changes:
+        cursor.execute(
+            "UPDATE job_card_qty_movements "
+            "SET qty_pending_after=%s "
+            "WHERE id=%s AND qty_pending_after=%s",
+            (
+                change["after"],
+                change["movement_id"],
+                change["before"]
+            )
+        )
+
+        if cursor.rowcount != 1:
+            raise ValueError(
+                "Movement snapshot changed concurrently."
+            )
+
+    return {
+        "item_id": item_id,
+        "process": process,
+        "stage_available": running,
+        "stage_moved_out": moved_total,
+        "changes": changes
+    }
+
+
+@oee_bp.route(
+    "/api/oee/entry/pending-snapshot-rollback-test",
+    methods=["POST"]
+)
+def oee_pending_snapshot_rollback_test_v1():
+    actor = _sess()
+
+    if str(actor.get("role") or "").lower().strip() not in (
+        "admin", "plant_head"
+    ):
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Admin access required."
+        }), 403
+
+    data = _body()
+
+    try:
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"entry_id"}
+        ):
+            raise ValueError("Only entry_id is supported.")
+
+        entry_id = int(data["entry_id"])
+
+        if entry_id <= 0:
+            raise ValueError("Positive entry ID required.")
+
+    except (TypeError, ValueError) as exc:
+        return _utf8_jsonify({
+            "success": False,
+            "error": str(exc)
+        }), 400
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("SELECT DATABASE() AS db")
+        db_name = str(cursor.fetchone()["db"] or "")
+
+        if db_name.lower() != "jms_demo2":
+            raise ValueError("DEV schema only.")
+
+        cursor.execute(
+            "SELECT TABLE_NAME,ENGINE "
+            "FROM information_schema.TABLES "
+            "WHERE TABLE_SCHEMA=DATABASE() "
+            "AND TABLE_NAME IN "
+            "('oee_entries','job_card_stage_qty',"
+            "'job_card_qty_movements')"
+        )
+        engines = {
+            row["TABLE_NAME"]: str(row["ENGINE"] or "").upper()
+            for row in (cursor.fetchall() or [])
+        }
+
+        if len(engines) != 3 or any(
+            value != "INNODB" for value in engines.values()
+        ):
+            raise ValueError("InnoDB required for rollback.")
+
+        cursor.execute(
+            "SELECT id,job_card_item_id,record_status "
+            "FROM oee_entries WHERE id=%s FOR UPDATE",
+            (entry_id,)
+        )
+        entry = cursor.fetchone()
+
+        if (
+            not entry
+            or str(entry["record_status"] or "").lower()
+            != "active"
+        ):
+            raise ValueError("Active OEE entry not found.")
+
+        item_id = int(entry["job_card_item_id"] or 0)
+
+        cursor.execute(
+            "SELECT to_process "
+            "FROM job_card_qty_movements "
+            "WHERE job_card_item_id=%s "
+            "AND source_type='OEE' AND source_id=%s "
+            "FOR UPDATE",
+            (item_id, entry_id)
+        )
+        rows = cursor.fetchall() or []
+
+        if len(rows) != 1 or not rows[0]["to_process"]:
+            raise ValueError(
+                "Exactly one linked destination required."
+            )
+
+        result = _oee_restate_stage_pending_v1(
+            cursor, item_id, rows[0]["to_process"]
+        )
+
+        # No COMMIT. Every test result is rolled back.
+        conn.rollback()
+
+        for change in result["changes"]:
+            cursor.execute(
+                "SELECT qty_pending_after "
+                "FROM job_card_qty_movements WHERE id=%s",
+                (change["movement_id"],)
+            )
+            row = cursor.fetchone()
+
+            if (
+                not row
+                or int(row["qty_pending_after"])
+                != change["before"]
+            ):
+                raise RuntimeError(
+                    "Rollback verification failed."
+                )
+
+        result.update({
+            "success": True,
+            "rolled_back": True,
+            "committed": False,
+            "rollback_verified": True
+        })
+
+        return _utf8_jsonify(result), 200
+
+    except ValueError as exc:
+        if conn is not None:
+            conn.rollback()
+
+        return _utf8_jsonify({
+            "success": False,
+            "error": str(exc),
+            "rolled_back": True
+        }), 409
+
+    except Exception as exc:
+        if conn is not None:
+            conn.rollback()
+
+        return _utf8_jsonify({
+            "success": False,
+            "error": str(exc),
+            "rolled_back": True
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+# JMS_OEE_APPLIED_REVIEW_API_V1
+# Supervisory review of already-applied OEE corrections.
+# These endpoints never update production quantities.
+
+def _oee_applied_review_actor_v1():
+    actor = _sess()
+    role = str(actor.get("role") or "").strip().lower()
+
+    try:
+        uid = int(actor.get("user_id") or 0)
+    except (ValueError, TypeError):
+        uid = 0
+
+    return actor, role, uid
+
+
+def _oee_applied_review_json_v1(value):
+    import json
+
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except (ValueError, TypeError):
+            return None
+
+    return value
+
+
+def _oee_applied_review_dates_v1(row):
+    for field in ("saved_at", "reviewed_at", "created_at"):
+        value = row.get(field)
+        if value is not None:
+            row[field] = str(value)
+    return row
+
+
+@oee_bp.route("/api/oee/applied-edit-reviews", methods=["GET"])
+def oee_applied_edit_reviews_list_v1():
+    actor, role, uid = _oee_applied_review_actor_v1()
+
+    if role not in (
+        "admin", "plant_head", "supervisor", "operator"
+    ) or uid <= 0:
+        return _utf8_jsonify({
+            "success": False,
+            "error": "OEE access denied."
+        }), 403
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        where = ""
+        params = ()
+
+        if role not in ("admin", "plant_head"):
+            where = " WHERE saved_by_user_id=%s"
+            params = (uid,)
+
+        cursor.execute(
+            "SELECT id,oee_entry_id,job_card_no,process_name,"
+            "changes_json,review_status,saved_by_user_id,"
+            "saved_by_name,saved_at,reviewed_by_name,reviewed_at "
+            "FROM oee_applied_edit_reviews"
+            + where
+            + " ORDER BY id DESC LIMIT 100",
+            params
+        )
+
+        reviews = cursor.fetchall() or []
+
+        for row in reviews:
+            row["changes_json"] = (
+                _oee_applied_review_json_v1(
+                    row.get("changes_json")
+                )
+            )
+            _oee_applied_review_dates_v1(row)
+
+        count_where = (
+            " WHERE review_status='pending_review'"
+        )
+
+        count_params = ()
+
+        if role not in ("admin", "plant_head"):
+            count_where += " AND saved_by_user_id=%s"
+            count_params = (uid,)
+
+        cursor.execute(
+            "SELECT COUNT(*) AS n "
+            "FROM oee_applied_edit_reviews"
+            + count_where,
+            count_params
+        )
+
+        pending = int(cursor.fetchone()["n"] or 0)
+
+        return _utf8_jsonify({
+            "success": True,
+            "reviews": reviews,
+            "pending_count": pending
+        })
+
+    except Exception:
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Unable to load applied OEE reviews."
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+@oee_bp.route(
+    "/api/oee/applied-edit-review/detail",
+    methods=["GET"]
+)
+def oee_applied_edit_review_detail_v1():
+    actor, role, uid = _oee_applied_review_actor_v1()
+
+    if role not in (
+        "admin", "plant_head", "supervisor", "operator"
+    ) or uid <= 0:
+        return _utf8_jsonify({
+            "success": False,
+            "error": "OEE access denied."
+        }), 403
+
+    try:
+        review_id = int(_args().get("review_id") or 0)
+        if review_id <= 0:
+            raise ValueError()
+    except (ValueError, TypeError):
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Valid review_id required."
+        }), 400
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            "SELECT * FROM oee_applied_edit_reviews "
+            "WHERE id=%s",
+            (review_id,)
+        )
+
+        review = cursor.fetchone()
+
+        if review is None:
+            return _utf8_jsonify({
+                "success": False,
+                "error": "Review not found."
+            }), 404
+
+        creator_id = int(
+            review.get("saved_by_user_id") or 0
+        )
+
+        if role not in ("admin", "plant_head"):
+            if creator_id != uid:
+                return _utf8_jsonify({
+                    "success": False,
+                    "error": "Access denied."
+                }), 403
+
+        for field in ("changes_json", "reconciliation_json"):
+            review[field] = _oee_applied_review_json_v1(
+                review.get(field)
+            )
+
+        _oee_applied_review_dates_v1(review)
+
+        cursor.execute(
+            "SELECT id,review_id,action,previous_status,"
+            "new_status,actor_user_id,actor_name,note,"
+            "details_json,created_at "
+            "FROM oee_applied_edit_review_events "
+            "WHERE review_id=%s ORDER BY id",
+            (review_id,)
+        )
+
+        events = cursor.fetchall() or []
+
+        for event in events:
+            event["details_json"] = (
+                _oee_applied_review_json_v1(
+                    event.get("details_json")
+                )
+            )
+            _oee_applied_review_dates_v1(event)
+
+        can_review = (
+            role in ("admin", "plant_head")
+            and (role == "admin" or creator_id != uid)  # JMS_OEE_ADMIN_SELF_REVIEW_V1
+            and review["review_status"] == "pending_review"
+        )
+
+        return _utf8_jsonify({
+            "success": True,
+            "review": review,
+            "events": events,
+            "can_approve": can_review,
+            "can_flag": can_review
+        })
+
+    except Exception:
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Unable to load review details."
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+@oee_bp.route(
+    "/api/oee/applied-edit-review/decision",
+    methods=["POST"]
+)
+def oee_applied_edit_review_decision_v1():
+    import json
+
+    actor, role, uid = _oee_applied_review_actor_v1()
+
+    if role not in ("admin", "plant_head") or uid <= 0:
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Authorized reviewer required."
+        }), 403
+
+    data = _body()
+
+    if (
+        not isinstance(data, dict)
+        or set(data) - {"review_id", "action", "note"}
+    ):
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Invalid review decision format."
+        }), 400
+
+    try:
+        raw_id = data.get("review_id")
+
+        if isinstance(raw_id, bool):
+            raise ValueError()
+
+        review_id = int(raw_id)
+
+        if review_id <= 0:
+            raise ValueError()
+
+    except (ValueError, TypeError):
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Valid review ID required."
+        }), 400
+
+    action = str(data.get("action") or "").strip().lower()
+    note = str(data.get("note") or "").strip()
+
+    if action not in ("approve", "flag"):
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Decision must be approve or flag."
+        }), 400
+
+    if not 8 <= len(note) <= 500:
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Reviewer note must be 8-500 characters."
+        }), 400
+
+    name = str(
+        actor.get("username")
+        or actor.get("user_name")
+        or actor.get("name")
+        or actor.get("full_name")
+        or ("User #" + str(uid))
+    )[:150]
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            "SELECT id,oee_entry_id,saved_by_user_id,"
+            "review_status FROM oee_applied_edit_reviews "
+            "WHERE id=%s FOR UPDATE",
+            (review_id,)
+        )
+
+        review = cursor.fetchone()
+
+        if review is None:
+            conn.rollback()
+            return _utf8_jsonify({
+                "success": False,
+                "error": "Review not found."
+            }), 404
+
+        if role != "admin" and int(review["saved_by_user_id"] or 0) == uid:
+            conn.rollback()
+            return _utf8_jsonify({
+                "success": False,
+                "error": "SELF_APPROVAL_NOT_ALLOWED"
+            }), 403
+
+        if review["review_status"] != "pending_review":
+            conn.rollback()
+            return _utf8_jsonify({
+                "success": False,
+                "error": "Review already decided."
+            }), 409
+
+        new_status = (
+            "approved" if action == "approve" else "flagged"
+        )
+
+        cursor.execute(
+            "UPDATE oee_applied_edit_reviews "
+            "SET review_status=%s,reviewed_by_user_id=%s,"
+            "reviewed_by_name=%s,reviewer_note=%s,"
+            "reviewed_at=NOW(6) "
+            "WHERE id=%s AND review_status='pending_review'",
+            (
+                new_status,
+                uid,
+                name,
+                note,
+                review_id
+            )
+        )
+
+        if cursor.rowcount != 1:
+            raise RuntimeError("Concurrent review decision.")
+
+        cursor.execute(
+            """
+            INSERT INTO oee_applied_edit_review_events
+            (
+                review_id,action,previous_status,new_status,
+                actor_user_id,actor_name,note,details_json
+            )
+            VALUES (%s,%s,'pending_review',%s,%s,%s,%s,%s)
+            """,
+            (
+                review_id,
+                action,
+                new_status,
+                uid,
+                name,
+                note,
+                json.dumps({
+                    "production_changed_by_review": False,
+                    "correction_already_applied": True
+                })
+            )
+        )
+
+        conn.commit()
+
+        return _utf8_jsonify({
+            "success": True,
+            "review_id": review_id,
+            "review_status": new_status,
+            "production_changed": False
+        })
+
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+
+        return _utf8_jsonify({
+            "success": False,
+            "error": "Review decision could not be saved."
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+# OEE_CORRECTION_REVIEW_QUEUE_V1
+# Independent review workflow. Does not change OEE or Traceability.
+@oee_bp.route('/api/oee/correction-requests', methods=['POST'])
+def oee_correction_request_submit_v1():
+    from decimal import Decimal, InvalidOperation
+    actor = _sess()
+    role = str(actor.get('role') or '').lower().strip()
+    user_id = actor.get('user_id')
+    if role not in ('admin', 'plant_head', 'supervisor', 'operator') or not user_id:
+        return _utf8_jsonify({'success': False, 'error': 'OEE access denied.'}), 403
+
+    data = _body()
+    if not isinstance(data, dict) or set(data) - {'entry_id', 'proposed_data', 'reason', 'editor_operator'}:
+        return _utf8_jsonify({'success': False, 'error': 'Invalid request format.'}), 400
+
+    try:
+        entry_id = int(data.get('entry_id'))
+    except (ValueError, TypeError):
+        entry_id = 0
+
+    proposed = data.get('proposed_data')
+    reason = str(data.get('reason') or '').strip()
+
+    allowed = {
+        'job_card_no', 'process_name', 'combined_processes', 'ok_qty',
+        'rejected_qty', 'hold_qty', 'start_time', 'end_time',
+        'cycle_minutes', 'cycle_seconds', 'load_unload_minutes',
+        'load_unload_seconds', 'remarks'
+    }
+
+    if (entry_id <= 0 or not isinstance(proposed, dict) or not proposed
+            or set(proposed) - allowed or not 8 <= len(reason) <= 500):
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'Entry, supported changes and a reason (8-500 characters) required.'
+        }), 400
+
+    def normal(field, value):
+        if field in {
+            'ok_qty', 'rejected_qty', 'hold_qty', 'cycle_minutes',
+            'cycle_seconds', 'load_unload_minutes', 'load_unload_seconds'
+        }:
+            if isinstance(value, bool):
+                raise ValueError('Quantity/time components must be nonnegative whole numbers.')
+            try:
+                d = Decimal(str(value).strip())
+            except (InvalidOperation, ValueError):
+                raise ValueError('Quantity/time components must be nonnegative whole numbers.')
+            if not d.is_finite() or d < 0 or d != d.to_integral_value():
+                raise ValueError('Quantity/time components must be nonnegative whole numbers.')
+            n = int(d)
+            if field.endswith('seconds') and n > 59:
+                raise ValueError('Seconds must be between 0 and 59.')
+            return n
+
+        if field == 'combined_processes':
+            if (not isinstance(value, list) or not 1 <= len(value) <= 20
+                    or any(not isinstance(v, str) or not v.strip() or len(v) > 100 for v in value)):
+                raise ValueError('Select 1-20 valid process names.')
+            return [v.strip() for v in value]
+
+        if not isinstance(value, str):
+            raise ValueError('Text values must be strings.')
+
+        v = value.strip()
+        if field in ('start_time', 'end_time'):
+            import re
+            if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?', v):
+                raise ValueError('Time must be HH:MM or HH:MM:SS.')
+            return v if len(v) == 8 else v + ':00'
+
+        if field != 'remarks' and not v:
+            raise ValueError('A required field cannot be blank.')
+
+        if len(v) > (500 if field == 'remarks' else 100):
+            raise ValueError('Text value is too long.')
+
+        return v
+
+    conn = None
+    cursor = None
+
+    try:
+        proposed = {k: normal(k, v) for k, v in proposed.items()}
+
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            'SELECT * FROM oee_entries WHERE id=%s LIMIT 1 FOR UPDATE',
+            (entry_id,)
+        )
+        entry = cursor.fetchone()
+
+        if not entry:
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False, 'error': 'OEE entry not found.'
+            }), 404
+
+        if str(entry.get('record_status') or '').lower() != 'active':
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False, 'error': 'OEE entry is not active.'
+            }), 409
+
+        if role == 'operator':
+            claimed = str(data.get('editor_operator') or '').strip().casefold()
+            matches = [
+                str(entry.get(k) or '').strip().casefold()
+                for k in ('operator_master_id', 'operator_employee_no', 'operator_name')
+            ]
+            if not claimed or claimed not in matches:
+                conn.rollback()
+                return _utf8_jsonify({
+                    'success': False,
+                    'error': 'Select the recorded operator to submit a correction.'
+                }), 403
+
+        cursor.execute(
+            'SELECT id FROM oee_correction_requests '
+            'WHERE open_entry_id=%s LIMIT 1 FOR UPDATE',
+            (entry_id,)
+        )
+
+        if cursor.fetchone():
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False,
+                'error': 'A correction for this entry is already awaiting review.'
+            }), 409
+
+        original = {
+            'entry_id': entry_id,
+            'job_card_no': entry.get('job_card_no'),
+            'job_card_item_id': entry.get('job_card_item_id'),
+            'process_name': entry.get('process_name'),
+            'updated_at': str(entry.get('updated_at') or ''),
+        }
+
+        changes = []
+
+        for k, v in proposed.items():
+            if k == 'combined_processes':
+                cursor.execute(
+                    'SELECT process_name FROM oee_run_processes '
+                    'WHERE oee_entry_id=%s ORDER BY route_sequence',
+                    (entry_id,)
+                )
+                before = [
+                    r['process_name']
+                    for r in (cursor.fetchall() or [])
+                ] or [entry.get('process_name')]
+            else:
+                before = entry.get(k)
+
+                if k in ('start_time', 'end_time') and before is not None:
+                    before = str(before)
+                elif k in (
+                    'ok_qty', 'rejected_qty', 'hold_qty',
+                    'cycle_minutes', 'cycle_seconds',
+                    'load_unload_minutes', 'load_unload_seconds'
+                ):
+                    before = int(before or 0)
+
+            original[k] = before
+
+            if before != v:
+                changes.append({
+                    'field': k,
+                    'old': before,
+                    'new': v
+                })
+
+        if not changes:
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False,
+                'error': 'There are no changed fields to review.'
+            }), 400
+
+        warnings = [{
+            'code': 'PENDING_APPROVAL',
+            'message': (
+                'Requested changes are saved for review only; '
+                'OEE and Traceability remain unchanged.'
+            )
+        }]
+
+        changed = {x['field'] for x in changes}
+
+        if changed & {'ok_qty', 'rejected_qty', 'hold_qty'}:
+            cursor.execute(
+                "SELECT COUNT(*) AS n FROM job_card_qty_movements "
+                "WHERE UPPER(TRIM(source_type))='OEE' AND source_id=%s",
+                (entry_id,)
+            )
+            n = int((cursor.fetchone() or {}).get('n') or 0)
+            warnings.append({
+                'code': 'QUANTITY_RECONCILIATION',
+                'message': (
+                    'Quantity edits require movement and downstream '
+                    'validation before application.'
+                ),
+                'linked_movements': n
+            })
+
+        if changed & {'process_name', 'job_card_no', 'combined_processes'}:
+            warnings.append({
+                'code': 'ROUTE_REVIEW',
+                'message': (
+                    'Job Card/process changes require route and '
+                    'item-link verification before application.'
+                )
+            })
+
+        if changed & {
+            'start_time', 'end_time', 'cycle_minutes',
+            'cycle_seconds', 'load_unload_minutes',
+            'load_unload_seconds'
+        }:
+            warnings.append({
+                'code': 'OEE_RECALCULATION',
+                'message': 'Calculated OEE metrics must be recomputed on approval.'
+            })
+
+        name = str(
+            actor.get('full_name')
+            or actor.get('username')
+            or 'User ' + str(user_id)
+        )[:120]
+
+        cursor.execute(
+            'INSERT INTO oee_correction_requests '
+            '(oee_entry_id,job_card_no,job_card_item_id,process_name,original_updated_at,'
+            'original_data,proposed_data,changed_fields,warnings,request_reason,'
+            'requester_user_id,requester_name,status) '
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending_review')",
+            (
+                entry_id,
+                entry['job_card_no'],
+                entry.get('job_card_item_id'),
+                entry['process_name'],
+                entry.get('updated_at'),
+                json.dumps(original, default=str),
+                json.dumps(proposed),
+                json.dumps(changes, default=str),
+                json.dumps(warnings),
+                reason,
+                int(user_id),
+                name
+            )
+        )
+
+        rid = cursor.lastrowid
+
+        cursor.execute(
+            'INSERT INTO oee_correction_review_events '
+            '(request_id,action,previous_status,new_status,'
+            'actor_user_id,actor_name,note,details_json) '
+            "VALUES (%s,'submitted',NULL,'pending_review',%s,%s,%s,%s)",
+            (
+                rid,
+                int(user_id),
+                name,
+                reason,
+                json.dumps({
+                    'fields': [x['field'] for x in changes]
+                })
+            )
+        )
+
+        conn.commit()
+
+        return _utf8_jsonify({
+            'success': True,
+            'request_id': rid,
+            'status': 'pending_review',
+            'changed_fields': changes,
+            'warnings': warnings,
+            'oee_data_modified': False
+        }), 201
+
+    except ValueError as exc:
+        if conn is not None:
+            conn.rollback()
+        return _utf8_jsonify({
+            'success': False, 'error': str(exc)
+        }), 400
+
+    except Exception as exc:
+        if conn is not None:
+            conn.rollback()
+        if getattr(exc, 'errno', None) == 1062:
+            return _utf8_jsonify({
+                'success': False,
+                'error': 'An open request already exists for this entry.'
+            }), 409
+
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'Could not submit correction request.'
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+@oee_bp.route('/api/oee/correction-requests', methods=['GET'])
+def oee_correction_requests_list_v1():
+    actor = _sess()
+    role = str(actor.get('role') or '').lower().strip()
+    uid = actor.get('user_id')
+
+    if role not in ('admin', 'plant_head', 'supervisor', 'operator') or not uid:
+        return _utf8_jsonify({
+            'success': False, 'error': 'OEE access denied.'
+        }), 403
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        if role in ('admin', 'plant_head'):
+            cursor.execute(
+                'SELECT id,oee_entry_id,job_card_no,process_name,'
+                'request_reason,status,requester_name,created_at,'
+                'changed_fields,warnings '
+                'FROM oee_correction_requests '
+                'ORDER BY created_at DESC,id DESC LIMIT 50'
+            )
+        else:
+            cursor.execute(
+                'SELECT id,oee_entry_id,job_card_no,process_name,'
+                'request_reason,status,requester_name,created_at,'
+                'changed_fields,warnings '
+                'FROM oee_correction_requests '
+                'WHERE requester_user_id=%s '
+                'ORDER BY created_at DESC,id DESC LIMIT 50',
+                (int(uid),)
+            )
+
+        rows = cursor.fetchall() or []
+
+        for row in rows:
+            for key in ('changed_fields', 'warnings'):
+                if isinstance(row.get(key), str):
+                    row[key] = json.loads(row[key])
+
+        return _utf8_jsonify({
+            'success': True,
+            'items': rows,
+            'count': len(rows),
+            'review_actions_enabled': False
+        })
+
+    except Exception:
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'Unable to load correction requests.'
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+# OEE_REVIEW_DECISIONS_V1
+# Review decisions only. No OEE, WIP or movement updates.
+
+@oee_bp.route('/api/oee/correction-review/detail', methods=['GET'])
+def oee_correction_review_detail_v1():
+    actor = _sess()
+    role = str(actor.get('role') or '').strip().lower()
+    uid = actor.get('user_id')
+
+    if role not in (
+        'admin', 'plant_head', 'supervisor', 'operator'
+    ) or not uid:
+        return _utf8_jsonify({
+            'success': False, 'error': 'OEE access denied.'
+        }), 403
+
+    try:
+        rid = int(_args().get('request_id') or 0)
+    except (TypeError, ValueError):
+        rid = 0
+
+    if rid <= 0:
+        return _utf8_jsonify({
+            'success': False, 'error': 'Valid request_id required.'
+        }), 400
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            'SELECT * FROM oee_correction_requests '
+            'WHERE id=%s LIMIT 1',
+            (rid,)
+        )
+        row = cursor.fetchone()
+
+        if not row:
+            return _utf8_jsonify({
+                'success': False,
+                'error': 'Review request not found.'
+            }), 404
+
+        if (
+            role not in ('admin', 'plant_head')
+            and int(row['requester_user_id']) != int(uid)
+        ):
+            return _utf8_jsonify({
+                'success': False, 'error': 'Access denied.'
+            }), 403
+
+        for field in (
+            'original_data', 'proposed_data',
+            'changed_fields', 'warnings'
+        ):
+            if isinstance(row.get(field), str):
+                row[field] = json.loads(row[field])
+
+        cursor.execute(
+            'SELECT id, action, previous_status, new_status, '
+            'actor_user_id, actor_name, note, details_json, '
+            'created_at FROM oee_correction_review_events '
+            'WHERE request_id=%s ORDER BY id',
+            (rid,)
+        )
+
+        events = cursor.fetchall() or []
+
+        for event in events:
+            if isinstance(event.get('details_json'), str):
+                event['details_json'] = json.loads(
+                    event['details_json']
+                )
+
+        return _utf8_jsonify({
+            'success': True,
+            'request': row,
+            'events': events,
+            'can_review': role in ('admin', 'plant_head'),
+            # OEE_REVIEW_PERMISSIONS_V2
+            'can_approve': (
+                role in ('admin', 'plant_head')
+                and int(row['requester_user_id']) != int(uid)
+                and row['status'] == 'pending_review'
+            ),
+            'can_respond': (
+                int(row['requester_user_id']) == int(uid)
+                and row['status'] == 'clarification_required'
+            ),
+            'production_data_modified': False
+        })
+
+    except Exception:
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'Could not load review details.'
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+@oee_bp.route('/api/oee/correction-review/decision', methods=['POST'])
+def oee_correction_review_decision_v1():
+    actor = _sess()
+    role = str(actor.get('role') or '').strip().lower()
+    uid = actor.get('user_id')
+
+    if role not in ('admin', 'plant_head') or not uid:
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'Reviewer access required.'
+        }), 403
+
+    data = _body()
+
+    if (
+        not isinstance(data, dict)
+        or set(data) - {'request_id', 'action', 'note'}
+    ):
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'Invalid decision request.'
+        }), 400
+
+    try:
+        if isinstance(data.get('request_id'), bool):
+            raise ValueError()
+        rid = int(data.get('request_id') or 0)
+    except (ValueError, TypeError):
+        rid = 0
+
+    action = str(data.get('action') or '').strip().lower()
+    note = str(data.get('note') or '').strip()
+
+    if (
+        rid <= 0
+        or action not in ('approve', 'reject', 'clarify')
+        or not 8 <= len(note) <= 1000
+    ):
+        return _utf8_jsonify({
+            'success': False,
+            'error': (
+                'Provide request_id, approve/reject/clarify '
+                'and a note (8-1000 characters).'
+            )
+        }), 400
+
+    new_status = {
+        'approve': 'approved_pending_reconciliation',
+        'reject': 'rejected',
+        'clarify': 'clarification_required'
+    }[action]
+
+    permitted = {
+        'approve': ('pending_review',),
+        'reject': (
+            'pending_review',
+            'clarification_required',
+            'approved_pending_reconciliation',
+            'reconciliation_required'
+        ),
+        'clarify': ('pending_review',)
+    }[action]
+
+    actor_name = str(
+        actor.get('full_name')
+        or actor.get('username')
+        or 'Reviewer'
+    )[:120]
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            'SELECT id, oee_entry_id, requester_user_id, '
+            'status, original_updated_at '
+            'FROM oee_correction_requests '
+            'WHERE id=%s FOR UPDATE',
+            (rid,)
+        )
+
+        record = cursor.fetchone()
+
+        if not record:
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False,
+                'error': 'Review request not found.'
+            }), 404
+
+        old_status = str(record.get('status') or '')
+
+        if old_status not in permitted:
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False,
+                'error': (
+                    'Request is no longer eligible '
+                    'for this decision.'
+                ),
+                'current_status': old_status
+            }), 409
+
+        # OEE_REVIEW_WORKFLOW_V2
+        # A requester cannot approve their own correction.
+        if (
+            action == 'approve'
+            and int(record['requester_user_id']) == int(uid)
+        ):
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False,
+                'error': (
+                    'You cannot approve your own OEE correction. '
+                    'Another authorized reviewer is required.'
+                ),
+                'classification': 'SELF_APPROVAL_NOT_ALLOWED'
+            }), 403
+
+        # Approval must not be based on an outdated OEE entry.
+        if action == 'approve':
+            cursor.execute(
+                'SELECT updated_at, record_status '
+                'FROM oee_entries WHERE id=%s LIMIT 1',
+                (int(record['oee_entry_id']),)
+            )
+
+            entry = cursor.fetchone()
+
+            if (
+                not entry
+                or str(
+                    entry.get('record_status') or ''
+                ).lower() != 'active'
+                or (
+                    record.get('original_updated_at') is not None
+                    and entry.get('updated_at')
+                    != record.get('original_updated_at')
+                )
+            ):
+                conn.rollback()
+                return _utf8_jsonify({
+                    'success': False,
+                    'error': (
+                        'Original OEE entry changed since this '
+                        'request. Refresh and reassess.'
+                    ),
+                    'classification': (
+                        'STALE_OR_INACTIVE_ORIGINAL_ENTRY'
+                    )
+                }), 409
+
+        cursor.execute(
+            'UPDATE oee_correction_requests '
+            'SET status=%s, reviewer_user_id=%s, '
+            'reviewer_name=%s, reviewer_note=%s, '
+            'reviewed_at=NOW() '
+            'WHERE id=%s AND status=%s',
+            (
+                new_status,
+                int(uid),
+                actor_name,
+                note,
+                rid,
+                old_status
+            )
+        )
+
+        if cursor.rowcount != 1:
+            raise RuntimeError(
+                'Concurrent review change detected.'
+            )
+
+        cursor.execute(
+            'INSERT INTO oee_correction_review_events '
+            '(request_id, action, previous_status, '
+            'new_status, actor_user_id, actor_name, '
+            'note, details_json) '
+            'VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
+            (
+                rid,
+                action,
+                old_status,
+                new_status,
+                int(uid),
+                actor_name,
+                note,
+                json.dumps({
+                    'physical_changes_applied': False,
+                    'self_review': (
+                        int(uid)
+                        == int(record['requester_user_id'])
+                    )
+                })
+            )
+        )
+
+        conn.commit()
+
+        return _utf8_jsonify({
+            'success': True,
+            'request_id': rid,
+            'status': new_status,
+            'action': action,
+            'production_data_modified': False,
+            'message': (
+                'Reviewer approved the request for '
+                'reconciliation; no OEE or WIP values '
+                'were applied.'
+                if action == 'approve'
+                else (
+                    'Review decision recorded; '
+                    'production values remain unchanged.'
+                )
+            )
+        })
+
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'Review decision could not be saved.'
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+
+@oee_bp.route(
+    '/api/oee/correction-review/clarification-response',
+    methods=['POST']
+)
+def oee_correction_clarification_response_v2():
+    actor = _sess()
+    role = str(actor.get('role') or '').strip().lower()
+    uid = actor.get('user_id')
+
+    if role not in (
+        'admin', 'plant_head', 'supervisor', 'operator'
+    ) or not uid:
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'OEE access denied.'
+        }), 403
+
+    data = _body()
+
+    if (
+        not isinstance(data, dict)
+        or set(data) - {'request_id', 'note'}
+    ):
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'Invalid clarification request.'
+        }), 400
+
+    try:
+        if isinstance(data.get('request_id'), bool):
+            raise ValueError()
+
+        rid = int(data.get('request_id') or 0)
+    except (ValueError, TypeError):
+        rid = 0
+
+    note = str(data.get('note') or '').strip()
+
+    if rid <= 0 or not 8 <= len(note) <= 1000:
+        return _utf8_jsonify({
+            'success': False,
+            'error': (
+                'Valid request ID and clarification '
+                'of 8-1000 characters required.'
+            )
+        }), 400
+
+    actor_name = str(
+        actor.get('full_name')
+        or actor.get('username')
+        or 'Operator'
+    )[:120]
+
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_connection()
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            'SELECT id, requester_user_id, status '
+            'FROM oee_correction_requests '
+            'WHERE id=%s LIMIT 1 FOR UPDATE',
+            (rid,)
+        )
+
+        request = cursor.fetchone()
+
+        if not request:
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False,
+                'error': 'Correction request not found.'
+            }), 404
+
+        if int(request['requester_user_id']) != int(uid):
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False,
+                'error': (
+                    'Only the original requester '
+                    'can submit clarification.'
+                )
+            }), 403
+
+        if request['status'] != 'clarification_required':
+            conn.rollback()
+            return _utf8_jsonify({
+                'success': False,
+                'error': (
+                    'This request is not awaiting clarification.'
+                )
+            }), 409
+
+        cursor.execute(
+            'UPDATE oee_correction_requests '
+            "SET status='pending_review', "
+            'reviewer_user_id=NULL, reviewer_name=NULL, '
+            'reviewer_note=NULL, reviewed_at=NULL '
+            'WHERE id=%s AND status=%s',
+            (rid, 'clarification_required')
+        )
+
+        if cursor.rowcount != 1:
+            raise RuntimeError('Concurrent review update detected.')
+
+        cursor.execute(
+            'INSERT INTO oee_correction_review_events '
+            '(request_id, action, previous_status, '
+            'new_status, actor_user_id, actor_name, '
+            'note, details_json) '
+            'VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
+            (
+                rid,
+                'clarification_submitted',
+                'clarification_required',
+                'pending_review',
+                int(uid),
+                actor_name,
+                note,
+                json.dumps({
+                    'production_data_modified': False
+                })
+            )
+        )
+
+        conn.commit()
+
+        return _utf8_jsonify({
+            'success': True,
+            'request_id': rid,
+            'status': 'pending_review',
+            'message': (
+                'Clarification submitted for review.'
+            ),
+            'production_data_modified': False
+        })
+
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+
+        return _utf8_jsonify({
+            'success': False,
+            'error': 'Clarification could not be saved.'
+        }), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+
+        if conn is not None:
+            conn.close()
 
 @oee_bp.route("/api/oee/entry/update", methods=["POST"])
 def oee_entry_update():
@@ -2195,8 +5631,461 @@ def oee_entry_update():
                     (int(entry_id), f, old_s, new_s, user_id, user_name)
                 )
 
+        # JMS_OEE_AUTOSAVE_RECON_EXCEPTION_V1
+        # Valid production corrections can be committed even
+        # when movement reconciliation needs investigation.
+        # Failed movement attempts always roll back to a savepoint.
+        from decimal import Decimal
+        import json as _reconcile_json
+
+        def _jms_valid_whole(value):
+            try:
+                d = Decimal(str(
+                    value if value is not None else 0
+                ).strip())
+            except (ValueError, TypeError, ArithmeticError):
+                raise ValueError(
+                    "Quantity must be a nonnegative whole number."
+                )
+
+            if (
+                not d.is_finite()
+                or d < 0
+                or d != d.to_integral_value()
+            ):
+                raise ValueError(
+                    "Quantity must be a nonnegative whole number."
+                )
+
+            return int(d)
+
+        try:
+            _old_ok = _jms_valid_whole(
+                existing.get("ok_qty")
+            )
+            _new_ok = _jms_valid_whole(
+                merged.get("ok_qty")
+            )
+            _old_rej = _jms_valid_whole(
+                existing.get("rejected_qty")
+            )
+            _new_rej = _jms_valid_whole(
+                merged.get("rejected_qty")
+            )
+            _old_hold = _jms_valid_whole(
+                existing.get("hold_qty")
+            )
+            _new_hold = _jms_valid_whole(
+                merged.get("hold_qty")
+            )
+
+        except ValueError as exc:
+            conn.rollback()
+            return _utf8_jsonify({
+                "success": False,
+                "error": str(exc)
+            }), 400
+
+        _reconciliation_status = "not_required"
+        _reconciliation_exception_id = None
+        _reconciliation_note = None
+        _qty_result = None
+
+        _old_jc = str(
+            existing.get("job_card_no") or ""
+        ).strip()
+        _new_jc = str(
+            merged.get("job_card_no") or ""
+        ).strip()
+
+        _old_proc = str(
+            existing.get("process_name") or ""
+        ).strip()
+        _new_proc = str(
+            merged.get("process_name") or ""
+        ).strip()
+
+        _production_change = (
+            _old_ok != _new_ok
+            or _old_rej != _new_rej
+            or _old_hold != _new_hold
+            or _old_jc != _new_jc
+            or _old_proc != _new_proc
+        )
+
+        if _production_change:
+            _pending_reason = None
+            _item_id = int(
+                existing.get("job_card_item_id") or 0
+            )
+
+            _same_identity = (
+                _old_jc == _new_jc
+                and _old_proc == _new_proc
+            )
+
+            if _item_id <= 0:
+                _pending_reason = (
+                    "Entry has no verified JC item linkage."
+                )
+
+            elif not _same_identity:
+                _pending_reason = (
+                    "JC or process identity changed; "
+                    "movement remapping remains unresolved."
+                )
+
+            elif (
+                _old_rej != _new_rej
+                or _old_hold != _new_hold
+            ):
+                _pending_reason = (
+                    "Rejection or rework quantity changed; "
+                    "physical disposition requires reconciliation."
+                )
+
+            elif payload.get("combined_processes") is not None:
+                _pending_reason = (
+                    "Combined-process correction requires "
+                    "route reconciliation."
+                )
+
+            elif _old_ok != _new_ok:
+                cursor.execute(
+                    "SELECT COUNT(*) AS n "
+                    "FROM job_card_qty_movements "
+                    "WHERE job_card_item_id=%s "
+                    "AND source_type='OEE' AND source_id=%s",
+                    (_item_id, int(entry_id))
+                )
+
+                _count = int(
+                    cursor.fetchone()["n"] or 0
+                )
+
+                if _count != 1:
+                    _pending_reason = (
+                        "Expected one directly linked OEE "
+                        "movement; found " + str(_count) + "."
+                    )
+                else:
+                    cursor.execute(
+                        "SAVEPOINT jms_oee_recon_attempt"
+                    )
+
+                    try:
+                        # First reconcile the source movement,
+                        # JC quantities and destination stage.
+                        _qty_result = _oee_ledger_safe_delta_v1(
+                            cursor,
+                            existing,
+                            _new_ok
+                        )
+
+                        # Then reconcile the downstream
+                        # movement pending snapshots.
+                        _oee_restate_stage_pending_v1(
+                            cursor,
+                            _qty_result["item_id"],
+                            _qty_result["to_process"]
+                        )
+
+                    except ValueError as exc:
+                        # Undo ALL physical reconciliation
+                        # changes from this attempt.
+                        cursor.execute(
+                            "ROLLBACK TO SAVEPOINT "
+                            "jms_oee_recon_attempt"
+                        )
+                        cursor.execute(
+                            "RELEASE SAVEPOINT "
+                            "jms_oee_recon_attempt"
+                        )
+
+                        _qty_result = None
+                        _pending_reason = str(exc)
+
+                    except Exception:
+                        # Unexpected database failures are
+                        # not converted into successful saves.
+                        cursor.execute(
+                            "ROLLBACK TO SAVEPOINT "
+                            "jms_oee_recon_attempt"
+                        )
+                        cursor.execute(
+                            "RELEASE SAVEPOINT "
+                            "jms_oee_recon_attempt"
+                        )
+                        raise
+
+                    else:
+                        cursor.execute(
+                            "RELEASE SAVEPOINT "
+                            "jms_oee_recon_attempt"
+                        )
+
+                        _reconciliation_status = "reconciled"
+
+            if _pending_reason:
+                # The normal OEE UPDATE and audit already
+                # executed earlier in this same transaction.
+                # Store the discrepancy before its COMMIT.
+                _details = {
+                    "old": {
+                        "job_card_no": _old_jc,
+                        "process_name": _old_proc,
+                        "ok_qty": _old_ok,
+                        "rejected_qty": _old_rej,
+                        "hold_qty": _old_hold
+                    },
+                    "new": {
+                        "job_card_no": _new_jc,
+                        "process_name": _new_proc,
+                        "ok_qty": _new_ok,
+                        "rejected_qty": _new_rej,
+                        "hold_qty": _new_hold
+                    },
+                    "physical_movements_modified": False,
+                    "requires_reconciliation": True,
+                    "combined_processes_requested": (
+                        payload.get("combined_processes")
+                    )
+                }
+
+                cursor.execute(
+                    """
+                    INSERT INTO oee_reconciliation_exceptions
+                    (
+                        oee_entry_id,
+                        job_card_item_id,
+                        job_card_no,
+                        process_name,
+                        old_ok_qty,
+                        new_ok_qty,
+                        reason,
+                        details_json,
+                        created_by_user_id,
+                        created_by_name
+                    )
+                    VALUES
+                    (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    """,
+                    (
+                        int(entry_id),
+                        _item_id if _item_id > 0 else None,
+                        _new_jc,
+                        _new_proc,
+                        _old_ok,
+                        _new_ok,
+                        str(_pending_reason)[:1000],
+                        _reconcile_json.dumps(
+                            _details, default=str
+                        ),
+                        user_id,
+                        str(user_name or "")[:150]
+                    )
+                )
+
+                _reconciliation_exception_id = int(
+                    cursor.lastrowid
+                )
+
+                _reconciliation_status = (
+                    "pending_reconciliation"
+                )
+
+                _reconciliation_note = str(
+                    _pending_reason
+                )[:1000]
+
+        # OEE_SPAN_REFLOW_V1
+        _spn_raw = payload.get("combined_processes")
+        _spn_names = [str(x or "").strip() for x in _spn_raw if str(x or "").strip()] if isinstance(_spn_raw, list) else []
+        if _spn_names:
+            _spn_ok, _spn_err = _oee_span_reflow_v1(cursor, existing, merged, _spn_names)
+            if not _spn_ok:
+                conn.rollback()
+                return _utf8_jsonify({"success": False, "error": _spn_err}), 409
+        elif _spn_raw is not None:
+            conn.rollback()
+            return _utf8_jsonify({"success": False, "error": "Select at least one process."}), 409
+
+        # Commit the OEE correction and its linked WIP changes first.
         conn.commit()
-        return _utf8_jsonify({"success": True, "entry_id": int(entry_id)})
+        if _spn_names:
+            from routes.dispatch_auto_approval import synchronize_after_process_completion
+            synchronize_after_process_completion(conn, existing.get("job_card_no"))
+
+        # JMS_OEE_APPLIED_REVIEW_ON_SAVE_V2
+        # Review happens after the correction is applied.
+        # Approval must never reapply or reverse quantities.
+        _review_id = None
+        _review_status = "not_required"
+        _review_warning = None
+
+        try:
+            import json as _review_json
+
+            _changes = {}
+
+            for _field in EDITABLE_FIELDS:
+                _before = existing.get(_field)
+                _after = merged.get(_field)
+
+                _before_text = (
+                    "" if _before is None else str(_before)
+                )
+                _after_text = (
+                    "" if _after is None else str(_after)
+                )
+
+                if _before_text != _after_text:
+                    _changes[_field] = {
+                        "before": _before_text,
+                        "after": _after_text
+                    }
+
+            if _changes:
+                _review_conn = None
+                _review_cursor = None
+
+                try:
+                    # Independent post-save transaction.
+                    _review_conn = get_connection()
+                    _review_conn.start_transaction()
+                    _review_cursor = _review_conn.cursor(
+                        dictionary=True
+                    )
+
+                    _reconciliation = {
+                        "production_edit_already_applied": True,
+                        "approval_required_to_apply": False,
+                        "reconciliation_status": _reconciliation_status,
+                        "reconciliation_exception_id": _reconciliation_exception_id,
+                        "reconciliation_warning": _reconciliation_note,
+                        "quantity_reconciliation": (
+                            _qty_result
+                            if "_qty_result" in locals()
+                            else None
+                        )
+                    }
+
+                    _review_cursor.execute(
+                        """
+                        INSERT INTO oee_applied_edit_reviews
+                        (
+                            oee_entry_id,
+                            job_card_no,
+                            process_name,
+                            changes_json,
+                            reconciliation_json,
+                            review_status,
+                            saved_by_user_id,
+                            saved_by_name
+                        )
+                        VALUES
+                        (
+                            %s, %s, %s, %s, %s,
+                            'pending_review', %s, %s
+                        )
+                        """,
+                        (
+                            int(entry_id),
+                            str(merged.get("job_card_no") or ""),
+                            str(merged.get("process_name") or ""),
+                            _review_json.dumps(
+                                _changes, default=str
+                            ),
+                            _review_json.dumps(
+                                _reconciliation, default=str
+                            ),
+                            user_id,
+                            user_name
+                        )
+                    )
+
+                    _new_id = int(
+                        _review_cursor.lastrowid
+                    )
+
+                    _review_cursor.execute(
+                        """
+                        INSERT INTO oee_applied_edit_review_events
+                        (
+                            review_id,
+                            action,
+                            previous_status,
+                            new_status,
+                            actor_user_id,
+                            actor_name,
+                            note,
+                            details_json
+                        )
+                        VALUES
+                        (
+                            %s, 'saved', NULL,
+                            'pending_review',
+                            %s, %s, %s, %s
+                        )
+                        """,
+                        (
+                            _new_id,
+                            user_id,
+                            user_name,
+                            "OEE correction already applied. "
+                            "Supervisor review is post-save only.",
+                            _review_json.dumps(
+                                {
+                                    "entry_id": int(entry_id),
+                                    "changes": _changes
+                                },
+                                default=str
+                            )
+                        )
+                    )
+
+                    _review_conn.commit()
+
+                    _review_id = _new_id
+                    _review_status = "pending_review"
+
+                except Exception:
+                    if _review_conn is not None:
+                        try:
+                            _review_conn.rollback()
+                        except Exception:
+                            pass
+
+                    _review_status = "notification_failed"
+                    _review_warning = (
+                        "OEE correction was applied, but "
+                        "the review notification could not "
+                        "be recorded."
+                    )
+
+                finally:
+                    if _review_cursor is not None:
+                        _review_cursor.close()
+                    if _review_conn is not None:
+                        _review_conn.close()
+
+        except Exception:
+            _review_status = "notification_failed"
+            _review_warning = (
+                "OEE correction was applied, but "
+                "review preparation failed."
+            )
+
+        return _utf8_jsonify({
+            "success": True,
+            "entry_id": int(entry_id),
+            "applied_review_id": _review_id,
+            "applied_review_status": _review_status,
+            "review_warning": _review_warning,
+            "reconciliation_status": _reconciliation_status,
+            "reconciliation_exception_id": _reconciliation_exception_id,
+            "reconciliation_warning": _reconciliation_note
+        })
     except Exception as ex:
         try: conn.rollback()
         except Exception: pass
@@ -2916,4 +6805,156 @@ def _oee_reverse_movements_on_delete_v1(cursor, entry_id):
                 "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
                 (w["process_name"], item_id),
             )
+    return True, None
+
+
+# COMBINED_EDIT_REFLOW_V1
+# Edit an entry's combined span with full ledger re-flow. The entry's
+# own process stays the anchor; this reverses the entry's current
+# movement, reopens the old span, validates and closes the new span,
+# moves the quantity to the stage after the new span, and rebuilds
+# oee_run_processes. The re-apply is the inverse of the reverse helper.
+def _oee_cre_key(v):
+    return " ".join(str(v or "").strip().lower().split())
+
+
+def _oee_combined_edit_reflow_v1(cursor, existing, new_names):
+    entry_id = int(existing["id"])
+    item_id = int(existing.get("job_card_item_id") or 0)
+    jc = str(existing.get("job_card_no") or "").strip()
+    anchor = str(existing.get("process_name") or "").strip()
+    ok = int(existing.get("ok_qty") or 0)
+    rej = int(existing.get("rejected_qty") or 0)
+    hold = int(existing.get("hold_qty") or 0)
+    total = ok + rej + hold
+
+    if item_id <= 0:
+        return False, "This entry has no job card item link."
+    if not new_names or _oee_cre_key(new_names[0]) != _oee_cre_key(anchor):
+        return False, "Combined edit must start with the entry's own process '%s'." % anchor
+
+    cursor.execute(
+        "SELECT id, process_name, COALESCE(is_subcontract,0) AS sub "
+        "FROM job_card_process_days WHERE job_card_no=%s "
+        "AND process_name IS NOT NULL AND TRIM(process_name)<>'' ORDER BY id",
+        (jc,),
+    )
+    route = cursor.fetchall() or []
+    keys = [_oee_cre_key(r["process_name"]) for r in route]
+    try:
+        anchor_idx = keys.index(_oee_cre_key(anchor))
+    except ValueError:
+        return False, "The entry's process is not in the job card route."
+
+    new_rows = []
+    last_idx = anchor_idx - 1
+    for pos, name in enumerate(new_names):
+        search_from = anchor_idx if pos == 0 else last_idx + 1
+        found = None
+        for ri in range(search_from, len(route)):
+            if _oee_cre_key(route[ri]["process_name"]) == _oee_cre_key(name):
+                found = ri
+                break
+        if found is None:
+            return False, "Process '%s' is not available later in the route." % name
+        rr = route[found]
+        rn = str(rr["process_name"]).strip()
+        if int(rr["sub"] or 0) == 1:
+            return False, "Subcontract process '%s' cannot be combined." % rn
+        kk = _oee_cre_key(rn)
+        if kk == _oee_cre_key("Quality Check") or kk.startswith("store"):
+            return False, "'%s' cannot be combined." % rn
+        new_rows.append({"pday_id": rr["id"], "name": rn, "seq": found + 1, "idx": found})
+        last_idx = found
+    new_end_idx = new_rows[-1]["idx"]
+
+    rok, rerr = _oee_reverse_movements_on_delete_v1(cursor, entry_id)
+    if not rok:
+        return False, rerr
+
+    cursor.execute(
+        "SELECT process_name FROM oee_run_processes WHERE oee_entry_id=%s",
+        (entry_id,),
+    )
+    old_end_idx = anchor_idx
+    for rp in cursor.fetchall() or []:
+        kk = _oee_cre_key(rp["process_name"])
+        if kk in keys:
+            old_end_idx = max(old_end_idx, keys.index(kk))
+
+    for ri in range(anchor_idx + 1, old_end_idx + 1):
+        cursor.execute(
+            "UPDATE job_card_process_days SET is_completed=0, out_time=NULL "
+            "WHERE id=%s",
+            (route[ri]["id"],),
+        )
+
+    for ri in range(anchor_idx + 1, new_end_idx + 1):
+        cursor.execute(
+            "UPDATE job_card_process_days SET in_time=COALESCE(in_time,NOW()), "
+            "out_time=NOW(), is_completed=1, end_date=CURDATE() WHERE id=%s",
+            (route[ri]["id"],),
+        )
+
+    def _stage(proc):
+        cursor.execute(
+            "SELECT id, COALESCE(qty_available,0) AS a, COALESCE(qty_hold,0) AS h, "
+            "COALESCE(qty_rejected,0) AS r, COALESCE(qty_moved_out,0) AS m "
+            "FROM job_card_stage_qty WHERE job_card_item_id=%s "
+            "AND LOWER(TRIM(process_name))=LOWER(TRIM(%s)) LIMIT 1 FOR UPDATE",
+            (item_id, proc),
+        )
+        return cursor.fetchone()
+
+    after_name = ""
+    if (new_end_idx + 1) < len(route):
+        after_name = str(route[new_end_idx + 1]["process_name"]).strip()
+
+    if after_name and ok > 0:
+        src = _stage(anchor)
+        if not src:
+            return False, "Source stage row for '%s' is missing." % anchor
+        if int(src["a"]) < total:
+            return False, "Not enough quantity available at '%s' to move." % anchor
+        cursor.execute(
+            "UPDATE job_card_stage_qty SET qty_available=qty_available-%s, "
+            "qty_moved_out=qty_moved_out+%s, qty_hold=qty_hold+%s, "
+            "qty_rejected=qty_rejected+%s, updated_at=NOW() WHERE id=%s",
+            (total, ok, hold, rej, src["id"]),
+        )
+        dest = _stage(after_name)
+        if dest:
+            cursor.execute(
+                "UPDATE job_card_stage_qty SET qty_available=qty_available+%s, "
+                "updated_at=NOW() WHERE id=%s",
+                (ok, dest["id"]),
+            )
+        else:
+            cursor.execute(
+                "INSERT INTO job_card_stage_qty (job_card_item_id, job_card_no, "
+                "process_name, qty_available) VALUES (%s,%s,%s,%s)",
+                (item_id, jc, after_name, ok),
+            )
+        cursor.execute(
+            "INSERT INTO job_card_qty_movements (job_card_item_id, job_card_no, "
+            "from_process, to_process, qty_moved, qty_rejected, qty_hold, "
+            "qty_pending_after, source_type, source_id, created_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'OEE',%s,NOW())",
+            (item_id, jc, anchor, after_name, ok, rej, hold,
+             max(int(src["a"]) - total, 0), entry_id),
+        )
+        cursor.execute(
+            "UPDATE job_card_items SET wip_status=%s WHERE id=%s",
+            (after_name, item_id),
+        )
+
+    cursor.execute("DELETE FROM oee_run_processes WHERE oee_entry_id=%s", (entry_id,))
+    for i, nr in enumerate(new_rows):
+        cursor.execute(
+            "INSERT INTO oee_run_processes (oee_entry_id, job_card_no, "
+            "job_card_item_id, process_day_id, process_name, route_sequence, "
+            "is_start_process, is_end_process) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            (entry_id, jc, item_id, nr["pday_id"], nr["name"], nr["seq"],
+             1 if i == 0 else 0, 1 if i == len(new_rows) - 1 else 0),
+        )
     return True, None

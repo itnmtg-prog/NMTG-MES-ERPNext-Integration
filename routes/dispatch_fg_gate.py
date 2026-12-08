@@ -2,8 +2,15 @@
 # Shared FG-level physical dispatch readiness validation.
 # Caller supplies an existing transaction cursor.
 
+FG_DISPATCH_STOCK_ROUTES = {
+    "Store Received": "Store",
+    "Direct Dispatch Pending": "Direct Dispatch",
+    "Wooden Packing": "Wooden Packing",
+}
+
+
 # NMTG_DEV09M1_DYNAMIC_CLUTCH_DISPATCH_V1
-def _clutch_full_dispatch_blockers(rows, route, planned_qty):
+def _clutch_full_dispatch_blockers(rows, require_wooden, planned_qty):
     from decimal import Decimal, InvalidOperation
 
     reasons = []
@@ -17,7 +24,7 @@ def _clutch_full_dispatch_blockers(rows, route, planned_qty):
         "Packaging": "Completed",
     }
 
-    if route == "Wooden Packing":
+    if require_wooden:
         required["Wooden Packing"] = "Completed"
 
     try:
@@ -102,14 +109,8 @@ def fg_clutch_billing_blocking_reasons(cursor, item_id, group):
         WHERE job_card_item_id=%s
     """, (item_id,))
     movement = cursor.fetchone() or {}
-    route = str(
-        movement.get('movement_route') or 'Undecided'
-    ).strip()
-
-    if route not in ('Wooden Packing', 'Store'):
-        reasons.append(
-            'Select Clutch Wooden Packing or Store route'
-        )
+    if movement.get('movement_route') not in ('Wooden Packing', 'Store'):
+        reasons.append('Select Clutch Wooden Packing or Store route')
 
     cursor.execute("""
         SELECT department, operation_status, operation_qty
@@ -142,7 +143,7 @@ def fg_clutch_billing_blocking_reasons(cursor, item_id, group):
     # The Store branch checks Assembly/QC2/Box Packing only.
     reasons.extend(
         _clutch_full_dispatch_blockers(
-            operations, 'Store', planned_qty
+            operations, False, planned_qty
         )
     )
     return reasons
@@ -217,6 +218,12 @@ def _nmtg_billing_qty_reasons(rows, family, planned):
 
 
 def _nmtg_auto_internal_billing(cur, item_id, group, actor):
+    # NMTG_ADV_SO_ALLOC_V1: Internal auto billing is whole-WO.
+    from routes.dispatch_so_billing import require_legacy_billing
+    try:
+        require_legacy_billing(cur, item_id, group)
+    except ValueError as exc:
+        return False, str(exc)
     from routes.dispatch_fg_product_flow import (
         resolve_fg_product_flow
     )
@@ -294,7 +301,7 @@ def _nmtg_auto_internal_billing(cur, item_id, group, actor):
     if family == "Clutch":
         valid_routes = ("Store", "Wooden Packing")
     else:
-        valid_routes = ("Store", "Direct Dispatch")
+        valid_routes = ("Store", "Direct Dispatch", "Wooden Packing")
 
     if route not in valid_routes:
         reasons.append("Product movement route not valid")
@@ -418,131 +425,122 @@ def fg_dispatch_blocking_reasons(
                 department + " approval not Approved"
             )
 
+    from routes.dispatch_fg_product_flow import resolve_fg_product_flow
+
     cursor.execute("""
-        SELECT movement_route, store_received_at, so_no, work_order_no, parent_code, assembly_name
-        FROM dispatch_fg_movement
-        WHERE job_card_item_id=%s
+        SELECT jc.so_no, jc.work_order_no, jc.parent_code, jc.assembly_name,
+               fm.store_received_at, fm.movement_route
+        FROM job_card_items ji
+        JOIN job_cards jc ON jc.job_card_no=ji.job_card_no
+        LEFT JOIN dispatch_fg_movement fm ON fm.job_card_item_id=ji.id
+        WHERE ji.id=%s
     """, (item_id,))
+    fg = cursor.fetchone() or {}
+    assembly_name = str(fg.get("assembly_name") or "").strip()
+    family = resolve_fg_product_flow(assembly_name).get("product_family") if assembly_name else None
+    if not family:
+        reasons.append("FG product classification could not be verified")
 
-    movement = cursor.fetchone() or {}
-    route = str(
-        movement.get("movement_route") or "Undecided"
-    ).strip()
+    store_received = bool(fg.get("store_received_at"))
+    if store_received and approval.get("store_status") != "Approved":
+        reasons.append("Store approval not Approved")
 
-    if route == "Store":
-        if not movement.get("store_received_at"):
-            reasons.append("Store receipt not confirmed")
+    # Whole-WO dispatch cannot bypass quantities at intermediate locations.
+    cursor.execute("""
+        SELECT department, qty_available, qty_hold, qty_rejected
+        FROM dispatch_fg_stage_qty WHERE job_card_item_id=%s
+    """, (item_id,))
+    balances = cursor.fetchall()
+    if not balances:
+        cursor.execute("""
+            SELECT 1 FROM dispatch_fg_qty_movements WHERE job_card_item_id=%s LIMIT 1
+        """, (item_id,))
+        if cursor.fetchone():
+            reasons.append("FG movement history requires verified stock balances before dispatch")
 
-        if str(
-            approval.get("store_status") or "Pending"
-        ).strip() != "Approved":
-            reasons.append("Store approval not Approved")
+    planned_qty = None
+    if family == "Clutch" or balances:
+        from routes.dispatch_planning import _dispatch_fg_batch
 
-    elif route == "Direct Dispatch":
-        # Store receipt is not applicable on this route.
-        pass
+        key = tuple(str(fg.get(field) or "").strip() for field in
+                    ("so_no", "work_order_no", "parent_code"))
+        if all(key):
+            summary = _dispatch_fg_batch(cursor, [fg]).get(key) or {}
+            if summary.get("fg_qty_status") == "OK":
+                planned_qty = summary.get("calculated_fg_qty")
 
-    else:
-        if route != "Wooden Packing":
+    route = str(fg.get("movement_route") or "Undecided").strip()
+    if not balances:
+        if route not in ("Undecided", "Store", "Direct Dispatch", "Wooden Packing"):
             reasons.append("FG movement destination not selected")
+        if route == "Store" and not store_received:
+            reasons.append("Store receipt not confirmed")
+        if route == "Direct Dispatch" and family == "Clutch":
+            reasons.append("Direct Dispatch is not allowed for Clutch")
+        if route == "Wooden Packing" and family != "Clutch":
+            cursor.execute("""
+                SELECT operation_status FROM dispatch_fg_operations
+                WHERE job_card_item_id=%s AND department='Wooden Packing'
+            """, (item_id,))
+            if (cursor.fetchone() or {}).get("operation_status") != "Completed":
+                reasons.append("Complete Wooden Packing before dispatch")
 
-    # DEV-09M1: Actual route and recorded QC2/packing evidence.
-    # Do not authorize partial FG dispatch through this endpoint.
-    from routes.dispatch_fg_product_flow import (
-        resolve_fg_product_flow
-    )
-
-    assembly_name = str(
-        movement.get("assembly_name") or ""
-    ).strip()
-
-    try:
-        family = resolve_fg_product_flow(
-            assembly_name
-        ).get("product_family")
-    except Exception:
-        family = None
-
-    if not assembly_name or not family:
-        reasons.append(
-            "FG product classification could not be verified"
-        )
+    if balances:
+        stock = {row["department"]: row["qty_available"] for row in balances if row["qty_available"]}
+        if (
+            not planned_qty or sum(stock.values()) != planned_qty
+            or any(row["qty_hold"] or row["qty_rejected"] for row in balances)
+            or any(department not in FG_DISPATCH_STOCK_ROUTES for department in stock)
+        ):
+            reasons.append("Whole-WO dispatch requires all tracked FG stock at verified dispatch-ready locations")
+        if stock.get("Store Received") and not store_received:
+            if stock.get("Store Pending"):
+                reasons.append("Store receipt is not complete")
+            if approval.get("store_status") != "Approved":
+                reasons.append("Store approval not Approved")
+        if stock:
+            cursor.execute("""
+                SELECT to_department, SUM(qty_moved) AS received
+                FROM dispatch_fg_qty_movements
+                WHERE job_card_item_id=%s GROUP BY to_department
+            """, (item_id,))
+            received = {row["to_department"]: row["received"] for row in cursor.fetchall()}
+            if any(quantity > received.get(department, 0) for department, quantity in stock.items()):
+                reasons.append("Dispatch stock lacks verified movement history")
+        if stock.get("Direct Dispatch Pending") and family == "Clutch":
+            reasons.append("Direct Dispatch is not allowed for Clutch")
+        if stock.get("Wooden Packing"):
+            cursor.execute("""
+                SELECT operation_status, operation_qty
+                FROM dispatch_fg_operations
+                WHERE job_card_item_id=%s AND department='Wooden Packing'
+            """, (item_id,))
+            wooden = cursor.fetchone() or {}
+            if (wooden.get("operation_status") != "Completed"
+                    or wooden.get("operation_qty") != stock["Wooden Packing"]):
+                reasons.append("Complete Wooden Packing for the tracked quantity before dispatch")
 
     if family == "Clutch":
-        if route == "Direct Dispatch":
-            reasons.append(
-                "Direct Dispatch is not allowed for Clutch"
-            )
-
-        if route not in ("Store", "Wooden Packing"):
-            reasons.append(
-                "Clutch requires Store or Wooden Packing route"
-            )
-
         cursor.execute("""
             SELECT department, operation_status, operation_qty
             FROM dispatch_fg_operations
             WHERE job_card_item_id=%s
-              AND department IN (
-                  'Assembly',
-                  'Assembly QC2',
-                  'Packaging',
-                  'Wooden Packing'
-              )
+              AND department IN ('Assembly', 'Assembly QC2', 'Packaging', 'Wooden Packing')
         """, (item_id,))
-
-        clutch_rows = cursor.fetchall() or []
-
-        # Use the established planned FG quantity calculation.
-        # A missing or invalid plan blocks whole-FG dispatch.
-        planned_qty = None
-
-        try:
-            from routes.dispatch_planning import _dispatch_fg_batch
-
-            key = tuple(
-                str(movement.get(field) or "").strip()
-                for field in (
-                    "so_no",
-                    "work_order_no",
-                    "parent_code",
-                )
-            )
-
-            summary = _dispatch_fg_batch(
-                cursor, [movement]
-            ).get(key) or {}
-
-            if summary.get("fg_qty_status") == "OK":
-                planned_qty = summary.get("calculated_fg_qty")
-        except Exception:
-            planned_qty = None
-
-        reasons.extend(
-            _clutch_full_dispatch_blockers(
-                clutch_rows, route, planned_qty
-            )
-        )
-
-    elif route == "Wooden Packing":
-        reasons.append(
-            "Wooden Packing route is only allowed for Clutch"
-        )
+        reasons.extend(_clutch_full_dispatch_blockers(cursor.fetchall(), route == "Wooden Packing" or (route == "Undecided" and not store_received), planned_qty))
 
     # NMTG_FINAL_DISPATCH_GATE_FIX_V1
     # Billing must be completed before physical dispatch.
-    if require_sales:
-        cursor.execute("""
-            SELECT COALESCE(sales_status, 'Not Done') AS sales_status
-            FROM dispatch_planning_approvals
-            WHERE job_card_item_id=%s
-        """, (item_id,))
+    if not require_sales:
+        return reasons
 
-        sales_row = cursor.fetchone() or {}
+    from routes.dispatch_so_billing import billing_complete, billing_for_fg
 
-        if str(
-            sales_row.get("sales_status") or "Not Done"
-        ).strip() != "Done":
-            reasons.append("Sales Billing not completed")
+    cursor.execute("""
+        SELECT sales_status FROM dispatch_planning_approvals WHERE job_card_item_id=%s
+    """, (item_id,))
+    legacy = (cursor.fetchone() or {}).get("sales_status")
+    if not billing_complete(billing_for_fg(cursor, fg), legacy):
+        reasons.append("Sales Billing not completed")
 
     return reasons

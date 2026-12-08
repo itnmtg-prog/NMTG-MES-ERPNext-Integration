@@ -3,7 +3,6 @@
 {% block title %}BOM Summary | NMTG{% endblock %}
 
 {% block extra_head %}
-<script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
 <style>
   .bom-main {
     margin-left: 240px;
@@ -650,10 +649,12 @@
         makeBuyLabel(row.make_buy),
         row.has_processes || ""
       ]);
-      const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "BOM Summary");
-      XLSX.writeFile(wb, "bom_summary.xlsx");
+      ERP.export.excel({
+        headers,
+        rows,
+        sheetName: "BOM Summary",
+        filename: "bom_summary.xlsx"
+      });
     }
 
     async function loadBomSummary() {

@@ -196,6 +196,27 @@
     #rawMaterialTable .col-remark { width: 14%; }
     #rawMaterialTable .col-stock-edit { width: 10%; }
 
+    /* ---- Available Material: same as Purchase Planning ---- */
+    #availableMaterialTable { table-layout: fixed; width: 100%; }
+    #availableMaterialTable .col-sr { width: 4%; }
+    #availableMaterialTable .col-material { width: 20%; }
+    #availableMaterialTable .col-days { width: 5%; }
+    #availableMaterialTable .col-uom { width: 5%; }
+    #availableMaterialTable .col-required { width: 11%; }
+    #availableMaterialTable .col-stock { width: 10%; }
+    #availableMaterialTable .col-shortage { width: 12%; }
+    #availableMaterialTable .col-weight { width: 9%; }
+    #availableMaterialTable .col-remark { width: 14%; }
+    #availableMaterialTable .col-stock-edit { width: 10%; }
+
+    #availableMaterialTable thead th {
+        position: sticky; top: 0; z-index: 20;
+        background: #f8f9fa; box-shadow: 0 1px 0 #e2e8f0;
+    }
+
+    #availableMaterialPanel { height: auto; min-height: 0; max-width: 100%; }
+    #availableMaterialPanel .raw-shortage-table-wrap { overflow: auto; min-height: 240px; }
+
     /* ---- Raw Material Planning: 8 columns ---- */
     #rawPlanningTable { table-layout: fixed; width: 100%; }
     #rawPlanningTable th:nth-child(1), #rawPlanningTable td:nth-child(1) { width: 30%; }
@@ -375,6 +396,10 @@
             Purchase Planning
         </button>
 
+        <button type="button" class="material-planning-tab" data-panel="availableMaterialPanel">
+            Available Material
+        </button>
+
     </div>
 
 
@@ -450,7 +475,7 @@
                             </th>
 
                             <th>
-                                Qty (Nos.)
+                                Qty (Nos.) SO/Adv
                             </th>
 
                             <th>
@@ -565,7 +590,7 @@
                     <!-- RAW_MATERIAL_STOCK_UPLOAD_UI_V1 -->
                     <form action="{{ url_for('raw_material_shortage.upload_stock') }}" method="post"
                         enctype="multipart/form-data" class="raw-stock-upload-form">
-                        <input type="file" name="stock_file" accept=".xls" required class="raw-stock-file">
+                        <input type="file" name="stock_file" accept=".xls,.csv" required class="raw-stock-file">
 
                         <button type="submit" class="raw-stock-upload-btn">
                             <i class="fa fa-upload" aria-hidden="true"></i>
@@ -673,7 +698,7 @@
 
         <div class="raw-shortage-card">
 
-            {% if shortage_rows %}
+            {% if purchase_rows %}
 
             <div class="raw-shortage-table-wrap">
 
@@ -731,7 +756,7 @@
 
                     <tbody>
 
-                        {% for row in shortage_rows %}
+                        {% for row in purchase_rows %}
 
                         <tr data-total="{{ '1' if row.is_total else '0' }}" {% if row.is_total %}
                             class="planning-total-row" {% endif %}>
@@ -1075,7 +1100,7 @@
                             </th>
 
                             <th>
-                                Qty (Nos.)
+                                Qty (Nos.) So/Adv
                             </th>
 
                             <th>
@@ -1157,6 +1182,190 @@
         </div>
 
     </div>
+
+
+    
+﻿    <!-- ================================================== -->
+    <!-- AVAILABLE MATERIAL -->
+    <!-- RM_AVAILABLE_MATERIAL_TAB_V1 -->
+    <!-- ================================================== -->
+
+    <div id="availableMaterialPanel" class="material-planning-panel">
+
+        <div class="three-tab-section-header">
+            <div>
+                <h3 class="three-tab-section-title">Available Material</h3>
+                <div class="three-tab-section-note">
+                    Materials with sufficient ERP stock. No purchase required.
+                </div>
+            </div>
+        </div>
+
+        <div class="raw-material-tools">
+            <div class="raw-material-search-group">
+                <input type="text" id="availableMaterialSearch" class="raw-material-search-input"
+                    placeholder="Search Raw Material..." autocomplete="off">
+                <button type="button" id="availableMaterialClear" class="raw-material-clear-btn">Clear</button>
+            </div>
+            <span id="availableMaterialCount" class="raw-material-count"></span>
+        </div>
+
+        <div class="raw-shortage-card">
+
+            {% if available_rows %}
+
+            <div class="raw-shortage-table-wrap">
+
+                <table class="raw-shortage-table" id="availableMaterialTable">
+                    <thead>
+                        <tr>
+                            <th class="col-sr">Sr.</th>
+                            <th class="col-material">Raw Material</th>
+                            <th class="col-days">Days</th>
+                            <th class="col-uom">UOM</th>
+                            <th class="col-required">RM Requirement<small>Raw Material stage</small></th>
+                            <th class="col-stock">ERP Stock<small>Editable</small></th>
+                            <th class="col-stock-edit">ERP Stock Edit<small>Latest change</small></th>
+                            <th class="col-shortage">Purchase Shortage<small>{{ shortage_date }}</small></th>
+                            <th class="col-weight">Purchase Weight<small>Kg</small></th>
+                            <th class="col-remark">Remark</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+
+                        {% for row in available_rows %}
+
+                        <tr data-total="{{ '1' if row.is_total else '0' }}" {% if row.is_total %} class="planning-total-row" {% endif %}>
+
+                            <td class="col-sr">{% if not row.is_total %}{{ loop.index - 1 }}{% endif %}</td>
+
+                            <td class="col-material">
+                                {{ row.material }}
+                                {% if not row.is_total %}
+                                <form id="availableRowForm{{ loop.index }}"
+                                    action="{{ url_for('raw_material_shortage.update_planning_row') }}" method="post">
+                                    <input type="hidden" name="material" value="{{ row.material }}">
+                                    <input type="hidden" name="uom" value="{{ row.uom }}">
+                                    <input type="hidden" name="erp_stock"
+                                        value="{{ row.erp_stock_base if row.erp_stock_base is not none else 0 }}"
+                                        data-hidden-planning="erp_stock">
+                                    <input type="hidden" name="planning_remark" value="{{ row.planning_remark or '' }}"
+                                        data-hidden-planning="planning_remark">
+                                </form>
+                                {% endif %}
+                            </td>
+
+                            <td class="raw-shortage-days col-days">{% if not row.is_total %}{{ row.days_in_stage }}{% endif %}</td>
+
+                            <td class="raw-shortage-uom col-uom">{{ row.uom }}</td>
+
+                            <td class="raw-shortage-qty col-required">{{ row.required_display }}</td>
+
+                            <td class="raw-shortage-qty col-stock">
+                                {% if not row.is_total %}
+                                <div class="planning-view-v6">
+                                    <span class="planning-stock-value-v6">{{ row.erp_stock if row.erp_stock is not none else 0 }}</span>
+                                    {% if row.stock_editable %}
+                                    <button type="button" class="planning-pencil-v6" data-planning-open title="Edit ERP Stock">
+                                        <i class="fa fa-pencil" aria-hidden="true"></i>
+                                    </button>
+                                    {% endif %}
+                                </div>
+                                {% if row.stock_editable %}
+                                <div class="planning-editor-v6" hidden>
+                                    <input type="number" step="0.0001" class="planning-stock-input-v6"
+                                        value="{{ row.erp_stock_base if row.erp_stock_base is not none else 0 }}"
+                                        data-planning-field="erp_stock"
+                                        data-original="{{ row.erp_stock_base if row.erp_stock_base is not none else 0 }}">
+                                    <button type="button" class="planning-confirm-v6" data-planning-save="stock"
+                                        data-form-id="availableRowForm{{ loop.index }}" title="Save">
+                                        <i class="fa fa-check"></i>
+                                    </button>
+                                    <button type="button" class="planning-cancel-v6" data-planning-cancel title="Cancel">
+                                        <i class="fa fa-times"></i>
+                                    </button>
+                                </div>
+                                {% endif %}
+                                {% endif %}
+                            </td>
+
+                            <td class="col-stock-edit">
+                                {% if not row.is_total and row.erp_stock_edit %}
+                                <div class="erp-edit-history-v1">
+                                    <div class="erp-edit-change-v1">{{ row.erp_stock_edit.old_stock }} &rarr; {{ row.erp_stock_edit.new_stock }}</div>
+                                    <div class="erp-edit-diff-v1 {% if row.erp_stock_edit.change_qty > 0 %}positive{% elif row.erp_stock_edit.change_qty < 0 %}negative{% endif %}">
+                                        {% if row.erp_stock_edit.change_qty > 0 %}+{% endif %}{{ row.erp_stock_edit.change_qty }}
+                                    </div>
+                                    <div class="erp-edit-user-v1">{{ row.erp_stock_edit.edited_by_name or '-' }}</div>
+                                    <div class="erp-edit-time-v1">{{ row.erp_stock_edit.edited_at_display or '-' }}</div>
+                                </div>
+                                {% elif not row.is_total %}
+                                <span class="erp-edit-empty-v1">-</span>
+                                {% endif %}
+                            </td>
+
+                            <td class="raw-shortage-qty col-shortage purchase-shortage-cell no-shortage">
+                                {{ row.shortage_display }}
+                            </td>
+
+                            <td class="raw-shortage-qty col-weight">{{ row.purchase_weight_display }}</td>
+
+                            <td class="col-remark">
+                                {% if not row.is_total %}
+                                <div class="planning-view-v6">
+                                    <span class="planning-remark-value-v6 {% if not row.planning_remark %}planning-empty-v6{% endif %}"
+                                        title="{{ row.planning_remark or 'Add remark' }}">
+                                        {{ row.planning_remark or 'Add remark' }}
+                                    </span>
+                                    {% if row.stock_editable %}
+                                    <button type="button" class="planning-pencil-v6" data-planning-open title="Edit Remark">
+                                        <i class="fa fa-pencil" aria-hidden="true"></i>
+                                    </button>
+                                    {% endif %}
+                                </div>
+                                {% if row.stock_editable %}
+                                <div class="planning-editor-v6 planning-remark-editor-v6" hidden>
+                                    <textarea maxlength="1000" class="planning-remark-input-v6" rows="4"
+                                        placeholder="Enter remark..." autocomplete="off"
+                                        data-planning-field="planning_remark"
+                                        data-original="{{ row.planning_remark or '' }}">{{ row.planning_remark or '' }}</textarea>
+                                    <button type="button" class="planning-confirm-v6" data-planning-save="remark"
+                                        data-form-id="availableRowForm{{ loop.index }}" title="Save">
+                                        <i class="fa fa-check"></i>
+                                    </button>
+                                    <button type="button" class="planning-cancel-v6" data-planning-cancel title="Cancel">
+                                        <i class="fa fa-times"></i>
+                                    </button>
+                                </div>
+                                {% endif %}
+                                {% endif %}
+                            </td>
+
+                        </tr>
+
+                        {% endfor %}
+
+                    </tbody>
+                </table>
+
+                <div id="availableMaterialNoResult" class="raw-material-no-result">
+                    No matching material found.
+                </div>
+
+            </div>
+
+            {% else %}
+
+            <div class="raw-shortage-empty">
+                All materials have purchase shortage. None available with sufficient stock.
+            </div>
+
+            {% endif %}
+
+        </div>
+
+    </div>
+
 
 
     <script>
@@ -2171,6 +2380,62 @@
 
 
 
+
+<script>
+
+    /* RM_AVAILABLE_JS_V1 - Search for Available Material tab */
+
+    document.addEventListener(
+        "DOMContentLoaded",
+        function () {
+
+            var input = document.getElementById("availableMaterialSearch");
+            var clear = document.getElementById("availableMaterialClear");
+            var table = document.getElementById("availableMaterialTable");
+            var noResult = document.getElementById("availableMaterialNoResult");
+            var countLabel = document.getElementById("availableMaterialCount");
+
+            if (!input || !clear || !table) return;
+
+            var rows = Array.from(table.querySelectorAll("tbody tr"));
+
+            function applyFilter() {
+                var query = input.value.trim().toLowerCase();
+                var visible = 0;
+
+                rows.forEach(function (row) {
+                    var isTotal = row.dataset.total === "1";
+                    if (isTotal) {
+                        row.style.display = query ? "none" : "";
+                        return;
+                    }
+                    var materialCell = row.querySelector(".col-material");
+                    var material = materialCell ? materialCell.textContent.trim().toLowerCase() : "";
+                    var matched = !query || material.includes(query);
+                    row.style.display = matched ? "" : "none";
+                    if (matched) visible += 1;
+                });
+
+                if (countLabel) {
+                    countLabel.textContent = visible + (visible === 1 ? " material" : " materials");
+                }
+                if (noResult) {
+                    noResult.style.display = visible === 0 ? "block" : "none";
+                }
+            }
+
+            input.addEventListener("input", applyFilter);
+            clear.addEventListener("click", function () {
+                input.value = "";
+                applyFilter();
+                input.focus();
+            });
+            applyFilter();
+        }
+    );
+
+</script>
+
 <script>
 
     /* RM_ACTIVE_TAB_PERSIST_V1 */
@@ -2452,7 +2717,8 @@
         const TABLE_IDS = [
             "rawPlanningTable",
             "cuttingPendingTable",
-            "rawMaterialTable"
+            "rawMaterialTable",
+            "availableMaterialTable"
         ];
 
         const filterState = {};
@@ -3883,7 +4149,8 @@
 
                 [
                     "rawMaterialSearch",
-                    "cuttingPendingSearch"
+                    "cuttingPendingSearch",
+                    "availableMaterialSearch"
                 ].forEach(
                     function (inputId) {
 
@@ -3999,6 +4266,33 @@
 
         window.moveRMEditColumnAfterRemark = moveEditColumnAfterRemark;
 
+        /* RM_AVAILABLE_JS_V1 */
+        function moveAvailableEditColumn() {
+            var table = document.getElementById("availableMaterialTable");
+            if (!table || !table.tHead || !table.tHead.rows[0]) return;
+            var headerRow = table.tHead.rows[0];
+            var editHeader = headerRow.querySelector(".col-stock-edit");
+            var remarkHeader = headerRow.querySelector(".col-remark");
+            if (!editHeader || !remarkHeader) return;
+            remarkHeader.after(editHeader);
+            if (table.tBodies.length) {
+                Array.from(table.tBodies).forEach(function (tbody) {
+                    Array.from(tbody.rows).forEach(function (row) {
+                        var editCell = row.querySelector(".col-stock-edit");
+                        var remarkCell = row.querySelector(".col-remark");
+                        if (editCell && remarkCell) remarkCell.after(editCell);
+                    });
+                });
+            }
+            if (typeof window.refreshRMColumnFilters === "function") {
+                window.refreshRMColumnFilters();
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", function () {
+            window.setTimeout(moveAvailableEditColumn, 60);
+        });
+
     })();
 
 </script>
@@ -4015,7 +4309,8 @@
     var TABLE_IDS = [
         "rawPlanningTable",
         "cuttingPendingTable",
-        "rawMaterialTable"
+        "rawMaterialTable",
+        "availableMaterialTable"
     ];
 
     var HANDLE_CLASS = "nmtg-rm-column-resizer-v4";

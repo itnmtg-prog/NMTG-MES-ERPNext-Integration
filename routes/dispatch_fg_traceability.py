@@ -101,12 +101,20 @@ def _fg_identity(cur, item_id, lock=False):
     if not group:
         raise ValueError("Active FG record not found")
 
-    for key in ("so_no", "work_order_no", "parent_code", "assembly_name"):
+    # NMTG_FG_TRACE_MISSING_ASSEMBLY_V1
+    # Allow read-only traceability for missing assembly names.
+    for key in ("work_order_no", "parent_code"):
         if not str(group.get(key) or "").strip():
             raise ValueError("Incomplete FG identity: " + key)
 
-    if (group["assembly_name"].startswith("BOM No.:")
-            or group["assembly_name"].strip() == "WItem Desc"):
+    assembly_name = str(group.get("assembly_name") or "").strip()
+
+    if not assembly_name and lock:
+        raise ValueError("Assembly name missing; traceability is read-only")
+
+    from routes.dispatch_fg_search import is_assembly_placeholder
+
+    if is_assembly_placeholder(assembly_name):
         raise ValueError("Not an eligible FG assembly")
 
     cur.execute("""
@@ -208,8 +216,8 @@ def _write_event(cur, item_id, group, event_type, department,
     """, (
         item_id, event_type, department, old_value,
         new_value, actor, remark,
-        group["so_no"], group["work_order_no"],
-        group["parent_code"], group["assembly_name"]
+        group["so_no"] or "", group["work_order_no"],
+        group["parent_code"] or "", group["assembly_name"] or ""
     ))
 
 
@@ -263,16 +271,44 @@ def fg_state(item_id):
             value = row.get("event_at")
             row["event_at"] = value.isoformat(sep=" ") if value else ""
 
+        receipt = None
+        client_request_id = (request.args.get("request_id") or "").strip()
+        if client_request_id and len(client_request_id) <= 64:
+            cur.execute("""
+                SELECT qty_moved, to_department, movement_route, source_type
+                FROM dispatch_fg_qty_movements
+                WHERE job_card_item_id=%s AND request_id=%s
+                  AND changed_by_user_id=%s
+            """, (item_id, client_request_id, session.get("user_id")))
+            receipt = cur.fetchone()
+
+        from routes.dispatch_so_billing import require_legacy_billing
+
+        legacy_sales = False
+        if _dispatch_edit_allowed("sales_status"):
+            try:
+                cur.execute(
+                    "SELECT sales_status FROM dispatch_planning_approvals WHERE job_card_item_id=%s",
+                    (item_id,),
+                )
+                clearing = (cur.fetchone() or {}).get("sales_status") == "Done"
+                require_legacy_billing(cur, item_id, group, clearing=clearing)
+                legacy_sales = True
+            except ValueError:
+                pass
+
         return jsonify(
             success=True,
             identity=group,
             operations=operations,
             movement=movement,
             history=history,
+            request_receipt=receipt,
             editable={
                 "Assembly": _can_edit("Assembly"),
                 "Packaging": _can_edit("Packaging"),
                 "movement": _movement_permission(),
+                "legacy_sales": legacy_sales,
                 "store": _store_permission(),
                 # NMTG_FG_SALES_DISPATCH_PERMISSIONS_V1
                 # Reuse Dispatch Planning authorization rules.
@@ -420,7 +456,7 @@ def fg_operation():
                 VALUES (%s,%s,'In Progress',%s,%s,%s,%s,%s,NOW())
             """, (
                 item_id, department,
-                group["so_no"], group["work_order_no"],
+                group["so_no"] or "", group["work_order_no"],
                 group["parent_code"], group["assembly_name"], actor
             ))
         else:
@@ -506,7 +542,7 @@ def fg_select_movement():
 
     route = str(payload.get("route") or "").strip()
 
-    if route not in ("Store", "Direct Dispatch"):
+    if route not in ("Store", "Direct Dispatch", "Wooden Packing"):
         return jsonify(success=False, error="Invalid movement route"), 400
 
     remark = str(payload.get("remark") or "").strip()[:1000]
@@ -547,10 +583,19 @@ def fg_select_movement():
         from routes.dispatch_fg_product_flow import (
             require_clutch_qc2_before_downstream
         )
-        require_clutch_qc2_before_downstream(
-            group.get("assembly_name")
-        )
+        try:
+            require_clutch_qc2_before_downstream(
+                group.get("assembly_name"), cur, item_id
+            )
+        except ValueError as exc:
+            raise ValueError(
+                f"{exc}. Record the actual movement in the receiving department after QC2 approval."
+            ) from exc
 
+        from routes.dispatch_fg_product_flow import movement_destinations, resolve_fg_product_flow
+        family = resolve_fg_product_flow(group.get("assembly_name"))["product_family"]
+        if route not in movement_destinations(family) and not (family == "LA" and route == "Direct Dispatch"):
+            raise ValueError("Movement route is unavailable for this product family")
         if not _packaging_completed(cur, item_id):
             raise ValueError(
                 "Complete Packaging before selecting movement route"
@@ -598,7 +643,7 @@ def fg_select_movement():
             item_id,
             route,
             actor,
-            group["so_no"],
+            group["so_no"] or "",
             group["work_order_no"],
             group["parent_code"],
             group["assembly_name"]
@@ -614,6 +659,9 @@ def fg_select_movement():
             remark
         )
 
+        from routes.dispatch_fg_gate import _nmtg_auto_internal_billing
+
+        _nmtg_auto_internal_billing(cur, item_id, group, actor)
         conn.commit()
 
         return jsonify(
@@ -637,6 +685,20 @@ def fg_select_movement():
     finally:
         cur.close()
         conn.close()
+
+
+def record_store_receipt(cur, item_id, group, actor):
+    """Record physical receipt while retaining any historical route selection."""
+    cur.execute("""
+        INSERT INTO dispatch_fg_movement
+            (job_card_item_id, movement_route, store_received_by, store_received_at,
+             so_no, work_order_no, parent_code, assembly_name)
+        VALUES (%s, 'Store', %s, NOW(), %s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+            store_received_by=VALUES(store_received_by),
+            store_received_at=VALUES(store_received_at)
+    """, (item_id, actor, group['so_no'] or '', group['work_order_no'] or '',
+          group['parent_code'] or '', group['assembly_name'] or ''))
 
 
 @bp.post("/api/dispatch-fg-traceability/store-receipt")
@@ -693,7 +755,7 @@ def fg_store_receipt():
             require_clutch_qc2_before_downstream
         )
         require_clutch_qc2_before_downstream(
-            group.get("assembly_name")
+            group.get("assembly_name"), cur, item_id
         )
 
         if not _packaging_completed(cur, item_id):
@@ -708,23 +770,13 @@ def fg_store_receipt():
 
         movement = cur.fetchone() or {}
 
-        if movement.get("movement_route") != "Store":
-            raise ValueError("FG is not assigned to Store route")
+        if str(movement.get("movement_route") or "Undecided") not in ("Store", "Undecided"):
+            raise ValueError("FG is not assigned to Store")
 
         if movement.get("store_received_at"):
             raise ValueError("Store receipt already confirmed")
 
-        cur.execute("""
-            UPDATE dispatch_fg_movement
-            SET store_received_by=%s,
-                store_received_at=NOW()
-            WHERE job_card_item_id=%s
-              AND movement_route='Store'
-              AND store_received_at IS NULL
-        """, (actor, item_id))
-
-        if cur.rowcount != 1:
-            raise ValueError("Store receipt state changed; reload and retry")
+        record_store_receipt(cur, item_id, group, actor)
 
         _write_event(
             cur, item_id, group,
@@ -736,10 +788,9 @@ def fg_store_receipt():
             remark
         )
 
-        auto_approved = approve_fg_department(
+        auto_approved = movement.get("movement_route") == "Store" and approve_fg_department(
             cur, item_id, "Store", actor
         )
-
         conn.commit()
 
         return jsonify(

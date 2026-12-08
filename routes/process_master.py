@@ -10,6 +10,7 @@ from flask import Blueprint, jsonify, request, session
 from mysql.connector import Error
 
 from db import get_connection
+from services.process_route_service import RouteError
 
 
 def _clean_cutting_size(value):
@@ -336,6 +337,7 @@ def get_item(item_code):
 @process_master_bp.route("/api/bom/item", methods=["POST"])
 def add_item():
     """Create a new item with optional process routing."""
+    conn = cursor = None
     try:
         data = request.json
         item_code = (data.get("item_code") or "").strip()
@@ -343,14 +345,16 @@ def add_item():
             return jsonify({"success": False, "error": "Item code is required"}), 400
 
         conn = get_connection()
+        conn.start_transaction(isolation_level="REPEATABLE READ")
         cursor = conn.cursor(dictionary=True)
+        from services.process_route_sync import assert_safe_schema
+        assert_safe_schema(cursor)
 
         # Check duplicate
         cursor.execute(
-            "SELECT item_code FROM items WHERE item_code = %s", (item_code,))
+            "SELECT item_code FROM items WHERE item_code = %s FOR UPDATE", (item_code,))
         if cursor.fetchone():
-            cursor.close()
-            conn.close()
+            conn.rollback()
             return jsonify({"success": False, "error": f"Item '{item_code}' already exists"}), 400
 
         cursor.execute("""
@@ -368,15 +372,21 @@ def add_item():
 
         # Add processes if provided
         processes = data.get("processes", [])
+        sync = None
         if processes:
-            _save_item_processes(cursor, item_code, processes)
+            sync = _save_item_processes(cursor, item_code, processes, origin="NEW_ITEM", remark="New Process Master item")
 
         conn.commit()
-        cursor.close()
-        conn.close()
-        return jsonify({"success": True, "message": f"Item '{item_code}' created!"})
-    except Error as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return jsonify({"success": True, "message": f"Item '{item_code}' created!", "route_sync": sync})
+    except Exception as e:
+        if conn:
+            conn.rollback()
+        return jsonify({"success": False, "error": str(e)}), (409 if isinstance(e, RouteError) else 500)
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
 
 # UPDATE ITEM
@@ -417,15 +427,20 @@ def update_item(item_code):
 
 
         conn = get_connection()
+        conn.start_transaction(isolation_level="REPEATABLE READ")
         cursor = conn.cursor(dictionary=True)
 
+        from services.process_route_sync import assert_safe_schema, update_master_route, sync_message
+        assert_safe_schema(cursor)
+        cursor.execute("SELECT item_code FROM items WHERE item_code = %s FOR UPDATE", (item_code,))
+        cursor.fetchall()
         old_data = _get_item_snapshot(cursor, item_code)
         if not old_data:
             cursor.close()
             conn.close()
             return jsonify({"success": False, "error": "Item not found"}), 404
 
-        _ensure_change_log_table(cursor)
+        # Existing audit table verified; no implicit-commit DDL here.
 
         cursor.execute("""
             UPDATE items
@@ -446,1061 +461,15 @@ def update_item(item_code):
             item_code,
         ))
 
-        # Replace processes if provided
-        removed_from_existing_jcs = 0
-        added_to_existing_jcs = 0
-        synced_existing_jcs = 0
-
+        # CENTRAL_MASTER_UPDATE_SYNC_V1: one guarded route writer.
+        sync = {"synced": [], "legacy_deferred": [], "completed_preserved": [], "matching": [], "removed": 0, "added": 0}
         if "processes" in data:
-
-            # PROCESS_MASTER_JC_ROUTE_SYNC_V3_LOCAL
-
-            # -----------------------------------------------
-            # Read OLD Process Master route
-            # -----------------------------------------------
-            cursor.execute("""
-                SELECT p.process_name
-                FROM item_processes ip
-                JOIN processes p
-                  ON p.id = ip.process_id
-                WHERE ip.item_code = %s
-                ORDER BY ip.step_no, ip.id
-            """, (item_code,))
-
-            old_processes = [
-                (r.get("process_name") or "").strip()
-                for r in (cursor.fetchall() or [])
-                if (r.get("process_name") or "").strip()
-            ]
-
-            old_route_keys = {
-                p.casefold()
-                for p in old_processes
-            }
-
-            # -----------------------------------------------
-            # Read NEW submitted Process Master route
-            # -----------------------------------------------
-            processes = [
-                (p or "").strip()
-                for p in data.get("processes", [])
-                if (p or "").strip()
-            ]
-
-            # Save Process Master normally
-            _save_item_processes(
-                cursor,
-                item_code,
-                processes
+            sync = update_master_route(
+                cursor, item_code, data["processes"],
+                actor=session.get("username") or session.get("full_name") or "System",
+                remark=change_remark, origin="PROCESS_MASTER",
+                oee_context=bool(oee_job_card_no),
             )
-
-            # -----------------------------------------------
-            # Process Master route used for JC sync
-            #
-            # Assembly must NEVER return to Job Cards.
-            # Drawing / RM are JC fixed stages.
-            # QC / Store remain terminal JC stages.
-            # -----------------------------------------------
-            fixed_keys = {
-                "drawing",
-                "raw material",
-            }
-
-            tail_keys = {
-                "quality check",
-                "store",
-            }
-
-            skip_keys = (
-                fixed_keys
-                | tail_keys
-                | {"assembly"}
-            )
-
-            pm_middle = []
-            pm_seen = set()
-
-            for pname in processes:
-
-                key = pname.casefold()
-
-                if key in skip_keys:
-                    continue
-
-                if key in pm_seen:
-                    continue
-
-                pm_middle.append(pname)
-                pm_seen.add(key)
-
-            new_route_keys = {
-                p.casefold()
-                for p in pm_middle
-            }
-
-            # -----------------------------------------------
-            # Default process days
-            # -----------------------------------------------
-            cursor.execute("""
-                SELECT
-                    process_name,
-                    default_days
-                FROM process_default_days
-                WHERE process_name IS NOT NULL
-                  AND TRIM(process_name) <> ''
-            """)
-
-            default_days = {}
-
-            for row in (cursor.fetchall() or []):
-
-                key = (
-                    row.get("process_name")
-                    or ""
-                ).strip().casefold()
-
-                if key:
-                    default_days[key] = int(
-                        row.get("default_days")
-                        or 0
-                    )
-
-            # -----------------------------------------------
-            # Find existing Job Cards for this PM item
-            #
-            # Process Master item_code = job_cards.child_code
-            # -----------------------------------------------
-            if oee_job_card_no:
-                cursor.execute("""
-                    SELECT
-                        job_card_no,
-                        COALESCE(final_status, '') AS final_status
-                    FROM job_cards
-                    WHERE job_card_no = %s
-                      AND TRIM(
-                            COALESCE(child_code, '')
-                          ) = TRIM(%s)
-                    LIMIT 1
-                """, (
-                    oee_job_card_no,
-                    item_code,
-                ))
-            else:
-                cursor.execute("""
-                    SELECT
-                        job_card_no,
-                        COALESCE(final_status, '') AS final_status
-                    FROM job_cards
-                    WHERE TRIM(
-                        COALESCE(child_code, '')
-                    ) = TRIM(%s)
-                    ORDER BY id
-                """, (item_code,))
-
-            jc_rows = cursor.fetchall() or []
-
-            if oee_job_card_no and not jc_rows:
-                conn.rollback()
-                cursor.close()
-                conn.close()
-
-                return jsonify({
-                    "success": False,
-                    "error": (
-                        "The OEE Job Card does not belong to "
-                        "this Process Master item."
-                    )
-                }), 409
-
-            for jc in jc_rows:
-
-                jc_no = (
-                    jc.get("job_card_no")
-                    or ""
-                ).strip()
-
-                if not jc_no:
-                    continue
-
-                if oee_job_card_no:
-
-                    # OEE direct route editing currently supports
-                    # one JC item only. Multi-item JCs share one
-                    # route and need a separate controlled workflow.
-                    cursor.execute("""
-                        SELECT COUNT(*) AS item_count
-                        FROM job_card_items
-                        WHERE job_card_no = %s
-                          AND COALESCE(is_deleted, 0) = 0
-                    """, (jc_no,))
-
-                    item_count = int(
-                        (cursor.fetchone() or {}).get(
-                            "item_count"
-                        )
-                        or 0
-                    )
-
-                    if item_count != 1:
-                        conn.rollback()
-                        cursor.close()
-                        conn.close()
-
-                        return jsonify({
-                            "success": False,
-                            "error": (
-                                "OEE Process Master sync requires "
-                                "exactly one active JC item."
-                            )
-                        }), 409
-
-                    # Split-quantity routing can have quantity at
-                    # multiple stages simultaneously. Do not alter
-                    # that route using this legacy single-WIP sync.
-                    cursor.execute("""
-                        SELECT COUNT(*) AS stage_qty_rows
-                        FROM job_card_stage_qty sq
-                        JOIN job_card_items jci
-                          ON jci.id = sq.job_card_item_id
-                        WHERE jci.job_card_no = %s
-                          AND COALESCE(jci.is_deleted, 0) = 0
-                    """, (jc_no,))
-
-                    stage_qty_rows = int(
-                        (cursor.fetchone() or {}).get(
-                            "stage_qty_rows"
-                        )
-                        or 0
-                    )
-
-                    if stage_qty_rows > 0:
-                        conn.rollback()
-                        cursor.close()
-                        conn.close()
-
-                        return jsonify({
-                            "success": False,
-                            "error": (
-                                "This Job Card uses split-quantity "
-                                "routing and cannot be synchronized "
-                                "through this OEE route editor."
-                            )
-                        }), 409
-
-                # -------------------------------------------
-                # Read current JC route
-                # -------------------------------------------
-                cursor.execute("""
-                    SELECT
-                        id,
-                        process_name,
-                        days,
-                        COALESCE(
-                            is_completed,
-                            0
-                        ) AS is_completed,
-                        lead_date,
-                        end_date,
-                        in_time,
-                        out_time,
-                        actual_days,
-                        COALESCE(
-                            is_subcontract,
-                            0
-                        ) AS is_subcontract,
-                        vendor_name,
-                        subcontract_lead_days,
-                        subcontract_start_date,
-                        subcontract_expected_date
-                    FROM job_card_process_days
-                    WHERE job_card_no = %s
-                    ORDER BY id
-                """, (jc_no,))
-
-                all_rows = cursor.fetchall() or []
-
-                if not all_rows:
-                    continue
-
-                # -------------------------------------------
-                # Normal PM edit:
-                #   completed/current rows remain protected.
-                #
-                # OEE direct edit:
-                #   completed history remains protected,
-                #   but the ONE currently-started unfinished
-                #   row becomes the head of the editable tail.
-                # -------------------------------------------
-                protected_keys = set()
-                future_rows = []
-                active_rows = []
-
-                for row in all_rows:
-
-                    pname = (
-                        row.get("process_name")
-                        or ""
-                    ).strip()
-
-                    key = pname.casefold()
-
-                    completed = int(
-                        row.get("is_completed")
-                        or 0
-                    ) == 1
-
-                    started = (
-                        row.get("in_time")
-                        is not None
-                    )
-
-                    if (
-                        oee_job_card_no
-                        and not completed
-                        and started
-                    ):
-                        active_rows.append(
-                            dict(row)
-                        )
-                        continue
-
-                    is_future = (
-                        not completed
-                        and not started
-                    )
-
-                    if is_future:
-                        future_rows.append(
-                            dict(row)
-                        )
-                    elif key:
-                        protected_keys.add(key)
-
-                if (
-                    oee_job_card_no
-                    and len(active_rows) > 1
-                ):
-                    conn.rollback()
-                    cursor.close()
-                    conn.close()
-
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "More than one started unfinished "
-                            "process exists on this Job Card."
-                        )
-                    }), 409
-
-                active_row = (
-                    active_rows[0]
-                    if active_rows
-                    else None
-                )
-
-                if not future_rows and not active_row:
-                    continue
-
-                original_future_keys = []
-
-                if active_row:
-                    active_key = (
-                        active_row.get("process_name")
-                        or ""
-                    ).strip().casefold()
-
-                    if active_key:
-                        original_future_keys.append(
-                            active_key
-                        )
-
-                original_future_keys.extend([
-                    (
-                        row.get("process_name")
-                        or ""
-                    ).strip().casefold()
-                    for row in future_rows
-                    if (
-                        row.get("process_name")
-                        or ""
-                    ).strip()
-                ])
-
-                # Map existing pending rows so their
-                # days / lead dates etc. can be reused.
-                future_map = {}
-
-                for row in future_rows:
-
-                    key = (
-                        row.get("process_name")
-                        or ""
-                    ).strip().casefold()
-
-                    if key and key not in future_map:
-                        future_map[key] = row
-
-                desired_rows = []
-                desired_seen = set()
-
-                def add_existing(row):
-
-                    pname = (
-                        row.get("process_name")
-                        or ""
-                    ).strip()
-
-                    key = pname.casefold()
-
-                    if not key:
-                        return
-
-                    if key == "assembly":
-                        return
-
-                    if key in desired_seen:
-                        return
-
-                    desired_rows.append(row)
-                    desired_seen.add(key)
-
-                def add_process(pname):
-
-                    pname = (
-                        pname
-                        or ""
-                    ).strip()
-
-                    key = pname.casefold()
-
-                    if not key:
-                        return
-
-                    if key == "assembly":
-                        return
-
-                    # Already completed/current.
-                    if key in protected_keys:
-                        return
-
-                    if key in desired_seen:
-                        return
-
-                    old = future_map.get(key)
-
-                    if old:
-                        desired_rows.append(old)
-
-                    else:
-                        desired_rows.append({
-                            "process_name":
-                                pname,
-
-                            "days":
-                                default_days.get(
-                                    key,
-                                    0
-                                ),
-
-                            "is_completed":
-                                0,
-
-                            "lead_date":
-                                None,
-
-                            "end_date":
-                                None,
-
-                            "in_time":
-                                None,
-
-                            "out_time":
-                                None,
-
-                            "actual_days":
-                                None,
-
-                            "is_subcontract":
-                                0,
-
-                            "vendor_name":
-                                None,
-
-                            "subcontract_lead_days":
-                                None,
-
-                            "subcontract_start_date":
-                                None,
-
-                            "subcontract_expected_date":
-                                None,
-                        })
-
-                    desired_seen.add(key)
-
-                # -------------------------------------------
-                # A. Keep pending Drawing / Raw Material
-                # if they exist.
-                # -------------------------------------------
-                for key in (
-                    "drawing",
-                    "raw material",
-                ):
-
-                    row = future_map.get(key)
-
-                    if row:
-                        add_existing(row)
-
-                # -------------------------------------------
-                # B. Latest Process Master route
-                # -------------------------------------------
-                for pname in pm_middle:
-                    add_process(pname)
-
-                # -------------------------------------------
-                # C. Preserve JC-specific extra pending
-                # processes which were never part of the old
-                # PM route.
-                #
-                # But do NOT preserve a process that was
-                # removed from Process Master.
-                # -------------------------------------------
-                for row in future_rows:
-
-                    pname = (
-                        row.get("process_name")
-                        or ""
-                    ).strip()
-
-                    key = pname.casefold()
-
-                    if not key:
-                        continue
-
-                    if key in fixed_keys:
-                        continue
-
-                    if key in tail_keys:
-                        continue
-
-                    if key == "assembly":
-                        continue
-
-                    # Old PM process removed from new PM:
-                    # do not retain it.
-                    if (
-                        key in old_route_keys
-                        and key not in new_route_keys
-                    ):
-                        continue
-
-                    if key in new_route_keys:
-                        continue
-
-                    add_existing(row)
-
-                # -------------------------------------------
-                # D. Quality Check + Store at the end
-                # -------------------------------------------
-                for key in (
-                    "quality check",
-                    "store",
-                ):
-
-                    row = future_map.get(key)
-
-                    if row:
-                        add_existing(row)
-
-                desired_keys = [
-                    (
-                        row.get("process_name")
-                        or ""
-                    ).strip().casefold()
-                    for row in desired_rows
-                    if (
-                        row.get("process_name")
-                        or ""
-                    ).strip()
-                ]
-
-                # Already correct
-                if desired_keys == original_future_keys:
-                    continue
-
-                original_set = set(
-                    original_future_keys
-                )
-
-                desired_set = set(
-                    desired_keys
-                )
-
-                removed_here = len(
-                    original_set - desired_set
-                )
-
-                added_here = len(
-                    desired_set - original_set
-                )
-
-                rows_to_insert = desired_rows
-
-                if oee_job_card_no and active_row:
-
-                    if not desired_rows:
-                        conn.rollback()
-                        cursor.close()
-                        conn.close()
-
-                        return jsonify({
-                            "success": False,
-                            "error": (
-                                "The edited Process Master route "
-                                "has no unfinished process available."
-                            )
-                        }), 409
-
-                    current_row = desired_rows[0]
-
-                    new_current_process = (
-                        current_row.get(
-                            "process_name"
-                        )
-                        or ""
-                    ).strip()
-
-                    if (
-                        new_current_process.casefold()
-                        in tail_keys
-                    ):
-                        conn.rollback()
-                        cursor.close()
-                        conn.close()
-
-                        return jsonify({
-                            "success": False,
-                            "error": (
-                                "The OEE route must contain an "
-                                "unfinished manufacturing process "
-                                "before Quality Check / Store."
-                            )
-                        }), 409
-
-                    # Preserve the active JC row ID and original
-                    # in_time. Only its process identity and
-                    # standard process days are changed.
-                    cursor.execute("""
-                        UPDATE job_card_process_days
-                        SET process_name = %s,
-                            days = %s
-                        WHERE id = %s
-                          AND job_card_no = %s
-                          AND COALESCE(
-                                is_completed,
-                                0
-                              ) = 0
-                    """, (
-                        new_current_process,
-                        int(
-                            current_row.get("days")
-                            or 0
-                        ),
-                        active_row.get("id"),
-                        jc_no,
-                    ))
-
-                    # Legacy single-WIP JC must point to the
-                    # same process as the active route row.
-                    cursor.execute("""
-                        UPDATE job_card_items
-                        SET wip_status = %s
-                        WHERE job_card_no = %s
-                          AND COALESCE(
-                                is_deleted,
-                                0
-                              ) = 0
-                    """, (
-                        new_current_process,
-                        jc_no,
-                    ))
-
-                    # First desired row is now represented by
-                    # the preserved active row.
-                    rows_to_insert = (
-                        desired_rows[1:]
-                    )
-
-                # -------------------------------------------
-                # Delete ONLY future/not-started route.
-                # Completed rows and the preserved active OEE
-                # row are never deleted.
-                # -------------------------------------------
-                cursor.execute("""
-                    DELETE
-                    FROM job_card_process_days
-                    WHERE job_card_no = %s
-                      AND COALESCE(
-                          is_completed,
-                          0
-                      ) = 0
-                      AND in_time IS NULL
-                """, (jc_no,))
-
-                # -------------------------------------------
-                # Reinsert future route in latest sequence.
-                # -------------------------------------------
-                insert_sql = """
-                    INSERT INTO job_card_process_days (
-                        job_card_no,
-                        process_name,
-                        days,
-                        is_completed,
-                        lead_date,
-                        end_date,
-                        in_time,
-                        out_time,
-                        actual_days,
-                        is_subcontract,
-                        vendor_name,
-                        subcontract_lead_days,
-                        subcontract_start_date,
-                        subcontract_expected_date
-                    )
-                    VALUES (
-                        %s, %s, %s, %s,
-                        %s, %s, %s, %s,
-                        %s, %s, %s, %s,
-                        %s, %s
-                    )
-                """
-
-                for row in rows_to_insert:
-
-                    cursor.execute(
-                        insert_sql,
-                        (
-                            jc_no,
-
-                            row.get(
-                                "process_name"
-                            ),
-
-                            int(
-                                row.get("days")
-                                or 0
-                            ),
-
-                            int(
-                                row.get(
-                                    "is_completed"
-                                )
-                                or 0
-                            ),
-
-                            row.get(
-                                "lead_date"
-                            ),
-
-                            row.get(
-                                "end_date"
-                            ),
-
-                            row.get(
-                                "in_time"
-                            ),
-
-                            row.get(
-                                "out_time"
-                            ),
-
-                            row.get(
-                                "actual_days"
-                            ),
-
-                            int(
-                                row.get(
-                                    "is_subcontract"
-                                )
-                                or 0
-                            ),
-
-                            row.get(
-                                "vendor_name"
-                            ),
-
-                            row.get(
-                                "subcontract_lead_days"
-                            ),
-
-                            row.get(
-                                "subcontract_start_date"
-                            ),
-
-                            row.get(
-                                "subcontract_expected_date"
-                            ),
-                        )
-                    )
-
-                # --------------------------------------------------
-                # PROCESS_MASTER_OEE_NO_ZONE_PROMOTE_V7
-                # PM_OEE_FREE_CNC_POSITION_V8
-                #
-                # Zero-CNC Process Master editing:
-                #
-                # - CNC/VMC process may be placed anywhere.
-                # - If newly-added process is immediately after
-                #   Current WIP, Current WIP completes and the
-                #   new process becomes current.
-                # - If positioned later in the route, only the
-                #   route is saved. Current WIP is unchanged.
-                #
-                # This prevents automatic skipping/completion of
-                # Normalising, Heat Treatment, Grinding, etc.
-                # --------------------------------------------------
-                if (
-                    oee_job_card_no
-                    and oee_no_zone
-                    and active_row
-                ):
-
-                    active_name = (
-                        active_row.get("process_name")
-                        or ""
-                    ).strip()
-
-                    if (
-                        oee_current_wip
-                        and
-                        active_name.casefold()
-                        !=
-                        oee_current_wip.casefold()
-                    ):
-                        conn.rollback()
-                        cursor.close()
-                        conn.close()
-
-                        return jsonify({
-                            "success": False,
-                            "error": (
-                                "Current WIP changed while "
-                                "Process Master was being edited. "
-                                "Fetch the Job Card again."
-                            )
-                        }), 409
-
-
-                    # Find processes newly added to Process Master.
-                    newly_added_processes = [
-                        pname
-                        for pname in processes
-                        if (
-                            pname.casefold()
-                            not in old_route_keys
-                            and
-                            pname.casefold()
-                            not in skip_keys
-                        )
-                    ]
-
-
-                    if newly_added_processes:
-
-                        target_process = (
-                            newly_added_processes[0]
-                            or ""
-                        ).strip()
-
-                        active_pm_index = None
-                        target_pm_index = None
-
-                        for idx, pname in enumerate(processes):
-
-                            pkey = str(
-                                pname or ""
-                            ).strip().casefold()
-
-                            if (
-                                active_pm_index is None
-                                and
-                                pkey
-                                ==
-                                active_name.casefold()
-                            ):
-                                active_pm_index = idx
-
-                            if (
-                                target_pm_index is None
-                                and
-                                pkey
-                                ==
-                                target_process.casefold()
-                            ):
-                                target_pm_index = idx
-
-
-                        promote_now = (
-                            active_pm_index is not None
-                            and
-                            target_pm_index is not None
-                            and
-                            target_pm_index
-                            ==
-                            active_pm_index + 1
-                        )
-
-
-                        if promote_now:
-
-                            cursor.execute("""
-                                SELECT id
-                                FROM job_card_process_days
-                                WHERE job_card_no = %s
-                                  AND COALESCE(
-                                        is_completed,
-                                        0
-                                      ) = 0
-                                  AND in_time IS NULL
-                                  AND LOWER(
-                                        TRIM(process_name)
-                                      ) = LOWER(TRIM(%s))
-                                ORDER BY id
-                                LIMIT 1
-                            """, (
-                                jc_no,
-                                target_process,
-                            ))
-
-                            target_row = cursor.fetchone()
-
-
-                            if not target_row:
-                                conn.rollback()
-                                cursor.close()
-                                conn.close()
-
-                                return jsonify({
-                                    "success": False,
-                                    "error": (
-                                        "The newly-added CNC/VMC "
-                                        "process could not be found "
-                                        "on the Job Card route."
-                                    )
-                                }), 409
-
-
-                            # Complete Current WIP.
-                            # Preserve subcontract/vendor history.
-                            cursor.execute("""
-                                UPDATE job_card_process_days
-                                SET out_time = NOW(),
-                                    end_date = CURDATE(),
-                                    is_completed = 1,
-                                    actual_days =
-                                        DATEDIFF(
-                                            NOW(),
-                                            COALESCE(
-                                                in_time,
-                                                NOW()
-                                            )
-                                        )
-                                WHERE id = %s
-                                  AND job_card_no = %s
-                                  AND COALESCE(
-                                        is_completed,
-                                        0
-                                      ) = 0
-                            """, (
-                                active_row.get("id"),
-                                jc_no,
-                            ))
-
-
-                            # Start newly-added CNC/VMC stage.
-                            cursor.execute("""
-                                UPDATE job_card_process_days
-                                SET in_time =
-                                        COALESCE(
-                                            in_time,
-                                            NOW()
-                                        ),
-                                    out_time = NULL,
-                                    end_date = NULL,
-                                    is_completed = 0,
-                                    actual_days = NULL,
-                                    is_subcontract = 0,
-                                    vendor_name = NULL
-                                WHERE id = %s
-                                  AND job_card_no = %s
-                            """, (
-                                target_row.get("id"),
-                                jc_no,
-                            ))
-
-
-                            cursor.execute("""
-                                UPDATE job_card_items
-                                SET wip_status = %s,
-                                    wip_stage_days = 0
-                                WHERE job_card_no = %s
-                                  AND COALESCE(
-                                        is_deleted,
-                                        0
-                                      ) = 0
-                            """, (
-                                target_process,
-                                jc_no,
-                            ))
-
-
-                            promoted_by = (
-                                session.get("username")
-                                or session.get("full_name")
-                                or "System"
-                            )
-
-
-                            cursor.execute("""
-                                INSERT INTO audit_trail
-                                (
-                                    job_card_no,
-                                    item_name,
-                                    old_stage,
-                                    new_stage,
-                                    changed_by,
-                                    changed_at
-                                )
-                                SELECT
-                                    job_card_no,
-                                    item_name,
-                                    %s,
-                                    %s,
-                                    %s,
-                                    NOW()
-                                FROM job_card_items
-                                WHERE job_card_no = %s
-                                  AND COALESCE(
-                                        is_deleted,
-                                        0
-                                      ) = 0
-                                LIMIT 1
-                            """, (
-                                active_name,
-                                target_process,
-                                promoted_by,
-                                jc_no,
-                            ))
-                removed_from_existing_jcs += (
-                    removed_here
-                )
-
-                added_to_existing_jcs += (
-                    added_here
-                )
-
-                synced_existing_jcs += 1
 
         new_data = _get_item_snapshot(cursor, item_code)
         changed_by = (
@@ -1527,18 +496,19 @@ def update_item(item_code):
         conn.close()
         return jsonify({
             "success": True,
-            "message": "Item updated!",
+            "message": sync_message(sync),
+            "route_sync": sync,
             "existing_job_card_process_rows_removed":
-                removed_from_existing_jcs,
+                sync["removed"],
         })
-    except Error as e:
+    except Exception as e:
         if conn:
             conn.rollback()
         if cursor:
             cursor.close()
         if conn:
             conn.close()
-        return jsonify({"success": False, "error": str(e)}), 500
+        return jsonify({"success": False, "error": str(e)}), (409 if isinstance(e, RouteError) else 500)
 
 
 
@@ -1593,28 +563,26 @@ def delete_item(item_code):
 
 
 
-def _save_item_processes(cursor, item_code, process_names):
-    """Replace all process steps for an item. process_names = ['Cutting', 'Heat Treatment', ...]"""
-    cursor.execute(
-        "DELETE FROM item_processes WHERE item_code = %s", (item_code,))
-    for step_no, pname in enumerate(process_names, 1):
-        pname = (pname or "").strip()
-        if not pname:
-            continue
-        # Get or create process
-        cursor.execute(
-            "SELECT id FROM processes WHERE process_name = %s", (pname,))
-        row = cursor.fetchone()
-        if row:
-            pid = row["id"] if isinstance(row, dict) else row[0]
-        else:
-            cursor.execute(
-                "INSERT INTO processes (process_name) VALUES (%s)", (pname,))
-            pid = cursor.lastrowid
-        cursor.execute("""
-            INSERT INTO item_processes (item_code, step_no, process_id)
-            VALUES (%s, %s, %s)
-        """, (item_code, step_no, pid))
+def _save_item_processes(cursor, item_code, process_names, *, origin, remark):
+    """All new and bulk Process Master route writes use the shared service."""
+    from services.process_route_sync import update_master_route
+    return update_master_route(
+        cursor, item_code, process_names,
+        actor=session.get("username") or session.get("full_name") or "System",
+        remark=remark, origin=origin,
+    )
+
+
+def _assert_bulk_route_schema(cursor):
+    from services.process_route_sync import assert_safe_schema
+    assert_safe_schema(cursor)
+    cursor.execute("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bom_links'")
+    row = cursor.fetchone()
+    if not row or str(row.get("ENGINE") or "").lower() != "innodb":
+        raise RouteError("Bulk BOM requires transactional bom_links.")
+    cursor.execute("SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE='bom_links'")
+    if cursor.fetchall():
+        raise RouteError("Unverified trigger on bom_links; bulk upload blocked.")
 
 
 # -- PROCESS MASTER ROUTE DRAFTS --
@@ -2007,7 +975,9 @@ def get_processes():
         conn = get_connection()
         cursor = conn.cursor(dictionary=True)
         cursor.execute(
-            "SELECT id, process_name FROM processes ORDER BY process_name")
+            "SELECT id, process_name FROM processes "
+            "WHERE LOWER(TRIM(process_name)) NOT IN "
+            "('cnc machining', 'cnc machining 2st side') ORDER BY process_name")
         rows = cursor.fetchall()
         cursor.close()
         conn.close()
@@ -2316,111 +1286,124 @@ def upload_preview():
 @process_master_bp.route("/api/bom/upload_confirm", methods=["POST"])
 def upload_confirm():
     """Save uploaded preview data to database."""
+    conn = cursor = None
+    code = ""
     try:
         rows = request.json.get("rows", [])
         if not rows:
             return jsonify({"success": False, "error": "No data to save"}), 400
 
         conn = get_connection()
+        conn.start_transaction(isolation_level="REPEATABLE READ")
         cursor = conn.cursor(dictionary=True)
+        _assert_bulk_route_schema(cursor)
 
         inserted = updated = links_added = errors = 0
+        route_sync = []
+        from services.process_route_sync import validate, keys
+        from services.process_route_service import incoming_process_name
+        seen_routes = {}
+        for r in rows:
+            code = (r.get("item_code") or "").strip()
+            procs = r.get("processes", [])
+            if code and procs:
+                names = validate(tuple(incoming_process_name(n) for n in validate(procs)))
+                k = code.casefold()
+                if k in seen_routes and seen_routes[k] != keys(names):
+                    raise RouteError("Conflicting bulk routes for " + code)
+                seen_routes[k] = keys(names)
 
         for r in rows:
             code = (r.get("item_code") or "").strip()
             if not code:
                 continue
-            try:
-                # Upsert item
+            # Upsert item
+            cursor.execute(
+                "SELECT item_code FROM items WHERE item_code = %s FOR UPDATE", (code,))
+            if cursor.fetchone():
+                cursor.execute("""
+                    UPDATE items
+                    SET item_description = COALESCE(NULLIF(%s,''), item_description),
+                        material = COALESCE(NULLIF(%s,''), material),
+                        size = COALESCE(NULLIF(%s,''), size),
+                        part_name = COALESCE(NULLIF(%s,''), part_name)
+                    WHERE item_code = %s
+                """, (
+                    r.get("item_description", ""),
+                    r.get("material", ""),
+                    r.get("size", ""),
+                    r.get("part_name", ""),
+                    code,
+                ))
+                updated += 1
+            else:
+                item_type = r.get("item_type", "PART")
+                if item_type not in ("ASSEMBLY", "PART", "RAW_MATERIAL"):
+                    item_type = "PART"
+                cursor.execute("""
+                    INSERT INTO items (item_code, item_description, item_type, make_default, material, size, part_name)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    code,
+                    r.get("item_description") or None,
+                    item_type,
+                    r.get("make_buy") if r.get(
+                        "make_buy") in ("A", "I") else None,
+                    r.get("material") or None,
+                    r.get("size") or None,
+                    r.get("part_name") or None,
+                ))
+                inserted += 1
+
+            # Save processes
+            procs = r.get("processes", [])
+            if procs:
+                route_sync.append({"item_code": code, **_save_item_processes(cursor, code, procs, origin="BULK_BOM", remark="Bulk BOM upload")})
+
+            # Save BOM link if parent provided
+            parent = (r.get("parent_code") or "").strip()
+            if parent and parent != code:
+                # Ensure parent exists
                 cursor.execute(
-                    "SELECT item_code FROM items WHERE item_code = %s", (code,))
-                if cursor.fetchone():
+                    "SELECT item_code FROM items WHERE item_code = %s", (parent,))
+                if not cursor.fetchone():
+                    cursor.execute(
+                        "INSERT INTO items (item_code, item_type) VALUES (%s, 'ASSEMBLY')",
+                        (parent,)
+                    )
+                # Check link doesn't exist
+                cursor.execute(
+                    "SELECT id FROM bom_links WHERE parent_code = %s AND child_code = %s",
+                    (parent, code)
+                )
+                if not cursor.fetchone():
+                    try:
+                        qty = float(r.get("quantity", 1))
+                    except (ValueError, TypeError):
+                        qty = 1.0
+                    cutting_size = _clean_cutting_size(
+                        r.get("cutting_size")
+                        or r.get("cutting size")
+                        or r.get("CUTTING SIZE")
+                        or r.get("Cutting Size")
+                    )
+
                     cursor.execute("""
-                        UPDATE items
-                        SET item_description = COALESCE(NULLIF(%s,''), item_description),
-                            material = COALESCE(NULLIF(%s,''), material),
-                            size = COALESCE(NULLIF(%s,''), size),
-                            part_name = COALESCE(NULLIF(%s,''), part_name)
-                        WHERE item_code = %s
+                        INSERT INTO bom_links (parent_code, child_code, make_buy, quantity, uom, cutting_size)
+                        VALUES (%s, %s, %s, %s, %s, %s)
                     """, (
-                        r.get("item_description", ""),
-                        r.get("material", ""),
-                        r.get("size", ""),
-                        r.get("part_name", ""),
-                        code,
-                    ))
-                    updated += 1
-                else:
-                    item_type = r.get("item_type", "PART")
-                    if item_type not in ("ASSEMBLY", "PART", "RAW_MATERIAL"):
-                        item_type = "PART"
-                    cursor.execute("""
-                        INSERT INTO items (item_code, item_description, item_type, make_default, material, size, part_name)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """, (
-                        code,
-                        r.get("item_description") or None,
-                        item_type,
+                        parent, code,
                         r.get("make_buy") if r.get(
                             "make_buy") in ("A", "I") else None,
-                        r.get("material") or None,
-                        r.get("size") or None,
-                        r.get("part_name") or None,
+                        qty,
+                        r.get("uom", "NOS"),
+                        cutting_size,
                     ))
-                    inserted += 1
+                    links_added += 1
 
-                # Save processes
-                procs = r.get("processes", [])
-                if procs:
-                    _save_item_processes(cursor, code, procs)
 
-                # Save BOM link if parent provided
-                parent = (r.get("parent_code") or "").strip()
-                if parent and parent != code:
-                    # Ensure parent exists
-                    cursor.execute(
-                        "SELECT item_code FROM items WHERE item_code = %s", (parent,))
-                    if not cursor.fetchone():
-                        cursor.execute(
-                            "INSERT INTO items (item_code, item_type) VALUES (%s, 'ASSEMBLY')",
-                            (parent,)
-                        )
-                    # Check link doesn't exist
-                    cursor.execute(
-                        "SELECT id FROM bom_links WHERE parent_code = %s AND child_code = %s",
-                        (parent, code)
-                    )
-                    if not cursor.fetchone():
-                        try:
-                            qty = float(r.get("quantity", 1))
-                        except (ValueError, TypeError):
-                            qty = 1.0
-                        cutting_size = _clean_cutting_size(
-                            r.get("cutting_size")
-                            or r.get("cutting size")
-                            or r.get("CUTTING SIZE")
-                            or r.get("Cutting Size")
-                        )
-
-                        cursor.execute("""
-                            INSERT INTO bom_links (parent_code, child_code, make_buy, quantity, uom, cutting_size)
-                            VALUES (%s, %s, %s, %s, %s, %s)
-                        """, (
-                            parent, code,
-                            r.get("make_buy") if r.get(
-                                "make_buy") in ("A", "I") else None,
-                            qty,
-                            r.get("uom", "NOS"),
-                            cutting_size,
-                        ))
-                        links_added += 1
-
-            except Exception:
-                errors += 1
 
         conn.commit()
-        cursor.close()
-        conn.close()
 
         return jsonify({
             "success": True,
@@ -2429,9 +1412,17 @@ def upload_confirm():
             "updated": updated,
             "links_added": links_added,
             "errors": errors,
+            "route_sync": route_sync,
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        if conn:
+            conn.rollback()
+        return jsonify({"success": False, "error": f"Bulk BOM rolled back ({code}): {e}"}), (409 if isinstance(e, RouteError) else 500)
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
 
 

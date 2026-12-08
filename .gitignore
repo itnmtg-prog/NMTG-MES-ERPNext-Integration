@@ -88,3 +88,14 @@ Claude outputs/
 bom_rm_audit/
 ui_ux_audit/
 Claude outputs/
+# JMS local-only artifacts
+.local-build/
+brag-output/
+instance/
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.combinablebak
+*.creflowbak
+storage-state.json

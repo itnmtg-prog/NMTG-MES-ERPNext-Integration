@@ -9,7 +9,7 @@ Traceability | NMTG
 
 <link
   rel="stylesheet"
-  href="{{ url_for('static', filename='vue/traceability/traceability.css') }}?v={{ version }}"
+  href="{{ url_for('pages.page3_vue_local_asset', filename='traceability.css') if local_assets else url_for('static', filename='vue/traceability/traceability.css') }}?v={{ version }}"
 />
 
 {% endblock %}
@@ -21,8 +21,10 @@ Traceability | NMTG
 
 <script>
 window.NMTG_TRACEABILITY = {
-    role: {{ (session.get("role") or "") | tojson }},
-    username: {{ (session.get("username") or "") | tojson }}
+    canAdvance: {{ can_advance | tojson }},
+    operatorWorkflow: {{ operator_workflow | tojson }},
+    changedBy: {{ (session.get("full_name") or session.get("username") or "") | tojson }},
+    operatorUrl: {{ url_for('pages.page3') | tojson }}
 };
 </script>
 
@@ -33,7 +35,7 @@ window.NMTG_TRACEABILITY = {
 
 <script
   type="module"
-  src="{{ url_for('static', filename='vue/traceability/traceability.js') }}?v={{ version }}"
+  src="{{ url_for('pages.page3_vue_local_asset', filename='traceability.js') if local_assets else url_for('static', filename='vue/traceability/traceability.js') }}?v={{ version }}"
 ></script>
 
 {% endblock %}

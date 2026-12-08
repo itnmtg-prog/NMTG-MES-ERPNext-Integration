@@ -1,0 +1,30 @@
+-- Native Job Card SO cancellation is an append-only JMS planning adjustment.
+CREATE TABLE IF NOT EXISTS dispatch_native_so_releases (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    source_key CHAR(64) CHARACTER SET ascii NOT NULL,
+    fg_item_id BIGINT UNSIGNED NOT NULL,
+    work_order_no VARCHAR(64) NOT NULL,
+    so_no VARCHAR(64) NOT NULL,
+    fg_code VARCHAR(100) NOT NULL,
+    customer_name VARCHAR(255) NOT NULL,
+    wo_source_line_id BIGINT NOT NULL,
+    so_line_id BIGINT UNSIGNED NOT NULL,
+    baseline_qty INT UNSIGNED NOT NULL,
+    released_qty INT UNSIGNED NOT NULL,
+    before_assigned INT UNSIGNED NOT NULL,
+    after_assigned INT UNSIGNED NOT NULL,
+    before_advance INT UNSIGNED NOT NULL,
+    after_advance INT UNSIGNED NOT NULL,
+    request_id CHAR(36) CHARACTER SET ascii NOT NULL,
+    request_hash CHAR(64) CHARACTER SET ascii NOT NULL,
+    actor_id INT NOT NULL,
+    actor VARCHAR(255) NOT NULL,
+    reason VARCHAR(160) NOT NULL,
+    result JSON NOT NULL,
+    changed_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY uq_native_so_release_request (request_id),
+    KEY ix_native_so_release_identity (source_key,id),
+    KEY ix_native_so_release_fg (fg_item_id,id),
+    CHECK (released_qty > 0 AND before_assigned = after_assigned + released_qty
+           AND after_advance = before_advance + released_qty AND before_assigned <= baseline_qty)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

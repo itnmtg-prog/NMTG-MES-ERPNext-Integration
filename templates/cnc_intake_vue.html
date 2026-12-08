@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% set active_page = "cnc_intake" %}
+{% block title %}What to Plan | NMTG JMS{% endblock %}
+{% block extra_head %}
+{{ super() }}
+<link rel="stylesheet" href="{{ url_for('static',filename='vue/cnc-intake/cnc-intake.css') }}?v=cnc-drawer-header-v26">
+{% endblock %}
+{% block content %}<div id="cnc-intake-vue"></div>{% endblock %}
+{% block extra_scripts %}
+{{ super() }}
+<script type="module" src="{{ url_for('static',filename='vue/cnc-intake/cnc-intake.js') }}?v=cnc-drawer-header-v26"></script>
+{% endblock %}

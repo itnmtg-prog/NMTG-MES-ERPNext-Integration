@@ -1302,7 +1302,10 @@ def get_permissions_meta():
     try:
         conn = get_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT DISTINCT process_name FROM processes ORDER BY process_name")
+        cursor.execute("SELECT process_name FROM processes UNION "
+                       "SELECT process_name FROM process_default_days "
+                       "WHERE LOWER(TRIM(process_name)) = 'cnc machining' "
+                       "ORDER BY process_name")
         all_processes = [r["process_name"] for r in cursor.fetchall()]
 
         # Add Dispatch as special process

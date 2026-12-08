@@ -875,7 +875,7 @@ async function updateItem(itemCode) {
     });
     const data = await res.json();
     if (data.success) {
-      showToast("Item updated.", "success");
+      showToast(data.message || "Item updated.", "success");
       closeEditItemModal();
       loadItemDetail(itemCode, {});
       resetAndLoad();
@@ -936,10 +936,12 @@ async function exportBomExcel() {
       });
     });
 
-    const ws = XLSX.utils.aoa_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "BOM");
-    XLSX.writeFile(wb, "BOM_Export.xlsx");
+    ERP.export.excel({
+      headers: rows[0],
+      rows: rows.slice(1),
+      sheetName: "BOM",
+      filename: "BOM_Export.xlsx"
+    });
     showToast(`Exported ${rows.length - 1} rows.`, "success");
   } catch (e) { showToast("Export failed: " + e.message, "error"); }
 }

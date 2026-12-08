@@ -1852,10 +1852,12 @@ async function exportExcel() {
       ...dependencyCols.map(c => r[c.key] ?? ""),
     ]);
 
-    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Data");
-    XLSX.writeFile(wb, "export.xlsx");
+    ERP.export.excel({
+      headers,
+      rows,
+      sheetName: "Data",
+      filename: "export.xlsx"
+    });
     ERP.toast(`Exported ${rows.length} records.`, "success");
   } catch (e) {
     ERP.toast("Export failed: " + e.message, "error");
@@ -1864,10 +1866,16 @@ async function exportExcel() {
 
 function exportPDF() {
   const { headers, rows } = getExportData();
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation: "landscape" });
-  doc.autoTable({ head: [headers], body: rows, styles: { fontSize: 8 }, headStyles: { fillColor: [30, 58, 95] } });
-  doc.save("export.pdf");
+  try {
+    ERP.export.pdf({
+      title: "Data View",
+      headers,
+      rows,
+      filename: "export.pdf"
+    });
+  } catch (error) {
+    ERP.toast("PDF export failed: " + error.message, "error");
+  }
 }
 
 function exportPRExcel( /* DISABLED */ ) { return; }
@@ -1905,9 +1913,12 @@ function _exportPRExcel_disabled() {
     jc.remaining_days ?? 0
   ]);
 
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([headers, ...rows]), "Process Report");
-  XLSX.writeFile(wb, "process_report.xlsx");
+  ERP.export.excel({
+    headers,
+    rows,
+    sheetName: "Process Report",
+    filename: "process_report.xlsx"
+  });
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────────
@@ -2056,6 +2067,7 @@ function exportPSExcel() {
     "Rough Turning",
     "Heat Treatment",
     "CNC Machining",
+    "Finish Operation",
     "Conventional Machining",
     "Other Outside Process",
     "Quality Check",
@@ -2084,11 +2096,12 @@ function exportPSExcel() {
     return [...fixedVals, ...processVals, ...endVals];
   });
 
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-  const wb = XLSX.utils.book_new();
-
-  XLSX.utils.book_append_sheet(wb, ws, "Planning Sheet");
-  XLSX.writeFile(wb, "planning_sheet.xlsx");
+  ERP.export.excel({
+    headers,
+    rows,
+    sheetName: "Planning Sheet",
+    filename: "planning_sheet.xlsx"
+  });
 }
 function renderTableSkeleton(rowCount = 6) {
   let rows = "";

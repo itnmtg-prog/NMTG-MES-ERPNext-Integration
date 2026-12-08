@@ -1,0 +1,60 @@
+{
+  "framework": "NMTG Standard Table Framework V1.0",
+  "approved_standard": [
+    "frontend/data-view-vue/src/App.vue",
+    "frontend/dispatch-planning-vue/src/components/DispatchSoTwoFileUpload.vue",
+    "frontend/dispatch-planning-vue/src/components/UnallocatedSalesOrders.vue",
+    "frontend/shared/NMTGTableStarter.vue"
+  ],
+  "approved_native": [
+    "frontend/dispatch-planning-vue/src/App.vue"
+  ],
+  "frozen_legacy": [
+    "frontend/advance-so-vue/src/App.vue",
+    "frontend/attendance-dashboard-vue/src/App.vue",
+    "frontend/attendance-vue/src/App.vue",
+    "frontend/cnc-intake-vue/src/App.vue",
+    "frontend/cnc-intake-vue/src/PlanList.vue",
+    "frontend/cnc-intake-vue/src/planPrint.ts",
+    "frontend/dispatch-planning-vue/src/ai-reports/App.vue",
+    "frontend/dispatch-planning-vue/src/components/DepartmentWorkspace.vue",
+    "frontend/dispatch-planning-vue/src/jms-ai-widget/Widget.vue",
+    "frontend/oee-summary-vue/src/App.vue",
+    "frontend/page1-vue/src/App.vue",
+    "frontend/raw-material-shortage-vue/src/PlanningTable.vue",
+    "frontend/traceability-vue/src/App.vue",
+    "static/js/admin_dashboard.js",
+    "static/js/cutting_plan.js",
+    "static/js/oee_machine_operator.js",
+    "static/js/operator_dashboard.js",
+    "static/js/page3.js",
+    "static/js/page5.js",
+    "static/js/supervisor_dashboard.js",
+    "templates/admin_dashboard.html",
+    "templates/bom_summary.html",
+    "templates/cutting_plan.html",
+    "templates/cutting_plan_print.html",
+    "templates/department_planning.html",
+    "templates/department_planning_print.html",
+    "templates/jc_review.html",
+    "templates/login_activity.html",
+    "templates/oee_dashboard.html",
+    "templates/oee_loss_settlement.html",
+    "templates/oee_machine_summary.html",
+    "templates/oee_tool_list.html",
+    "templates/page1.html",
+    "templates/page2.html",
+    "templates/page5.html",
+    "templates/page_rights.html",
+    "templates/raw_material_shortage.html",
+    "templates/subcontracting_planning.html",
+    "templates/user_management.html"
+  ],
+  "protected_paths": [
+    "frontend/dispatch-planning-vue/src/components/DepartmentWorkspace.vue"
+  ],
+  "notes": {
+    "frontend/dispatch-planning-vue/src/components/DepartmentWorkspace.vue": "Deferred by project owner; do not modify during table standardization.",
+    "frozen_legacy": "Existing implementation only. This is not approval for copying it or adding raw tables to the file."
+  }
+}

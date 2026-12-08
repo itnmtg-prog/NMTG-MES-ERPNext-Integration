@@ -1,0 +1,240 @@
+/* NMTG_DISPATCH_SO_WO_UI_POLISH_V3
+   Visual-only polish for Dispatch Planning SO allocation modal.
+   Existing backend safeguards and save endpoints are unchanged. */
+
+.nmtg-so-overlay {
+  inset: 0 !important;
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  padding: 20px !important;
+  overflow-y: auto !important;
+  box-sizing: border-box;
+}
+.nmtg-so-overlay .nmtg-so-modal {
+  width: min(1100px, calc(100vw - 40px)) !important;
+  max-width: 1100px !important;
+  max-height: calc(100dvh - 40px) !important;
+  margin: auto !important;
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  transform: none !important;
+  height: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  background: #fff !important;
+  border: 1px solid #dfe6ee !important;
+  border-radius: 16px !important;
+  box-shadow: 0 24px 64px rgba(16, 37, 64, .24) !important;
+  box-sizing: border-box;
+}
+.nmtg-so-modal .nmtg-so-modal-head {
+  flex: 0 0 auto;
+  padding: 18px 24px 14px !important;
+  border-bottom: 1px solid #e8edf3;
+}
+.nmtg-so-modal .nmtg-so-modal-head h3 { font-size: 21px !important; line-height: 1.2; }
+.nmtg-so-modal > p:not(.nmtg-so-error) {
+  flex: 0 0 auto;
+  padding-inline: 24px !important;
+  margin: 8px 0 0 !important;
+  font-size: 12px !important;
+  line-height: 1.45;
+}
+.nmtg-so-modal .nmtg-so-balance { margin: 3px 0 0 !important; padding-bottom: 8px !important; }
+.nmtg-so-modal .nmtg-so-modal-main {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr) !important;
+  align-items: start !important;
+  gap: 18px !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+  padding: 12px 24px 20px !important;
+  box-sizing: border-box;
+}
+.nmtg-so-modal .nmtg-so-modal-main--edit { grid-template-columns: minmax(0, 1fr) !important; }
+.nmtg-so-modal .nmtg-so-source-panel {
+  min-width: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 16px !important;
+  border-radius: 12px !important;
+  border: 1px solid #dce5ef !important;
+  background: #fbfcfe !important;
+  box-sizing: border-box;
+}
+.nmtg-so-modal .nmtg-so-source-heading { gap: 10px; }
+.nmtg-so-modal .nmtg-so-source-heading h4 { font-size: 15px !important; }
+.nmtg-so-modal .nmtg-so-option-list {
+  max-height: min(36vh, 330px) !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+}
+.nmtg-so-modal .nmtg-so-option { max-width: 100%; box-sizing: border-box; }
+.nmtg-so-modal .nmtg-so-workflow-side {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.nmtg-so-modal .nmtg-so-wo-picker {
+  margin: 0 !important;
+  padding: 16px !important;
+  border: 1px solid #dce5ef !important;
+  border-radius: 12px !important;
+  background: #fbfcff !important;
+  min-width: 0;
+}
+.nmtg-so-wo-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.nmtg-so-step-tag {
+  display: block;
+  color: #577089;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .065em;
+}
+.nmtg-so-wo-heading h4 {
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 1.25;
+  color: #183956;
+  font-weight: 750;
+}
+.nmtg-so-remaining-pill {
+  border: 1px solid #cce3f6;
+  border-radius: 20px;
+  padding: 5px 9px;
+  color: #145d96;
+  background: #ebf6ff;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.nmtg-so-wo-intro {
+  color: #61758b;
+  margin: 9px 0 11px !important;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.nmtg-so-wo-loading,
+.nmtg-so-wo-hint { color: #4e647c; font-size: 12px; margin: 10px 0 2px; }
+.nmtg-so-wo-options {
+  display: grid;
+  gap: 8px;
+  max-height: min(32vh, 265px);
+  overflow-y: auto;
+  padding-right: 3px;
+}
+.nmtg-so-wo-options .nmtg-so-wo-card {
+  display: grid !important;
+  grid-template-columns: 20px minmax(0, 1fr) 72px 80px;
+  gap: 10px;
+  align-items: center;
+  width: 100% !important;
+  min-width: 0;
+  min-height: 68px;
+  padding: 11px 12px !important;
+  color: #253e59 !important;
+  background: #fff !important;
+  text-align: left !important;
+  border: 1px solid #dce5ee !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.nmtg-so-wo-options .nmtg-so-wo-card:hover:not(:disabled) { border-color: #82b8e4 !important; background: #f8fcff !important; }
+.nmtg-so-wo-options .nmtg-so-wo-card.is-selected {
+  border-color: #217bd0 !important;
+  box-shadow: inset 0 0 0 1px #217bd0 !important;
+  background: #f0f8ff !important;
+}
+.nmtg-so-wo-options .nmtg-so-wo-card:focus-visible { outline: 3px solid rgba(31, 124, 210, .26); outline-offset: 1px; }
+.nmtg-so-wo-radio {
+  width: 19px;
+  height: 19px;
+  border: 1.5px solid #9db4ca;
+  border-radius: 50%;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+}
+.is-selected .nmtg-so-wo-radio { background: #217bd0; border-color: #217bd0; }
+.nmtg-so-wo-card-id,
+.nmtg-so-wo-card-stat { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.nmtg-so-wo-card-id strong { font-size: 13px; color: #1b3552; overflow-wrap: anywhere; }
+.nmtg-so-wo-card-id small { color: #8293a6; font-size: 10px; overflow-wrap: anywhere; }
+.nmtg-so-wo-card-stat { text-align: right; }
+.nmtg-so-wo-card-stat small { font-size: 10px; color: #7c8da0; }
+.nmtg-so-wo-card-stat strong { font-size: 14px; color: #284b69; font-variant-numeric: tabular-nums; }
+.nmtg-so-wo-card-stat--suggest strong { color: #1368ab; }
+.nmtg-so-wo-confirmation {
+  margin: 10px 0 0 !important;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: #21704c;
+  font-size: 11px;
+}
+.nmtg-so-modal .nmtg-so-modal-fields {
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 15px 16px !important;
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px !important;
+  row-gap: 10px !important;
+  border: 1px solid #dce5ef !important;
+  border-radius: 12px !important;
+  background: #fff !important;
+  box-sizing: border-box;
+}
+.nmtg-so-modal .nmtg-so-modal-fields > .nmtg-so-fields-title,
+.nmtg-so-modal .nmtg-so-modal-fields > .nmtg-so-customer-field,
+.nmtg-so-modal .nmtg-so-modal-fields > .nmtg-so-delivery { grid-column: 1 / -1; min-width: 0; }
+.nmtg-so-modal .nmtg-so-modal-fields > label { min-width: 0; margin: 0 !important; }
+.nmtg-so-modal .nmtg-so-modal-fields input,
+.nmtg-so-modal .nmtg-so-modal-fields .p-select,
+.nmtg-so-modal .nmtg-so-modal-fields .p-datepicker { max-width: 100%; box-sizing: border-box; }
+.nmtg-so-modal .nmtg-so-modal-fields > label > input { width: 100% !important; }
+.nmtg-so-modal .nmtg-so-foot {
+  flex: 0 0 auto;
+  margin: 0 !important;
+  padding: 13px 24px !important;
+  border-top: 1px solid #e6edf3;
+  background: #fff;
+}
+.nmtg-so-modal > .nmtg-so-error { flex: 0 0 auto; margin: 8px 24px !important; }
+
+@media (max-width: 900px) {
+  .nmtg-so-modal .nmtg-so-modal-main { grid-template-columns: minmax(0, 1fr) !important; }
+  .nmtg-so-modal .nmtg-so-option-list { max-height: 190px !important; }
+  .nmtg-so-wo-options { max-height: 220px; }
+}
+@media (max-width: 570px) {
+  .nmtg-so-overlay { padding: 8px !important; }
+  .nmtg-so-overlay .nmtg-so-modal {
+    width: calc(100vw - 16px) !important;
+    max-height: calc(100dvh - 16px) !important;
+    border-radius: 10px !important;
+  }
+  .nmtg-so-modal .nmtg-so-modal-head { padding: 12px 14px !important; }
+  .nmtg-so-modal > p:not(.nmtg-so-error) { padding-inline: 14px !important; }
+  .nmtg-so-modal .nmtg-so-modal-main { padding: 12px 14px 16px !important; gap: 12px !important; }
+  .nmtg-so-modal .nmtg-so-foot { padding: 10px 14px !important; }
+  .nmtg-so-wo-options .nmtg-so-wo-card { grid-template-columns: 18px minmax(0,1fr) 60px 65px; gap: 6px; padding: 9px !important; }
+  .nmtg-so-wo-card-id strong { font-size: 11px; }
+  .nmtg-so-modal .nmtg-so-modal-fields { grid-template-columns: minmax(0, 1fr); }
+}
