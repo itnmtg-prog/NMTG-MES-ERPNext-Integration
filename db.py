@@ -33,7 +33,7 @@ DB_CONFIG = {
     "user": os.environ.get("DB_USER", "root"),
     "password": os.environ["DB_PASSWORD"],
     "connection_timeout": 10,
-    "auth_plugin": "mysql_native_password",
+    "auth_plugin": os.environ.get("DB_AUTH_PLUGIN", "mysql_native_password"),
 }
 
 # DigitalOcean's Managed MySQL requires SSL. Locally, DB_SSL_CA won't be set,
