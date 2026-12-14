@@ -1,5 +1,5 @@
 """
-Demo 2 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Flask application entry point.
+Demo 2 — Flask application entry point.
 """
 
 import os

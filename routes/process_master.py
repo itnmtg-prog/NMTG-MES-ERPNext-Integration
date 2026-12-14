@@ -1464,7 +1464,7 @@ def get_stats():
 def get_bom_tree():
     """
     Returns BOM Nos with their parent + children.
-    Grouped: BOM No ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ Parent ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ Children (with qty, uom, make_buy)
+    Grouped: BOM No → Parent → Children (with qty, uom, make_buy)
     """
     try:
         page = int(request.args.get("page", 1))
@@ -1614,10 +1614,10 @@ def get_bom_tree_nested():
     Returns BOM data in UI-friendly nested format:
 
     BOM No / Parent
-    ÃƒÂ¢Ã¢â‚¬ÂÃ…â€œÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ I / BUY ITEMS
-    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬ÂÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ A / MAKE ITEMS
-        ÃƒÂ¢Ã¢â‚¬ÂÃ…â€œÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ Process Routing
-        ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬ÂÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ Raw Material / Raw Material Options
+    ├── I / BUY ITEMS
+    └── A / MAKE ITEMS
+        ├── Process Routing
+        └── Raw Material / Raw Material Options
 
     This is a new safe API and does not disturb existing /api/bom/bom_tree.
     """
