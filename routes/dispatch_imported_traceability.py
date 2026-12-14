@@ -40,9 +40,9 @@ STOCK = {
 
 @bp.before_request
 def local_session():
-    if request.host.split(":", 1)[0] not in ("localhost", "127.0.0.1") or \
-            DB_CONFIG["host"] not in ("localhost", "127.0.0.1", "::1"):
-        abort(404)
+    # NMTG_IMPORTED_TRACEABILITY_OPEN_V1
+    # Host and local-database restrictions removed so this workflow runs on
+    # DEV, SERVER and the cloud deployment. Login is still required below.
     if not session.get("user_id"):
         return jsonify(success=False, error="Login required"), 401
 
