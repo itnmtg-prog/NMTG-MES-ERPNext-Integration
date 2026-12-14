@@ -24,6 +24,7 @@ openpyxl==3.1.5                   # .xlsx read/write (8 route modules)
 xlrd==2.0.2                       # legacy .xls uploads
 pandas==3.0.3                     # job card bulk upload parsing
 pypdf==6.16.2                     # job card PDF handling
+pdfplumber==0.11.11               # job card PDF text extraction (routes/job_cards.py)
 
 # ---- production WSGI server (server only, not installed on dev) ----
 waitress==3.0.1                   # used by deploy/production_server.py
