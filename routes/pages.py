@@ -1,7 +1,13 @@
-from flask import Blueprint, redirect, render_template, request, session, url_for
+from pathlib import Path
+
+from flask import (
+    Blueprint, abort, current_app, redirect, render_template, request,
+    send_from_directory, session, url_for,
+)
 
 from auth_utils import login_required, page_required
 from db import get_connection
+from permission_utils import is_gaurang_special_user
 
 pages_bp = Blueprint("pages", __name__)
 
@@ -301,14 +307,36 @@ def page4_vue():
 
 # ============================================================
 # TRACEABILITY VUE PILOT
-# Read-only production journey UI.
-# Original /page3 remains the operational fallback.
+# Production journey and stage advancement.
 # ============================================================
 
 @pages_bp.route("/page3-vue")
 @page_required("page3")
 def page3_vue():
+    role = (session.get("role") or "").strip().lower()
+    can_advance = role != "plant_head" and (
+        role in ("admin", "supervisor") or is_gaurang_special_user()
+    )
+    local_assets = _page3_vue_local_assets()
     return render_template(
         "page3_vue.html",
         active_page="page3",
+        can_advance=can_advance,
+        operator_workflow=role == "operator" and not can_advance,
+        local_assets=local_assets,
     )
+
+
+def _page3_vue_local_assets():
+    return current_app.config.get("JMS_PAGE3_VUE_LOCAL_BUILD") is True and (
+        request.remote_addr in ("127.0.0.1", "::1")
+    )
+
+
+@pages_bp.route("/page3-vue/local-assets/<path:filename>")
+@page_required("page3")
+def page3_vue_local_asset(filename):
+    if not _page3_vue_local_assets():
+        abort(404)
+    directory = Path(current_app.root_path) / ".local-build" / "frontend" / "traceability-vue"
+    return send_from_directory(directory, filename)

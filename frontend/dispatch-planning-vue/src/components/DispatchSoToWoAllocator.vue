@@ -216,19 +216,38 @@ async function save() {
 }
 
 onMounted(load);
+
+
+// NMTG_DP_FONT_DROPDOWN_STANDARD_V1
+// Presentation only: inherit the main table font.
+
+const nmtgAllocationFont = (() => {
+    if (typeof document === "undefined")
+        return '"IBM Plex Sans", sans-serif';
+
+    const reference =
+        document.querySelector(".so-unalloc .erp-grid td") ||
+        document.querySelector(".dispatch-main") ||
+        document.getElementById("app") ||
+        document.body;
+
+    return window.getComputedStyle(reference).fontFamily;
+})();
+
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="reverse-mask" @click.self="close">
+    <div class="reverse-mask nmtg-alloc-mask" @click.self="close">
       <aside
-        class="reverse-drawer"
+        class="reverse-drawer nmtg-alloc-drawer"
+:style="{ '--nmtg-alloc-main-font': nmtgAllocationFont }"
         role="dialog"
         aria-modal="true"
         aria-label="Assign Work Orders to Sales Order"
         @keydown.esc="close"
       >
-        <header class="reverse-head">
+        <header class="reverse-head nmtg-alloc-header">
           <div>
             <small>DISPATCH PLANNING / UNALLOCATED SOs</small>
             <h2>Assign Work Orders to Sales Order</h2>
@@ -246,13 +265,13 @@ onMounted(load);
           </button>
         </header>
 
-        <div class="reverse-content">
-          <p v-if="loading" class="reverse-message">
+        <div class="reverse-content nmtg-alloc-content">
+          <p v-if="loading" class="reverse-message nmtg-alloc-message">
             Finding eligible Work Orders...
           </p>
 
           <template v-else-if="detail">
-            <section class="reverse-so">
+            <section class="reverse-so nmtg-alloc-identity">
               <div>
                 <small>Sales Order</small>
                 <strong>{{ detail.so_no }}</strong>
@@ -265,13 +284,13 @@ onMounted(load);
               </div>
             </section>
 
-            <div class="reverse-model">
+            <div class="reverse-model nmtg-alloc-model">
               {{ detail.family_key }} /
               {{ detail.model_key }} /
               {{ detail.size_key }}
             </div>
 
-            <div class="reverse-stats">
+            <div class="reverse-stats nmtg-alloc-stats">
               <div>
                 <small>SO Required</small>
                 <strong>{{ formatQty(detail.so_due_qty) }}</strong>
@@ -286,12 +305,12 @@ onMounted(load);
               </div>
             </div>
 
-            <div class="reverse-section-title">
+            <div class="reverse-section-title nmtg-alloc-section-head">
               <strong>Matching Available Work Orders</strong>
               <small>{{ wos.length }} eligible WOs</small>
             </div>
 
-            <div v-if="wos.length" class="reverse-search">
+            <div v-if="wos.length" class="reverse-search nmtg-alloc-search-wrap">
               <i class="pi pi-search"></i>
               <input
                 v-model="woSearch"
@@ -301,23 +320,23 @@ onMounted(load);
               />
             </div>
 
-            <p v-if="!wos.length" class="reverse-empty">
+            <p v-if="!wos.length" class="reverse-empty nmtg-alloc-message">
               No eligible Work Order is currently available
               for this model and size. The SO will remain pending.
             </p>
 
             <p
               v-else-if="!matchingWos.length"
-              class="reverse-empty"
+              class="reverse-empty nmtg-alloc-message"
             >
               No matching Work Orders found.
             </p>
 
-            <div v-else class="reverse-wo-list">
+            <div v-else class="reverse-wo-list nmtg-alloc-list">
               <label
                 v-for="wo in matchingWos"
                 :key="wo.fg_item_id"
-                class="reverse-wo"
+                class="reverse-wo nmtg-alloc-entry"
                 :class="{
                   selected: selectedIds.includes(Number(wo.fg_item_id))
                 }"
@@ -329,7 +348,7 @@ onMounted(load);
                   @change="toggleWo(wo, $event.target.checked)"
                 />
 
-                <div class="reverse-wo-info">
+                <div class="reverse-wo-info nmtg-alloc-details">
                   <strong>{{ wo.work_order_no }}</strong>
                   <small>{{ wo.fg_item_code }}</small>
                   <span>
@@ -338,7 +357,7 @@ onMounted(load);
                   </span>
                 </div>
 
-                <div class="reverse-qty">
+                <div class="reverse-qty nmtg-alloc-qty">
                   <small>Assign Qty</small>
                   <input
                     type="number"
@@ -356,10 +375,10 @@ onMounted(load);
               </label>
             </div>
 
-            <section class="reverse-summary">
+            <section class="reverse-summary nmtg-alloc-summary">
               <h3>Allocation Summary</h3>
 
-              <div class="reverse-summary-line">
+              <div class="reverse-summary-line nmtg-alloc-summary-row">
                 <span>SO Remaining Before</span>
                 <strong>{{ formatQty(remainingQty) }} Nos.</strong>
               </div>
@@ -367,30 +386,30 @@ onMounted(load);
               <div
                 v-for="split in selectedBreakdown"
                 :key="split.id"
-                class="reverse-summary-line reverse-breakdown"
+                class="reverse-summary-line reverse-breakdown nmtg-alloc-summary-row"
               >
                 <span>{{ split.woNo }}</span>
                 <strong>{{ formatQty(split.qty) }} Nos.</strong>
               </div>
 
-              <div class="reverse-summary-line">
+              <div class="reverse-summary-line nmtg-alloc-summary-row">
                 <span>Total Selected WO Quantity</span>
                 <strong>{{ formatQty(selectedTotal) }} Nos.</strong>
               </div>
 
-              <div class="reverse-summary-line reverse-final">
+              <div class="reverse-summary-line reverse-final nmtg-alloc-summary-row nmtg-alloc-balance">
                 <span>SO Remaining After Save</span>
                 <strong>{{ formatQty(remainingAfter) }} Nos.</strong>
               </div>
 
-              <p v-if="overAllocated" class="reverse-warning">
+              <p v-if="overAllocated" class="reverse-warning nmtg-alloc-error">
                 The allocated quantity exceeds the SO balance.
                 Reduce the selected quantities.
               </p>
 
               <p
                 v-else-if="selectedIds.length && !validSelection"
-                class="reverse-warning"
+                class="reverse-warning nmtg-alloc-error"
               >
                 Each selected WO must have a positive whole-number
                 quantity within its available balance.
@@ -398,12 +417,12 @@ onMounted(load);
             </section>
           </template>
 
-          <p v-if="error" class="reverse-error" role="alert">
+          <p v-if="error" class="reverse-error nmtg-alloc-error" role="alert">
             {{ error }}
           </p>
         </div>
 
-        <footer class="reverse-footer">
+        <footer class="reverse-footer nmtg-alloc-footer">
           <span>
             Allocations use the Sales Order's delivery date.
           </span>
@@ -411,7 +430,7 @@ onMounted(load);
           <div>
             <button
               type="button"
-              class="reverse-cancel"
+              class="reverse-cancel nmtg-alloc-secondary"
               :disabled="saving"
               @click="close"
             >
@@ -420,7 +439,7 @@ onMounted(load);
 
             <button
               type="button"
-              class="reverse-save"
+              class="reverse-save nmtg-alloc-primary"
               :disabled="!canSave"
               @click="save"
             >

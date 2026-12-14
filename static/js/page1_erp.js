@@ -85,6 +85,7 @@
          * Detach the REAL Save button before removing
          * any old generated toolbar.
          */
+        const jobwork = document.getElementById("ppc-jobwork");
         save.remove();
 
         removePreviousGeneratedUi();
@@ -179,6 +180,7 @@
         const actions =
             $(".ppc-doc-actions", toolbar);
 
+        if (jobwork) actions.appendChild(jobwork);
         actions.appendChild(save);
 
         save.classList.add(

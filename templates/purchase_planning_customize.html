@@ -1,0 +1,111 @@
+<aside id="purchaseCustomize" class="pp-drawer" aria-labelledby="purchaseCustomizeTitle" aria-hidden="true" inert>
+    <header><h2 id="purchaseCustomizeTitle">Customize Table</h2><button type="button" data-pp-action="close" class="pp-button" aria-label="Close customization">&times;</button></header>
+    <div class="pp-drawer-body">
+        <details open>
+            <summary>Table Layout</summary>
+            <label>Default row height (px)<input data-pp="defaultHeight" type="number" min="32" max="250" placeholder="NMTG default"></label>
+            <div class="pp-actions">
+                <label><input data-pp="dragColumns" type="checkbox"> Reorder columns</label>
+                <label><input data-pp="dragRows" type="checkbox"> Reorder rows visually</label>
+            </div>
+        </details>
+        <details open>
+            <summary>Rows and Columns</summary>
+            <label>Column<select data-pp="column"></select></label>
+            <label>Width (px)<input data-pp="width" type="number" min="55" max="1600" placeholder="NMTG default"></label>
+            <div class="pp-actions">
+                <label><input data-pp="columnVisible" type="checkbox"> Show column</label>
+                <label><input data-pp="columnFrozen" type="checkbox"> Freeze column</label>
+            </div>
+            <div class="pp-actions">
+                <button type="button" data-pp-action="fitColumn">Auto-fit column</button>
+                <button type="button" data-pp-action="resetWidth">Reset column width</button>
+            </div>
+            <label>Record<select data-pp="row"></select></label>
+            <label>Row height (px)<input data-pp="rowHeight" type="number" min="32" max="250" placeholder="Default height"></label>
+            <div class="pp-actions">
+                <button type="button" data-pp-action="fitRow">Auto-fit row</button>
+                <button type="button" data-pp-action="resetRow">Reset row height</button>
+            </div>
+        </details>
+        <details open>
+            <summary>Cell Formatting</summary>
+            <label>Apply to<select data-pp="scope"><option value="cells">Selected cells</option><option value="rows">Selected record</option><option value="columns">Selected column</option><option value="table">Complete table</option></select></label>
+            <label><input data-pp="selectCells" type="checkbox"> Select cells on the table</label>
+            <small>Click a cell to select it. Hold Ctrl or Shift to add cells. Editing controls keep their usual behavior.</small>
+            <p data-pp="selectionStatus" role="status"></p>
+            <div class="pp-actions">
+                <button type="button" data-pp-action="applyFormat">Apply formatting</button>
+                <button type="button" data-pp-action="copyFormat">Copy formatting</button>
+                <button type="button" data-pp-action="pasteFormat">Paste formatting</button>
+                <button type="button" data-pp-action="resetFormat">Reset formatting</button>
+            </div>
+        </details>
+        <details>
+            <summary>Typography</summary>
+            <label>Font<select data-format="fontFamily"><option value="">Keep current</option><option>IBM Plex Sans</option><option>Arial</option><option value="system-ui">System sans-serif</option></select></label>
+            <label>Font size (px)<input data-format="fontSize" type="number" min="10" max="32" placeholder="Keep current"></label>
+            <label>Weight<select data-format="fontWeight"><option value="">Keep current</option><option value="400">Normal</option><option value="600">Semibold</option><option value="700">Bold</option></select></label>
+            <label>Style<select data-format="fontStyle"><option value="">Keep current</option><option value="normal">Normal</option><option value="italic">Italic</option></select></label>
+            <label>Underline<select data-format="textDecoration"><option value="">Keep current</option><option value="none">Off</option><option value="underline">On</option></select></label>
+        </details>
+        <details>
+            <summary>Colors and Borders</summary>
+            <label>Text color
+                <span class="pp-color">
+                    <input type="color" data-format-color="color" value="#173f6b" aria-label="Pick text color">
+                    <input data-format="color" placeholder="Keep current" aria-label="Text color in hex">
+                </span>
+            </label>
+            <label>Background color
+                <span class="pp-color">
+                    <input type="color" data-format-color="backgroundColor" value="#eef4fa" aria-label="Pick background color">
+                    <input data-format="backgroundColor" placeholder="Keep current" aria-label="Background color in hex">
+                </span>
+            </label>
+            <label>Border<select data-format="borderStyle"><option value="">Keep current</option><option value="none">None</option><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+            <label>Border color (hex)<input data-format="borderColor" placeholder="Keep current"></label>
+            <label>Border thickness (px)<input data-format="borderWidth" type="number" min="0" max="6" placeholder="Keep current"></label>
+        </details>
+        <details>
+            <summary>Text Alignment</summary>
+            <label>Horizontal<select data-format="textAlign"><option value="">Keep current</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+            <label>Vertical<select data-format="verticalAlign"><option value="">Keep current</option><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>
+            <label>Wrap text<select data-format="whiteSpace"><option value="">Keep current</option><option value="normal">On</option><option value="nowrap">Off</option></select></label>
+            <label>Cell padding (px)<input data-format="padding" type="number" min="0" max="24" placeholder="Keep current"></label>
+        </details>
+        <details>
+            <summary>Conditional Formatting</summary>
+            <label>Column<select data-pp="ruleColumn"></select></label>
+            <label>Match<select data-pp="ruleMatch"><option value="gt">Greater than</option><option value="lt">Less than</option><option value="blank">Blank</option><option value="contains">Contains text</option></select></label>
+            <label>Value<input data-pp="ruleValue" maxlength="120"></label>
+            <label>Highlight <input data-pp="ruleColor" type="color" value="#fff2a8"></label>
+            <button type="button" data-pp-action="addRule">Add rule</button>
+            <ol data-pp="ruleList"></ol>
+        </details>
+        <details>
+            <summary>Saved Layouts</summary>
+            <label>Layout<select data-pp="layout"></select></label>
+            <label>Layout name<input data-pp="layoutName" maxlength="64"></label>
+            <div class="pp-actions">
+                <button type="button" data-pp-action="saveAs">Save Layout As</button>
+                <button type="button" data-pp-action="rename">Rename Layout</button>
+                <button type="button" data-pp-action="duplicate">Duplicate Layout</button>
+                <button type="button" data-pp-action="delete">Delete Custom Layout</button>
+                <button type="button" data-pp-action="import">Import Layout</button>
+                <button type="button" data-pp-action="export">Export Layout</button>
+            </div>
+            <input type="file" accept="application/json,.json" data-pp="importFile" hidden>
+        </details>
+        <details>
+            <summary>Reset and Restore</summary>
+            <small>Reset applies to the selected layout. Saved layouts remain available.</small>
+            <div class="pp-actions">
+                <button type="button" data-pp-action="resetHeights">Reset Row Heights</button>
+                <button type="button" data-pp-action="resetAll">Reset All UI Customizations</button>
+                <button type="button" data-pp-action="default">Restore NMTG Layout</button>
+            </div>
+        </details>
+    </div>
+</aside>
+

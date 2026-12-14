@@ -1,0 +1,6 @@
+{% if request.remote_addr in ('127.0.0.1', '::1') and session.get('role') != 'plant_head' %}
+<div id="ppc-jobwork"></div>
+<link rel="stylesheet" href="{{ url_for('jobwork_challan.asset', filename='jobwork.css', v=version) }}">
+<script type="module" src="{{ url_for('jobwork_challan.asset', filename='jobwork.js', v=version) }}"></script>
+{% endif %}
+

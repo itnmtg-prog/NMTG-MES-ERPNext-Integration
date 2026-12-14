@@ -1,5 +1,9 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import {
+    computed, onMounted, onBeforeUnmount, ref, watch
+} from 'vue';
+
+import NMTGStandardTable from '../shared/NMTGStandardTable.vue';
 import DispatchSoToWoAllocator from './DispatchSoToWoAllocator.vue';
 
 // NMTG_UNALLOCATED_NATIVE_TOAST_V1
@@ -348,6 +352,10 @@ function goToPage(value) {
 }
 
 function exportCsv() {
+    const exportColumns = !compactMobile.value
+        ? (sharedTable.value?.getVisibleColumns() || visibleColumns.value)
+        : visibleColumns.value;
+
   if (!sortedRows.value.length) return;
 
   function quote(value) {
@@ -356,12 +364,12 @@ function exportCsv() {
       '"';
   }
 
-  const header = visibleColumns.value.map(
+  const header = exportColumns.map(
     col => quote(col.label)
   );
 
   const lines = sortedRows.value.map(line =>
-    visibleColumns.value.map(col =>
+    exportColumns.map(col =>
       quote(cellValue(line, col.key) === '-'
         ? ''
         : cellValue(line, col.key))
@@ -400,10 +408,207 @@ async function onWoAssignmentSaved(result) {
 }
 
 onMounted(load);
+
+
+// NMTG_UNALLOCATED_SHARED_TABLE_V1
+
+const sharedTable = ref(null);
+const unallocatedRoot = ref(null);
+
+const mobileViewport = ref(
+    window.innerWidth <= 768
+);
+
+const fullMobileTable = ref(false);
+
+const compactMobile = computed(() =>
+    mobileViewport.value && !fullMobileTable.value
+);
+
+const lockedColumns = ref(["action"]);
+
+function toggleColumnLock(key) {
+    lockedColumns.value = lockedColumns.value.includes(key)
+        ? lockedColumns.value.filter(k => k !== key)
+        : [...lockedColumns.value, key];
+}
+
+const standardColumns = computed(() =>
+    columns.map(col => ({
+        ...col,
+        visible: !hiddenColumns.value.includes(col.key),
+        sortable: col.key !== "action",
+        filterable: col.key !== "action",
+        pinLeft: lockedColumns.value.includes(col.key),
+        align: "center",
+        cellClass: col.key === "so_no"
+            ? "so-u-so"
+            : col.key === "pending_qty"
+                ? "so-u-num"
+                : ""
+    }))
+);
+
+const mobileColumns = computed(() => {
+    if (fullMobileTable.value) return null;
+
+    return [
+        ["so_no", "SO No.", 92],
+        ["model_key", "Model / Size", 105],
+        ["pending_qty", "Pending", 65],
+        ["action", "Assign WO", 90]
+    ].map(([key, label, width]) => ({
+        ...columns.find(c => c.key === key),
+        key,
+        label,
+        width,
+        visible: true,
+        hideable: false,
+        sortable: false,
+        filterable: false,
+        resizable: false,
+        align: "center"
+    }));
+});
+
+const standardSort = computed(() => ({
+    key: sortField.value,
+    direction: sortAsc.value ? "asc" : "desc"
+}));
+
+const standardActiveFilters = computed(() =>
+    Object.keys(columnFilters.value).filter(
+        key => columnFilters.value[key]?.length
+    )
+);
+
+function getEventColumn(args) {
+    for (const arg of args) {
+        if (typeof arg === "string" &&
+            columns.some(c => c.key === arg))
+            return arg;
+
+        const key = arg?.key || arg?.column?.key;
+
+        if (columns.some(c => c.key === key))
+            return key;
+    }
+
+    return null;
+}
+
+function handleStandardSort(...args) {
+    const key = getEventColumn(args);
+
+    if (key && key !== "action")
+        sortBy(key);
+}
+
+function handleStandardFilter(...args) {
+    const key = getEventColumn(args);
+
+    const event = args.find(
+        arg => arg?.currentTarget?.getBoundingClientRect
+    ) || args.find(
+        arg => arg?.event?.currentTarget
+    )?.event;
+
+    if (key && key !== "action")
+        openFilter(key, event);
+}
+
+function syncMobileViewport() {
+    mobileViewport.value = window.innerWidth <= 768;
+}
+
+function closeUnallocatedMenus(event) {
+    const root = unallocatedRoot.value;
+
+    if (!root || !(event.target instanceof Element))
+        return;
+
+    const wrap = root.querySelector(".so-u-columns-wrap");
+
+    if (wrap && !wrap.contains(event.target))
+        columnMenuOpen.value = false;
+
+    root.querySelectorAll(
+        "details.so-u-more[open], details.so-u-status-menu[open]"
+    ).forEach(menu => {
+        if (!menu.contains(event.target))
+            menu.open = false;
+    });
+}
+
+function closeUnallocatedOnEscape(event) {
+    if (event.key !== "Escape") return;
+
+    columnMenuOpen.value = false;
+    closeFilter();
+
+    unallocatedRoot.value?.querySelectorAll(
+        "details.so-u-more[open], details.so-u-status-menu[open]"
+    ).forEach(menu => {
+        menu.open = false;
+    });
+}
+
+onMounted(() => {
+    window.addEventListener("resize", syncMobileViewport);
+
+    document.addEventListener(
+        "click", closeUnallocatedMenus, true
+    );
+
+    document.addEventListener(
+        "keydown", closeUnallocatedOnEscape
+    );
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener("resize", syncMobileViewport);
+
+    document.removeEventListener(
+        "click", closeUnallocatedMenus, true
+    );
+
+    document.removeEventListener(
+        "keydown", closeUnallocatedOnEscape
+    );
+});
+
+
+
+// NMTG_DP_FONT_DROPDOWN_STANDARD_V1
+
+const nmtgStatusOptions = [
+    { value: "all", label: "All Records" },
+    { value: "ready", label: "Ready for Matching" },
+    { value: "mapping", label: "Needs Mapping" },
+    { value: "overdue", label: "Overdue" }
+];
+
+const nmtgStatusLabel = computed(() =>
+    nmtgStatusOptions.find(
+        option => option.value === status.value
+    )?.label || "All Records"
+);
+
+function selectNmtgStatus(value, event) {
+    status.value = value;
+
+    const menu = event.currentTarget.closest("details");
+
+    if (menu) {
+        menu.open = false;
+        menu.querySelector("summary")?.focus();
+    }
+}
+
 </script>
 
 <template>
-  <section class="so-unalloc">
+  <section ref="unallocatedRoot" class="so-unalloc erp-grid-scope">
     <div class="so-u-heading">
       <div>
         <h2>Unallocated Sales Orders</h2>
@@ -411,14 +616,7 @@ onMounted(load);
         <small v-if="sourceName">Source: {{ sourceName }}</small>
       </div>
 
-      <button
-        class="so-u-btn"
-        type="button"
-        :disabled="loading"
-        @click="load"
-      >
-        <i class="pi pi-refresh"></i> Refresh
-      </button>
+      
     </div>
 
     <div v-if="summary" class="so-u-stats">
@@ -463,20 +661,39 @@ onMounted(load);
         />
       </div>
 
-      <select
-        v-model="status"
-        aria-label="Filter matching status"
-        class="so-u-select"
-      >
-        <option value="all">All Records</option>
-        <option value="ready">Ready for Matching</option>
-        <option value="mapping">Needs Mapping</option>
-        <option value="overdue">Overdue</option>
-      </select>
+      
+<details class="so-u-status-menu nmtg-standard-select">
 
-      <button class="so-u-btn" type="button" @click="clearAll">
-        <i class="pi pi-filter-slash"></i> Clear
-      </button>
+    <summary aria-label="Filter matching status"
+             @click="columnMenuOpen = false; closeFilter()">
+
+        <span>{{ nmtgStatusLabel }}</span>
+        <i class="pi pi-chevron-down"></i>
+
+    </summary>
+
+    <div class="nmtg-standard-select-panel">
+
+        <button
+            v-for="option in nmtgStatusOptions"
+            :key="option.value"
+            type="button"
+            :class="{ selected: status === option.value }"
+            :aria-pressed="status === option.value"
+            @click="selectNmtgStatus(option.value, $event)">
+
+            <span>{{ option.label }}</span>
+
+            <i v-if="status === option.value"
+               class="pi pi-check"></i>
+
+        </button>
+
+    </div>
+
+</details>
+
+      
 
       <div class="so-u-columns-wrap">
         <button
@@ -490,7 +707,12 @@ onMounted(load);
 
         <div v-if="columnMenuOpen" class="so-u-columns-menu">
           <strong>Visible Columns</strong>
-          <label v-for="col in columns" :key="col.key">
+          
+<div v-for="col in columns"
+     :key="col.key"
+     class="so-u-column-setting">
+
+    <label>
             <input
               type="checkbox"
               :checked="!hiddenColumns.includes(col.key)"
@@ -502,6 +724,22 @@ onMounted(load);
             />
             {{ col.label }}
           </label>
+
+    <button
+        type="button"
+        class="so-u-lock"
+        :class="{ locked: lockedColumns.includes(col.key) }"
+        :aria-pressed="lockedColumns.includes(col.key)"
+        :title="(lockedColumns.includes(col.key)
+            ? 'Unlock ' : 'Lock ') + col.label"
+        @click.stop="toggleColumnLock(col.key)">
+
+        <i :class="lockedColumns.includes(col.key)
+            ? 'pi pi-lock'
+            : 'pi pi-lock-open'"></i>
+
+    </button>
+</div>
           <button
             type="button"
             class="so-u-btn"
@@ -510,7 +748,18 @@ onMounted(load);
         </div>
       </div>
 
-      <button
+      
+<details class="so-u-more">
+    <summary title="More actions" aria-label="More actions"
+             @click="columnMenuOpen = false; closeFilter()">
+        <i class="pi pi-ellipsis-h"></i>
+    </summary>
+
+    <div class="so-u-more-menu">
+        <button class="so-u-btn" type="button" @click="clearAll">
+        <i class="pi pi-filter-slash"></i> Clear
+      </button>
+        <button
         class="so-u-btn"
         type="button"
         :disabled="!sortedRows.length"
@@ -518,6 +767,17 @@ onMounted(load);
       >
         <i class="pi pi-download"></i> Export CSV
       </button>
+        <button
+        class="so-u-btn"
+        type="button"
+        :disabled="loading"
+        @click="load"
+      >
+        <i class="pi pi-refresh"></i> Refresh
+      </button>
+    </div>
+</details>
+
     </div>
 
     <div
@@ -588,6 +848,17 @@ onMounted(load);
     </div>
 
     <div class="dvv-table-card so-u-card">
+
+    <div v-if="mobileViewport" class="so-u-mobile-switch">
+        <span>{{ compactMobile ? 'Compact View' : 'Full Table' }}</span>
+
+        <button type="button"
+                class="so-u-btn"
+                @click="fullMobileTable = !fullMobileTable; closeFilter()">
+            <i class="pi pi-table"></i>
+            {{ compactMobile ? 'Full Table' : 'Compact View' }}
+        </button>
+    </div>
       <div class="so-u-card-title">
         <div>
           <strong>Unallocated Sales Orders</strong>
@@ -602,7 +873,93 @@ onMounted(load);
         </small>
       </div>
 
-      <div class="so-u-pager">
+      <div v-if="loading" class="so-u-message">
+        Loading Sales Orders...
+      </div>
+
+      <div v-else-if="!sortedRows.length" class="so-u-message">
+        No matching Sales Order records.
+      </div>
+
+      
+<NMTGStandardTable
+    v-else
+    ref="sharedTable"
+    class="so-u-standard"
+    :columns="standardColumns"
+    :mobile-columns="mobileColumns"
+    :rows="pageRows"
+    row-key="source_line_id"
+    :total="sortedRows.length"
+    :page="page"
+    :page-size="pageSize"
+    :sort="standardSort"
+    :active-filters="standardActiveFilters"
+    :pagination="false"
+    :client-side="false"
+    preference-key="unallocated-so-standard-v1"
+    external-toolbar
+    @sort="handleStandardSort"
+    @filter="handleStandardFilter"
+>
+    <template #cell-default="{ row: line, column: col }">
+        <template v-if="col.key === 'action'">
+                  <button
+                    v-if="line.match_status === 'Ready for Matching'"
+                    type="button"
+                    class="so-u-assign"
+                    @click="openWoAssignment(line)"
+                  >
+                    <i class="pi pi-plus-circle"></i>
+                    Assign WO
+                  </button>
+                  <span v-else class="so-u-no-match">
+                    Needs Mapping
+                  </span>
+                </template>
+
+                <template v-else-if="col.key === 'delivery_date'">
+                  {{ formatDate(line.delivery_date) }}
+                  <small
+                    v-if="line.is_overdue"
+                    class="so-u-overdue"
+                  >Overdue</small>
+                </template>
+
+                <template v-else-if="col.key === 'match_status'">
+                  <span
+                    class="so-u-status"
+                    :class="
+                      line.match_status === 'Ready for Matching'
+                        ? 'ready'
+                        : 'mapping'
+                    "
+                  >
+                    {{ line.match_status }}
+                  </span>
+                </template>
+
+                <template v-else-if="col.key === 'pending_qty'">
+                  {{ formatQty(line.pending_qty) }}
+                </template>
+
+                <template v-else-if="compactMobile && col.key === 'model_key'">
+        <div class="so-u-mobile-model">
+            <strong>{{ cellValue(line, 'model_key') }}</strong>
+            <small>{{ cellValue(line, 'size_key') }}</small>
+        </div>
+    </template>
+
+    <template v-else>
+                  <span class="so-u-ellipsis">
+                    {{ cellValue(line, col.key) }}
+                  </span>
+                </template>
+              
+    </template>
+</NMTGStandardTable>
+
+    <div class="so-u-pager">
         <span>
           Showing <strong>{{ formatQty(firstRecord) }}–{{ formatQty(lastRecord) }}</strong>
           of <strong>{{ formatQty(sortedRows.length) }}</strong>
@@ -659,135 +1016,7 @@ onMounted(load);
         </div>
       </div>
 
-      <div v-if="loading" class="so-u-message">
-        Loading Sales Orders...
-      </div>
-
-      <div v-else-if="!sortedRows.length" class="so-u-message">
-        No matching Sales Order records.
-      </div>
-
-      <div v-else class="dvv-table-scroll dispatch-v2-scroll so-u-scroll">
-        <table class="dvv-table dispatch-v2-table so-u-table">
-          <colgroup>
-            <col
-              v-for="col in visibleColumns"
-              :key="col.key"
-              :style="{ width: col.width + 'px' }"
-            />
-          </colgroup>
-
-          <thead>
-            <tr>
-              <th
-                v-for="col in visibleColumns"
-                :key="col.key"
-                scope="col"
-              >
-                <div class="so-u-th-inner">
-                  <button
-                    v-if="col.key !== 'action'"
-                    class="so-u-sort"
-                    type="button"
-                    @click="sortBy(col.key)"
-                  >
-                    {{ col.label }}
-                    <i
-                      class="pi"
-                      :class="
-                        sortField !== col.key
-                          ? 'pi-sort-alt'
-                          : sortAsc
-                            ? 'pi-sort-amount-up-alt'
-                            : 'pi-sort-amount-down'
-                      "
-                    ></i>
-                  </button>
-
-                  <span v-else class="so-u-sort">Assign WO</span>
-
-                  <button
-                    v-if="col.key !== 'action'"
-                    class="so-u-filter-button"
-                    :class="{
-                      selected: !!columnFilters[col.key]?.length
-                    }"
-                    type="button"
-                    :title="'Filter ' + col.label"
-                    :aria-label="'Filter ' + col.label"
-                    @click.stop="openFilter(col.key, $event)"
-                  >
-                    <i class="pi pi-filter"></i>
-                  </button>
-                </div>
-              </th>
-            </tr>
-          </thead>
-
-          <tbody>
-            <tr
-              v-for="line in pageRows"
-              :key="line.source_line_id"
-            >
-              <td
-                v-for="col in visibleColumns"
-                :key="col.key"
-                :title="cellValue(line, col.key)"
-                :class="{
-                  'so-u-num': col.key === 'pending_qty',
-                  'so-u-so': col.key === 'so_no'
-                }"
-              >
-                <template v-if="col.key === 'action'">
-                  <button
-                    v-if="line.match_status === 'Ready for Matching'"
-                    type="button"
-                    class="so-u-assign"
-                    @click="openWoAssignment(line)"
-                  >
-                    <i class="pi pi-plus-circle"></i>
-                    Assign WO
-                  </button>
-                  <span v-else class="so-u-no-match">
-                    Needs Mapping
-                  </span>
-                </template>
-
-                <template v-else-if="col.key === 'delivery_date'">
-                  {{ formatDate(line.delivery_date) }}
-                  <small
-                    v-if="line.is_overdue"
-                    class="so-u-overdue"
-                  >Overdue</small>
-                </template>
-
-                <template v-else-if="col.key === 'match_status'">
-                  <span
-                    class="so-u-status"
-                    :class="
-                      line.match_status === 'Ready for Matching'
-                        ? 'ready'
-                        : 'mapping'
-                    "
-                  >
-                    {{ line.match_status }}
-                  </span>
-                </template>
-
-                <template v-else-if="col.key === 'pending_qty'">
-                  {{ formatQty(line.pending_qty) }}
-                </template>
-
-                <template v-else>
-                  <span class="so-u-ellipsis">
-                    {{ cellValue(line, col.key) }}
-                  </span>
-                </template>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      
     </div>
 
     <p class="so-u-note">
@@ -1307,6 +1536,503 @@ onMounted(load);
 
 .so-u-table .so-u-assign {
   white-space: nowrap;
+}
+
+
+
+/* NMTG_UNALLOCATED_SHARED_TABLE_V1 */
+
+.so-unalloc {
+    font-family: "IBM Plex Sans", sans-serif;
+    color: var(--dvv-text);
+    min-width: 0;
+    padding: 4px 0 16px;
+}
+
+.so-u-heading {
+    margin-bottom: 8px;
+}
+
+.so-u-heading h2 {
+    font-size: 19px;
+    margin-bottom: 2px;
+}
+
+.so-u-heading p {
+    display: none;
+}
+
+.so-u-heading small,
+.so-u-note {
+    color: var(--dvv-muted);
+}
+
+/* Compact KPI cards */
+
+.so-u-stats {
+    gap: 6px;
+    margin-bottom: 9px;
+}
+
+.so-u-stats > div {
+    background: var(--dvv-surface);
+    border-color: var(--dvv-border);
+    padding: 10px 12px;
+    gap: 4px;
+}
+
+.so-u-stats span {
+    font-size: 12px;
+    color: var(--dvv-muted);
+}
+
+.so-u-stats strong {
+    font-size: 20px;
+    color: var(--dvv-text);
+    font-weight: 600;
+}
+
+/* Toolbar */
+
+.so-u-toolbar {
+    background: var(--dvv-surface);
+    border-color: var(--dvv-border);
+    padding: 8px;
+    gap: 7px;
+    margin-bottom: 9px;
+    overflow: visible !important;
+}
+
+.so-u-search {
+    flex: 1 1 240px;
+    max-width: 620px;
+    min-width: 0;
+    border-color: var(--dvv-border-strong);
+}
+
+.so-u-search input {
+    height: 38px;
+    font-size: 15.5px;
+    color: var(--dvv-text);
+}
+
+.so-u-btn,
+.so-u-select,
+.so-u-nav-btn {
+    background: var(--dvv-surface);
+    color: var(--dvv-text-2);
+    border-color: var(--dvv-border);
+    font-size: 13.5px;
+}
+
+.so-u-btn:hover:not(:disabled),
+.so-u-nav-btn:hover:not(:disabled) {
+    background: var(--dvv-surface-hover);
+}
+
+.so-u-more {
+    position: relative;
+}
+
+.so-u-more > summary {
+    display: grid;
+    place-items: center;
+    list-style: none;
+    width: 38px;
+    height: 38px;
+    border: 1px solid var(--dvv-border);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.so-u-more > summary::-webkit-details-marker {
+    display: none;
+}
+
+.so-u-more-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 5px);
+    width: 180px;
+    background: var(--dvv-surface);
+    border: 1px solid var(--dvv-border);
+    border-radius: 8px;
+    padding: 6px;
+    z-index: 1000;
+    box-shadow: 0 6px 20px rgba(0,0,0,.12);
+}
+
+.so-u-more-menu > button {
+    display: block;
+    width: 100% !important;
+    text-align: left;
+    margin-bottom: 4px;
+}
+
+/* Columns menu */
+
+.so-u-columns-menu {
+    width: 280px;
+    max-width: calc(100vw - 24px);
+    max-height: 65dvh;
+    overflow-y: auto;
+    background: var(--dvv-surface);
+    border-color: var(--dvv-border);
+    color: var(--dvv-text);
+    z-index: 1100;
+    box-sizing: border-box;
+}
+
+.so-u-column-setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.so-u-column-setting label {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+}
+
+.so-u-lock {
+    width: 30px !important;
+    min-width: 30px !important;
+    height: 30px;
+    flex: 0 0 30px;
+    border: 1px solid var(--dvv-border);
+    border-radius: 5px;
+    background: var(--dvv-surface);
+    color: var(--dvv-muted);
+}
+
+.so-u-lock.locked {
+    background: var(--dvv-blue-soft);
+    color: var(--dvv-blue-dark);
+}
+
+/* Shared table */
+
+.so-u-card {
+    background: var(--dvv-surface);
+    border-color: var(--dvv-border);
+}
+
+.so-u-card-title {
+    padding: 9px 11px;
+    border-color: var(--dvv-border);
+    flex-wrap: wrap;
+}
+
+.so-u-card-title strong {
+    color: var(--dvv-text);
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.so-u-standard :deep(.erp-grid-card) {
+    border: 0;
+    border-radius: 0;
+}
+
+.so-u-standard :deep(.erp-grid-scroll) {
+    max-height: 490px;
+}
+
+.so-u-standard :deep(.erp-grid th) {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.so-u-standard :deep(.erp-grid td) {
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+.so-u-standard :deep(td.so-u-so) {
+    text-align: center !important;
+    color: var(--dvv-blue-dark);
+    font-weight: 600;
+}
+
+.so-u-standard :deep(td.so-u-num) {
+    text-align: center !important;
+    font-weight: 600;
+}
+
+/* Pagination */
+
+.so-u-pager {
+    padding: 8px 10px;
+    min-height: 54px;
+    border-top: 1px solid var(--dvv-border);
+    color: var(--dvv-muted);
+    font-size: 13.5px;
+    background: var(--dvv-surface);
+}
+
+.so-u-page-controls {
+    gap: 6px;
+}
+
+/* Filter popup */
+
+.so-u-filter-panel {
+    width: min(340px, calc(100vw - 24px));
+    background: var(--dvv-surface);
+    border-color: var(--dvv-border);
+    color: var(--dvv-text);
+}
+
+.so-u-filter-heading strong {
+    font-size: 16px;
+}
+
+.so-u-filter-heading button {
+    width: 32px !important;
+    height: 32px;
+    color: var(--dvv-text-2);
+}
+
+.so-u-filter-search {
+    font-size: 15.5px;
+    background: var(--dvv-input-bg, var(--dvv-surface));
+    color: var(--dvv-text);
+    border-color: var(--dvv-border);
+}
+
+.so-u-filter-options label {
+    font-size: 15px;
+    min-height: 34px;
+}
+
+.so-u-filter-actions button {
+    font-size: 14px;
+    min-height: 36px;
+}
+
+.so-u-primary {
+    background: #047857;
+    border-color: #047857;
+    color: #fff;
+}
+
+.so-u-primary:hover {
+    background: #065f46 !important;
+}
+
+/* Dark mode - preserve matching status meanings */
+
+:global(html.jms-dark-theme) .so-u-assign {
+    background: var(--nmtg-dark-blue-bg, #142d40);
+    color: var(--nmtg-dark-blue-text, #93c5fd);
+    border-color: #365e80;
+}
+
+:global(html.jms-dark-theme) .so-u-status.ready {
+    background: var(--nmtg-dark-green-bg, #183326);
+    color: var(--nmtg-dark-green-text, #86efac);
+}
+
+:global(html.jms-dark-theme) .so-u-status.mapping,
+:global(html.jms-dark-theme) .so-u-no-match {
+    background: var(--nmtg-dark-orange-bg, #39291a);
+    color: var(--nmtg-dark-orange-text, #fdba74);
+}
+
+:global(html.jms-dark-theme) .so-u-overdue {
+    color: var(--nmtg-dark-red-text, #fda4af);
+}
+
+:global(html.jms-dark-theme) .so-u-error {
+    background: var(--nmtg-dark-red-bg, #402327);
+    color: var(--nmtg-dark-red-text, #fda4af);
+    border-color: #87434c;
+}
+
+/* Mobile layout */
+
+.so-u-mobile-switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 10px;
+    font-size: 13px;
+    border-bottom: 1px solid var(--dvv-border);
+}
+
+.so-u-mobile-model {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    overflow-wrap: anywhere;
+}
+
+.so-u-mobile-model small {
+    font-size: 11.5px;
+    color: var(--dvv-muted);
+}
+
+@media (max-width: 768px) {
+
+    .so-u-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .so-u-toolbar {
+        display: grid;
+        grid-template-columns:
+            minmax(0, 1fr) 42px 38px;
+        align-items: center;
+    }
+
+    .so-u-search {
+        grid-column: 1 / -1;
+        max-width: none;
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    .so-u-toolbar > .so-u-select {
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+
+    .so-u-columns-wrap > button {
+        width: 42px !important;
+        height: 38px;
+        padding: 0;
+        font-size: 0;
+    }
+
+    .so-u-columns-wrap > button i {
+        font-size: 16px;
+    }
+
+    .so-u-columns-menu,
+    .so-u-filter-panel {
+        position: fixed !important;
+        top: 50% !important;
+        left: 50% !important;
+        right: auto !important;
+        transform: translate(-50%, -50%);
+        width: min(350px, calc(100vw - 24px));
+        max-height: 80dvh;
+    }
+
+    .so-u-standard.nmtg-mobile-compact
+    :deep(.erp-grid th),
+    .so-u-standard.nmtg-mobile-compact
+    :deep(.erp-grid td) {
+        min-width: 0 !important;
+        padding: 6px 3px !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+    }
+
+    .so-u-standard.nmtg-mobile-compact
+    :deep(th[data-key="so_no"]) {
+        width: 27% !important;
+    }
+
+    .so-u-standard.nmtg-mobile-compact
+    :deep(th[data-key="model_key"]) {
+        width: 28% !important;
+    }
+
+    .so-u-standard.nmtg-mobile-compact
+    :deep(th[data-key="pending_qty"]) {
+        width: 17% !important;
+    }
+
+    .so-u-standard.nmtg-mobile-compact
+    :deep(th[data-key="action"]) {
+        width: 28% !important;
+    }
+
+    .so-u-assign {
+        width: auto !important;
+        max-width: 100%;
+        min-height: 34px;
+        padding: 5px !important;
+        white-space: normal;
+    }
+
+    .so-u-pager {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .so-u-page-controls {
+        display: grid;
+        grid-template-columns:
+            34px 34px minmax(0, 1fr) 34px 34px;
+        gap: 5px;
+    }
+
+    .so-u-page-controls > label {
+        grid-column: 1 / 4;
+    }
+
+    .so-u-page-controls > select {
+        grid-column: 4 / 6;
+        width: 100% !important;
+        min-width: 0;
+    }
+
+    .so-u-page-controls > button {
+        width: 34px !important;
+        min-width: 34px !important;
+        height: 34px !important;
+        padding: 0 !important;
+    }
+
+    .so-u-page-label {
+        padding: 0;
+        text-align: center;
+        font-size: 12px;
+    }
+}
+
+
+
+/* NMTG_UNALLOCATED_MOBILE_ALIGNMENT_V1 */
+
+@media (max-width: 768px) {
+
+    .so-u-mobile-switch {
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 8px;
+        padding: 7px 10px;
+    }
+
+    .so-u-mobile-switch > span {
+        flex: 0 0 auto;
+        white-space: nowrap !important;
+        font-size: 13px;
+    }
+
+    .so-u-mobile-switch > button.so-u-btn {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 0 !important;
+        min-height: 34px;
+        padding: 5px 10px !important;
+        white-space: nowrap !important;
+        gap: 6px;
+        font-size: 12px;
+    }
+
+    .so-u-mobile-switch > button > i {
+        flex-shrink: 0;
+    }
 }
 
 </style>

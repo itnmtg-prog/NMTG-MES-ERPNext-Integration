@@ -3,21 +3,21 @@
 Only explicit upload and assignment requests write to the DEV database. No
 Job Card, WO, or existing SO rows are updated by this module.
 """
+import csv
 import io
+import json
+from hashlib import sha256
 import re
-import zipfile
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from xml.etree import ElementTree as ET
 
 from flask import Blueprint, jsonify, request, session, current_app
 from db import get_connection
 
 bp = Blueprint('dispatch_so_source_lookup', __name__)
 MAX_XLSX_BYTES = 12 * 1024 * 1024
-MAX_UNZIPPED_BYTES = 80 * 1024 * 1024
 MAX_ROWS = 10000
-NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+HISTORICAL_BATCH_PREFIX = "[Historical] "
 
 
 def _authorize():
@@ -55,112 +55,159 @@ def _product(description, size):
     return _norm(family), _norm(model), _norm(st)
 
 
-def _col_index(address):
-    match = re.match(r'[A-Z]+', address)
-    if not match:
-        return -1
-    result = 0
-    for ch in match.group():
-        result = result * 26 + ord(ch) - 64
-    return result - 1
-
-
-def _read_excel(blob):
+# NMTG_SO_CSV_SOURCE_V1
+def _read_sales_csv(blob, *, source_records=False):
+    """Read the actual 32-column Sales Order Due CSV report."""
     from routes.dispatch_so_two_file_import import _excel_date
+    from routes.dispatch_so_source_fields import sales_line
+
     try:
-        archive = zipfile.ZipFile(io.BytesIO(blob))
-    except zipfile.BadZipFile as exc:
-        raise ValueError('Invalid Excel workbook') from exc
-    with archive:
-        info = archive.infolist()
-        if len(info) > 500 or sum(f.file_size for f in info) > MAX_UNZIPPED_BYTES:
-            raise ValueError('Excel workbook is too large to process')
-        shared = []
-        if 'xl/sharedStrings.xml' in archive.namelist():
-            root = ET.fromstring(archive.read('xl/sharedStrings.xml'))
-            shared = [''.join((t.text or '') for t in si.iter(NS + 't'))
-                      for si in root.iter(NS + 'si')]
-        sheets = sorted(
-            (n for n in archive.namelist() if re.fullmatch(r'xl/worksheets/sheet\d+\.xml', n)),
-            key=lambda n: int(re.search(r'sheet(\d+)', n).group(1)))
-        if not sheets:
-            raise ValueError('Excel workbook has no worksheet')
-        result = []
-        saw_header = False
-        for sheet_path in sheets:
-            root = ET.fromstring(archive.read(sheet_path))
-            headings = None
-            for row in root.iter(NS + 'row'):
-                cells = {}
-                for cell in row.findall(NS + 'c'):
-                    idx = _col_index(cell.get('r', ''))
-                    if idx < 0 or idx > 40:
-                        continue
-                    typ = cell.get('t', '')
-                    if typ == 'inlineStr':
-                        value = ''.join(t.text or '' for t in cell.iter(NS + 't'))
-                    else:
-                        val = cell.find(NS + 'v')
-                        value = val.text if val is not None and val.text else ''
-                        if typ == 's':
-                            try:
-                                value = shared[int(value)]
-                            except (ValueError, IndexError):
-                                value = ''
-                    cells[idx] = value.strip() if isinstance(value, str) else str(value)
-                if not cells:
-                    continue
-                if headings is None:
-                    labels = [re.sub(r'[^a-z0-9]', '', cells.get(i, '').lower()) for i in range(40)]
-                    for key in ('sono', 'customername', 'dueqty', 'rate', 'deliverydate'):
-                        if key not in labels:
-                            break
-                    else:
-                        descriptions = [i for i, val in enumerate(labels) if val == 'itemdescription']
-                        if len(descriptions) >= 2:
-                            headings = {key: labels.index(key) for key in ('sono', 'customername', 'dueqty', 'rate', 'deliverydate')}
-                            headings['model_description'] = descriptions[0]
-                            headings['size_description'] = descriptions[1]
-                            saw_header = True
-                    continue
-                if len(result) >= MAX_ROWS:
-                    raise ValueError('Excel file exceeds 10,000 SO lines')
-                get = lambda key: str(cells.get(headings[key], '') or '').strip()
-                so = get('sono')
-                if not so:
-                    continue
-                customer = get('customername')
-                model_desc = get('model_description')
-                size_desc = get('size_description')
-                family, model, size = _product(model_desc, size_desc)
-                try:
-                    qty_value = Decimal(get('dueqty').replace(',', ''))
-                    qty = int(qty_value) if qty_value.is_finite() and qty_value == int(qty_value) and qty_value > 0 else 0
-                    if qty > 2147483647:
-                        qty = 0
-                except (InvalidOperation, ValueError, TypeError):
-                    qty = 0
-                try:
-                    rate = Decimal(get('rate').replace(',', ''))
-                    if not rate.is_finite() or not Decimal('0') <= rate <= Decimal('99999999999999.9999'):
-                        rate = None
-                except (InvalidOperation, ValueError):
-                    rate = None
-                dd = _excel_date(get('deliverydate'))
-                result.append((int(row.get('r') or 0), so[:64], customer[:255], qty,
-                               dd or None, rate, family, model, size,
-                               model_desc[:600], size_desc[:600]))
-            if saw_header:
-                break
-        if not saw_header:
-            raise ValueError('Expected two Item Description columns (J and L) plus SO, Customer, Due Qty, Rate and Delivery Date')
-        if not result:
-            raise ValueError('No Sales Order lines found')
-        return result
+        text = blob.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("CSV must use UTF-8 encoding") from exc
+
+    def label(value):
+        return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+
+    def positive_qty(value):
+        try:
+            q = Decimal(str(value).replace(",", "").strip())
+            if q.is_finite() and q > 0 and q == q.to_integral_value():
+                return int(q) if q <= 2147483647 else 0
+        except (InvalidOperation, ValueError):
+            pass
+        return 0
+
+    def valid_rate(value):
+        try:
+            rate = Decimal(str(value).replace(",", "").strip())
+            if rate.is_finite() and Decimal(0) <= rate <= Decimal("99999999999999.9999"):
+                return rate
+        except (InvalidOperation, ValueError):
+            pass
+        return None
+
+    records = []
+    reader = csv.reader(io.StringIO(text, newline=""))
+
+    for row_number, row in enumerate(reader, 1):
+        if not row or not any(str(v).strip() for v in row):
+            continue
+
+        if (
+            len(row) != 32
+            or label(row[1]) != "salesorderdue"
+            or label(row[2]) != "sodate"
+            or label(row[3]) != "sono"
+            or label(row[7]) != "dueqty"
+            or label(row[8]) != "rate"
+            or label(row[11]) != "deliverydate"
+        ):
+            raise ValueError(
+                f"Unexpected Sales Order CSV format at record {row_number}"
+            )
+
+        so = row[12].strip()
+        if not so:
+            raise ValueError(
+                f"Missing SO Number at CSV record {row_number}"
+            )
+
+        customer = row[14].strip()
+        qty = positive_qty(row[15])
+        rate = valid_rate(row[16])
+        delivery_date = _excel_date(row[18].strip())
+
+        description = row[21].strip()
+        item_code = row[23].strip()
+        size_description = row[24].strip()
+
+        if source_records:
+            records.append(sales_line({
+                'so': row[12], 'customer': row[14], 'due_qty': row[15], 'rate': row[16],
+                'so_date': row[19], 'delivery_date': row[18], 'unclassified_amount': row[17],
+                'description': row[21], 'item_code': row[23],
+                'size_description': row[24],
+            }, row_number))
+            if len(records) > MAX_ROWS:
+                raise ValueError("CSV exceeds 10,000 SO lines")
+            continue
+
+        family, model, size = _product(
+            description, size_description
+        )
+
+        records.append((
+            row_number,
+            so[:64],
+            customer[:255],
+            qty,
+            delivery_date or None,
+            rate,
+            family,
+            model,
+            size,
+            description[:600],
+            size_description[:600],
+            item_code[:100]
+        ))
+
+        if len(records) > MAX_ROWS:
+            raise ValueError("CSV exceeds 10,000 SO lines")
+
+    if not records:
+        raise ValueError("No Sales Order records found in CSV")
+
+    return records
+
+
+
+# NMTG_SO_DATE_FROM_WO_CSV_V1
+def _so_dates_from_wo_csv(raw):
+    """Verified SO Number + FG Item Code dates from WO SO report."""
+    from collections import defaultdict
+    from routes.dispatch_so_two_file_import import (
+        _excel_date, _wo_key
+    )
+    from routes.dispatch_import_fields import read_rows
+
+    dates = defaultdict(set)
+    valid_rows = 0
+    parsed, _report = read_rows(raw, "wo")
+
+    for row in parsed:
+        if not _wo_key(row.get("wo", "")):
+            continue
+
+        valid_rows += 1
+        so = str(row.get("so", "")).strip().upper()
+        code = str(row.get("parent", "")).strip().upper()
+        so_date = str(row.get("so_date", "")).strip()
+
+        if not so or not code or not so_date:
+            continue
+
+        stamp = _excel_date(so_date)
+
+        if stamp:
+            dates[(so, code)].add(stamp)
+
+    if not valid_rows:
+        raise ValueError("No valid Work Orders in WO SO CSV")
+
+    return dates
+
+
+def _matches_source_item(line, fg_code, product):
+    source_code = str(line.get('item_code') or '').strip().upper()
+    if source_code:
+        return source_code == str(fg_code or '').strip().upper()
+    return all(product) and product == (line['family_key'], line['model_key'], line['size_key'])
+
 
 
 def _latest_batch(cur):
-    cur.execute('SELECT id, original_name, uploaded_at FROM dispatch_so_source_batches ORDER BY id DESC LIMIT 1')
+    cur.execute('SELECT id, original_name, uploaded_at FROM dispatch_so_source_batches WHERE LEFT(original_name, 13) <> %s ORDER BY id DESC LIMIT 1', (HISTORICAL_BATCH_PREFIX,))
     return cur.fetchone()
 
 
@@ -172,12 +219,8 @@ def _identity(cur, item_id):
         raise ValueError('FG item has no parent code')
     cur.execute('SELECT item_description, size FROM items WHERE item_code=%s LIMIT 1', (fg_code,))
     product = cur.fetchone()
-    if not product:
-        raise ValueError('FG item code not found in items master')
-    family, model, size = _product(product.get('item_description'), product.get('size'))
-    if not all((family, model, size)):
-        raise ValueError('FG model or size is missing/ambiguous in the items master')
-    return group, fg_code, family, model, size
+    product = product or {}
+    return group, fg_code, *_product(product.get('item_description'), product.get('size'))
 
 
 
@@ -198,7 +241,7 @@ def _carry_forward_so_allocations(cur, new_batch_id):
     cur.execute("""
         SELECT id, source_row, so_no, family_key,
                model_key, size_key, delivery_date,
-               due_qty, unit_rate
+               due_qty, unit_rate, item_code, customer_name
         FROM dispatch_so_source_lines
         WHERE batch_id=%s
         ORDER BY id
@@ -219,13 +262,16 @@ def _carry_forward_so_allocations(cur, new_batch_id):
             l.size_key,
             l.delivery_date,
             l.due_qty,
-            l.unit_rate,
+            l.unit_rate, l.item_code, l.customer_name, jc.parent_code,
             a.id AS allocation_id,
             a.fg_item_id,
             a.qty
         FROM dispatch_wo_so_allocations a
+        LEFT JOIN dispatch_so_source_allocations link ON link.allocation_id=a.id
         JOIN dispatch_so_source_lines l
-          ON l.id=a.source_line_id
+          ON l.id=COALESCE(link.source_line_id,a.source_line_id)
+        JOIN job_card_items ji ON ji.id=a.fg_item_id
+        JOIN job_cards jc ON jc.job_card_no=ji.job_card_no
         WHERE l.batch_id<>%s
         ORDER BY a.id
         FOR UPDATE
@@ -252,10 +298,16 @@ def _carry_forward_so_allocations(cur, new_batch_id):
     used_targets = set()
 
     for key, old_lines in old_groups.items():
-        candidates = new_groups.get(key, [])
-
         for old_id, old in old_lines.items():
             old_line = old['line']
+            parents = {str(row['parent_code'] or '').strip().upper() for row in old['allocations']}
+            old_code = str(old_line['item_code'] or '').strip().upper()
+            candidates = [
+                row for row in new_groups.get(key, [])
+                if str(row['customer_name']).strip().casefold() == str(old_line['customer_name']).strip().casefold()
+                and (str(row['item_code'] or '').strip().upper() == old_code if old_code
+                     else not row['item_code'] or parents == {str(row['item_code']).strip().upper()})
+            ]
             target = None
 
             if len(old_lines) == 1 and len(candidates) == 1:
@@ -293,8 +345,10 @@ def _carry_forward_so_allocations(cur, new_batch_id):
             )
 
             valid = (
-                all(key)
+                key[0] and key[-1]
+                and (all(key[1:-1]) or old_code)
                 and target is not None
+                and target['unit_rate'] is not None and target['unit_rate'] == old_line['unit_rate']
                 and int(target['id']) not in used_targets
                 and total <= int(target['due_qty'] or 0)
             )
@@ -311,7 +365,7 @@ def _carry_forward_so_allocations(cur, new_batch_id):
                 cur.execute("""
                     UPDATE dispatch_wo_so_allocations
                     SET source_line_id=%s
-                    WHERE id=%s AND source_line_id=%s
+                    WHERE id=%s AND (source_line_id=%s OR source_line_id IS NULL)
                 """, (new_id, allocation_id, old_id))
 
                 if cur.rowcount != 1:
@@ -339,63 +393,312 @@ def _carry_forward_so_allocations(cur, new_batch_id):
     return carried, carried_qty, review
 
 
-@bp.post('/api/dispatch-planning/so-source/upload')
-def upload():
-    denied = _authorize()
+# NMTG_SO_IMPORT_SALES_KPI_V2
+def _sales_source_upload_permission():
+    if not session.get('user_id'):
+        return jsonify(success=False, error='Login required'), 401
+    if str(session.get('role') or '').strip().lower() not in ('admin', 'sales'):
+        return jsonify(success=False, error='Admin or Sales role required'), 403
+    return None
+
+
+def _store_wo_source(cur, name, digest, rows, actor):
+    from routes.dispatch_so_source_fields import decimal_value
+
+    cur.execute('SELECT id FROM dispatch_wo_so_source_batches WHERE source_sha256=%s ORDER BY id LIMIT 1', (digest,))
+    existing = cur.fetchone()
+    if existing:
+        return existing['id']
+    cur.execute('''
+        INSERT INTO dispatch_wo_so_source_batches (original_name,source_sha256,total_rows,uploaded_by)
+        VALUES (%s,%s,%s,%s)
+    ''', (name, digest, len(rows), actor))
+    batch = cur.lastrowid
+
+    def stored_qty(value):
+        number = decimal_value(value, allow_negative=True)
+        if number is not None and abs(number) < 10**15 and number.quantize(Decimal('.001')) == number:
+            return number
+        return None
+
+    cur.executemany('''
+        INSERT INTO dispatch_wo_so_source_lines
+        (batch_id,source_row,work_order_no,so_no,so_date,item_code,item_description,
+         so_qty,pending_so_qty,wo_date,wo_qty,pending_wo_qty,source_values)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+    ''', [
+        (batch,r['line'],r['wo'][:64],r['so'][:64] or None,r['so_date'] or None,
+         r['parent'][:100] or None,r['description'][:600] or None,stored_qty(r['so_qty']),
+         stored_qty(r['pending_so_qty']),r['wo_date'] or None,stored_qty(r['wo_qty']),
+         stored_qty(r['pending_wo_qty']),json.dumps(r, ensure_ascii=False))
+        for r in rows
+    ])
+
+    # NMTG_JC_SO_STAMP_V1
+    # Stamp job_cards from this batch when the WO resolves to a single
+    # whole-number SO quantity and the SO number does not disagree.
+    cur.execute("""
+        UPDATE job_cards jc
+        JOIN (
+            SELECT TRIM(work_order_no) COLLATE utf8mb4_0900_ai_ci AS k,
+                   COUNT(DISTINCT so_qty)       AS qty_variants,
+                   MAX(so_qty)                  AS so_qty,
+                   MAX(NULLIF(TRIM(so_no), '')) AS so_no,
+                   MAX(so_date)                 AS so_date
+            FROM dispatch_wo_so_source_lines
+            WHERE batch_id = %s
+              AND so_qty IS NOT NULL
+              AND NULLIF(TRIM(work_order_no), '') IS NOT NULL
+            GROUP BY 1
+        ) w ON w.k = TRIM(jc.work_order_no) COLLATE utf8mb4_0900_ai_ci
+        SET jc.so_report_qty        = w.so_qty,
+            jc.so_date              = COALESCE(jc.so_date, w.so_date),
+            jc.so_date_csv_verified = 1
+        WHERE w.qty_variants = 1
+          AND w.so_qty = ROUND(w.so_qty)
+          AND NOT (NULLIF(TRIM(jc.so_no), '') IS NOT NULL
+                   AND w.so_no <> TRIM(jc.so_no) COLLATE utf8mb4_0900_ai_ci)
+    """, (batch,))
+    return batch
+
+
+
+@bp.post('/api/dispatch-planning/so-source/upload-wo')
+def upload_wo_evidence():
+    """Persist an explicitly selected WO report without replacing a Sales batch."""
+    from routes.dispatch_so_two_file_import import _wo_report_records
+    denied = _sales_source_upload_permission()
     if denied:
         return denied
-    part = request.files.get('file')
-    if not part or not str(part.filename or '').lower().endswith('.xlsx'):
-        return jsonify(success=False, error='Select a Sales Order Due with rate.xlsx file'), 400
-    content = part.stream.read(MAX_XLSX_BYTES + 1)
-    if not content or len(content) > MAX_XLSX_BYTES:
-        return jsonify(success=False, error='Excel upload must be under 12 MB'), 400
+    report = request.files.get('wo_file')
+    if not report or not report.filename.lower().endswith('.csv'):
+        return jsonify(success=False, error='Select a WO SO CSV'), 400
+    raw = report.stream.read(MAX_XLSX_BYTES + 1)
+    if not raw or len(raw) > MAX_XLSX_BYTES:
+        return jsonify(success=False, error='WO SO CSV is empty or exceeds 12 MB'), 400
     try:
-        rows = _read_excel(content)
+        rows = _wo_report_records(raw)
+        if not rows:
+            raise ValueError('WO SO CSV has no valid records')
     except ValueError as exc:
         return jsonify(success=False, error=str(exc)), 400
+
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
+    locked = False
     try:
-        actor = str(session.get('full_name') or session.get('username') or session.get('user_id'))[:255]
-        cur.execute('INSERT INTO dispatch_so_source_batches (original_name, uploaded_by) VALUES (%s,%s)',
-                    (str(part.filename)[:255], actor))
-        batch_id = cur.lastrowid
-        cur.executemany('''INSERT INTO dispatch_so_source_lines
-            (batch_id, source_row, so_no, customer_name, due_qty, delivery_date, unit_rate,
-             family_key, model_key, size_key, model_description, size_description)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
-            [(batch_id,) + row for row in rows])
-        carried_count, carried_qty, review_count = (
-            _carry_forward_so_allocations(cur, batch_id)
-        )
-
-        current_app.logger.info(
-            'SO upload: carried %s allocations, %s Nos.; '
-            '%s require review',
-            carried_count,
-            carried_qty,
-            review_count
-        )
-
+        cur.execute("SELECT GET_LOCK('jms:dispatch-so-source-upload', 10) AS acquired")
+        locked = (cur.fetchone() or {}).get('acquired') == 1
+        if not locked:
+            return jsonify(success=False, error='Another SO source upload is active. Retry shortly.'), 409
+        actor = str(session.get('full_name') or session.get('username') or session['user_id'])[:255]
+        batch_id = _store_wo_source(cur, report.filename[:255], sha256(raw).hexdigest(), rows, actor)
         conn.commit()
-        usable = sum(1 for r in rows if r[3] > 0 and r[4] and r[5] is not None and all(r[6:9]))
-        return jsonify(success=True, batch_id=batch_id, count=len(rows), matchable=usable,
-                        carried_allocations=carried_count,
-                        carried_qty=carried_qty,
-                        review_allocations=review_count,
-                       message='SO Excel saved for Advance Plan matching; no WO/SO allocation created')
+        return jsonify(success=True, wo_batch_id=batch_id, count=len(rows))
     except Exception:
         conn.rollback()
-        current_app.logger.exception('SO source upload failed')
-        return jsonify(success=False, error='Unable to store SO Excel; no changes committed'), 500
+        current_app.logger.exception('WO SO source-only upload failed')
+        return jsonify(success=False, error='Unable to save WO SO source evidence'), 500
     finally:
+        # The connection is dedicated to this request; closing releases its upload lock.
         cur.close()
         conn.close()
 
 
+def _repair_historical_csv(cur, batch, prepared):
+    """Repair provenance only after authorized resubmission of the exact saved CSV."""
+    batch_id = batch['id']
+    cur.execute("""
+        SELECT id, source_row, so_no, item_code, customer_name, due_qty, unit_rate
+        FROM dispatch_so_source_lines WHERE batch_id=%s ORDER BY source_row FOR UPDATE
+    """, (batch_id,))
+    saved = cur.fetchall()
+    if len(saved) != len(prepared):
+        return False
+    for line, row in zip(saved, prepared):
+        identity = tuple(line[k] for k in ('source_row','so_no','item_code','customer_name','due_qty','unit_rate'))
+        if identity != (row[0], row[1], row[12], row[3], row[4], row[6]):
+            return False
+    cur.execute("""
+        SELECT 1
+        FROM dispatch_so_source_lines l
+        LEFT JOIN dispatch_so_source_allocations s ON s.source_line_id=l.id
+        LEFT JOIN dispatch_wo_so_allocations a ON a.source_line_id=l.id
+        WHERE l.batch_id=%s AND (s.allocation_id IS NOT NULL OR a.id IS NOT NULL)
+        LIMIT 1 FOR UPDATE
+    """, (batch_id,))
+    if cur.fetchone():
+        return False
+    cur.executemany("""
+        UPDATE dispatch_so_source_lines SET so_date=%s, delivery_date=%s, source_values=%s WHERE id=%s
+    """, [(row[2], row[5], row[13], line['id']) for row, line in zip(prepared, saved)])
+    cur.execute("UPDATE dispatch_so_source_batches SET original_name=%s WHERE id=%s",
+                ((HISTORICAL_BATCH_PREFIX + batch['original_name'])[:255], batch_id))
+    return True
+
+
+@bp.post('/api/dispatch-planning/so-source/upload')
+def upload():
+    from collections import defaultdict
+    from routes.dispatch_so_two_file_import import _wo_report_records, _xlsx_rows
+    from routes.dispatch_so_source_fields import decimal_value, operational_rate
+
+    denied = _sales_source_upload_permission()
+    if denied:
+        return denied
+    part = request.files.get('file')
+    if not part or not part.filename or not part.filename.lower().endswith(('.csv', '.xlsx')):
+        return jsonify(success=False, error='Select Sales Order Due with rate.csv or .xlsx'), 400
+    content = part.stream.read(MAX_XLSX_BYTES + 1)
+    if not content or len(content) > MAX_XLSX_BYTES:
+        return jsonify(success=False, error='Sales file is empty or exceeds 12 MB'), 400
+
+    mode = request.form.get('batch_mode', 'active')
+    repair = request.form.get('repair_legacy_csv') == '1'
+    if mode not in ('active', 'historical') or part.filename.casefold().startswith(HISTORICAL_BATCH_PREFIX.casefold()):
+        return jsonify(success=False, error='Invalid Sales batch mode or filename'), 400
+    if repair and (mode != 'historical' or not _admin() or not part.filename.lower().endswith('.csv')):
+        return jsonify(success=False, error='Admin and an explicit historical CSV repair are required'), 403
+
+    wo_part = request.files.get('wo_file')
+    if repair and wo_part:
+        return jsonify(success=False, error='Upload only the exact Sales CSV for a repair'), 400
+    wo_raw = None
+    wo_rows = []
+    dates = defaultdict(set)
+    sales_dates = defaultdict(set)
+    wo_dates_by_so = defaultdict(set)
+    wo_rows_by_so = defaultdict(list)
+    wo_source_rows = defaultdict(list)
+    try:
+        rows = (_read_sales_csv(content, source_records=True) if part.filename.lower().endswith('.csv')
+                else _xlsx_rows(content, max_rows=MAX_ROWS))
+        for row in rows:
+            if row.get('so_date'):
+                sales_dates[row['so'].strip().upper()].add(row['so_date'])
+        if wo_part and wo_part.filename:
+            if not wo_part.filename.lower().endswith('.csv'):
+                raise ValueError('WO SO report must be CSV')
+            wo_raw = wo_part.stream.read(MAX_XLSX_BYTES + 1)
+            if not wo_raw or len(wo_raw) > MAX_XLSX_BYTES:
+                raise ValueError('WO SO CSV is empty or exceeds 12 MB')
+            wo_rows = _wo_report_records(wo_raw)
+            for row in wo_rows:
+                if row['so'] and row['parent'] and row['so_date']:
+                    key = (row['so'].upper(), row['parent'].upper())
+                    dates[key].add(row['so_date'])
+                    wo_source_rows[key].append(row['line'])
+                    wo_dates_by_so[key[0]].add(row['so_date'])
+                    wo_rows_by_so[key[0]].append(row['line'])
+    except ValueError as exc:
+        return jsonify(success=False, error=str(exc)), 400
+
+    prepared = []
+    matched_dates = 0
+    date_conflicts = 0
+    for row in rows:
+        source_key = (row['so'].upper(), row['item_code'].upper())
+        exact_dates = dates[source_key]
+        from_report = wo_dates_by_so[source_key[0]]
+        corroboration_rows = wo_source_rows[source_key] if exact_dates == from_report else wo_rows_by_so[source_key[0]]
+        candidates = from_report | sales_dates[source_key[0]]
+        verified_date = next(iter(candidates)) if len(candidates) == 1 else None
+        if len(candidates) > 1:
+            date_conflicts += 1
+            row['ambiguous_fields'] = sorted(set(row['ambiguous_fields']) | {'so_date'})
+        if verified_date:
+            matched_dates += 1
+        row['so_date_source'] = (
+            'Sales file and WO report' if verified_date and row['so_date'] and from_report
+            else 'Sales file' if verified_date and row['so_date']
+            else 'WO report' if verified_date else None
+        )
+        if from_report:
+            row['wo_source'] = {
+                'filename': wo_part.filename,
+                'rows': corroboration_rows,
+                'so_dates': sorted(from_report),
+            }
+        quantity = decimal_value(row['due_qty'])
+        due = int(quantity) if quantity is not None and 0 < quantity <= 2147483647 and quantity == quantity.to_integral_value() else 0
+        rate = operational_rate(row['rate'])
+        family, model, size = _product(row['description'], row['size_description'] or row['description'])
+        prepared.append((
+            row['source_row'],row['so'][:64],verified_date,row['customer'][:255],due,
+            row['delivery_date'] or None,rate,family,model,size,row['description'][:600],
+            row['size_description'][:600],row['item_code'][:100],json.dumps(row, ensure_ascii=False),
+        ))
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    locked = False
+    try:
+        cur.execute("SELECT GET_LOCK('jms:dispatch-so-source-upload', 10) AS acquired")
+        locked = (cur.fetchone() or {}).get('acquired') == 1
+        if not locked:
+            return jsonify(success=False, error='Another Sales upload is active. Retry shortly.'), 409
+        actor = str(session.get('full_name') or session.get('username') or session['user_id'])[:255]
+        wo_batch = _store_wo_source(cur, wo_part.filename[:255], sha256(wo_raw).hexdigest(), wo_rows, actor) if wo_raw else None
+        digest = sha256(content).hexdigest()
+        cur.execute('SELECT id, original_name FROM dispatch_so_source_batches WHERE source_sha256=%s', (digest,))
+        existing = cur.fetchone()
+        if repair and not existing:
+            return jsonify(success=False, error='Repair requires an exact saved CSV SHA-256 match'), 409
+        if existing:
+            historical = existing['original_name'].startswith(HISTORICAL_BATCH_PREFIX)
+            if repair and not historical:
+                repaired = _repair_historical_csv(cur, existing, prepared)
+                if not repaired:
+                    return jsonify(success=False, error='Saved CSV identity differs or has allocation references; repair blocked'), 409
+                historical = True
+            if historical != (mode == 'historical'):
+                return jsonify(success=False, error='This exact file is already saved in a different batch mode'), 409
+            cur.execute('SELECT COUNT(*) AS count FROM dispatch_so_source_lines WHERE batch_id=%s', (existing['id'],))
+            count = cur.fetchone()['count']
+            conn.commit()
+            return jsonify(success=True, batch_id=existing['id'], wo_batch_id=wo_batch,
+                           count=count, duplicate=True, matchable=0, batch_mode=mode,
+                           so_dates_matched=matched_dates, so_date_conflicts=date_conflicts,
+                           reported_amounts=sum(bool(row.get('original_amount') or row.get('unclassified_amount')) for row in rows),
+                           message='Sales source already saved.')
+        stored_name = (HISTORICAL_BATCH_PREFIX if mode == 'historical' else '') + part.filename
+        cur.execute('''
+            INSERT INTO dispatch_so_source_batches (original_name,uploaded_by,source_sha256)
+            VALUES (%s,%s,%s)
+        ''', (stored_name[:255],actor,digest))
+        batch_id = cur.lastrowid
+        cur.executemany('''INSERT INTO dispatch_so_source_lines
+            (batch_id,source_row,so_no,so_date,customer_name,due_qty,delivery_date,unit_rate,
+             family_key,model_key,size_key,model_description,size_description,item_code,source_values)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        ''', [(batch_id,) + row for row in prepared])
+        carried_count, carried_qty, review_count = (
+            _carry_forward_so_allocations(cur, batch_id) if mode == 'active' else (0, 0, 0)
+        )
+        conn.commit()
+        usable = sum(1 for r in prepared if r[4] and r[5] and r[6] is not None and (r[12] or all(r[7:10])))
+        return jsonify(success=True,batch_id=batch_id,wo_batch_id=wo_batch,count=len(rows),matchable=usable if mode == 'active' else 0,batch_mode=mode,
+                       so_dates_matched=matched_dates,so_date_conflicts=date_conflicts,
+                       reported_amounts=sum(bool(row.get('original_amount') or row.get('unclassified_amount')) for row in rows),
+                       carried_allocations=carried_count,carried_qty=carried_qty,review_allocations=review_count,
+                       message='Sales source saved. No WO/SO allocation created.')
+    except Exception:
+        conn.rollback()
+        current_app.logger.exception('SO source upload failed')
+        return jsonify(success=False, error='Unable to store Sales source; no changes committed'), 500
+    finally:
+        try:
+            if locked:
+                cur.execute("SELECT RELEASE_LOCK('jms:dispatch-so-source-upload')")
+                cur.fetchone()
+        finally:
+            cur.close()
+            conn.close()
+
+
 # NMTG_UNALLOCATED_SO_TAB_API_V1
 @bp.get('/api/dispatch-planning/so-source/unallocated')
+# NMTG_UNALLOCATED_COLLATION_FIX_V1
 def unallocated_so_lines():
     """Read-only remaining SO quantities not yet assigned to WOs."""
     # NMTG_SO_LINE_REMAINING_QTY_V1
@@ -425,6 +728,23 @@ def unallocated_so_lines():
             )
 
         cur.execute("""
+            WITH reservation_refs AS (
+                SELECT s.allocation_id, s.source_line_id
+                FROM dispatch_so_source_allocations s
+                UNION DISTINCT
+                SELECT a.id, a.source_line_id
+                FROM dispatch_wo_so_allocations a
+                WHERE a.source_line_id IS NOT NULL
+            ), duplicate_lines AS (
+                SELECT
+                    TRIM(so_no) COLLATE utf8mb4_0900_ai_ci AS so_no,
+                    TRIM(item_code) COLLATE utf8mb4_0900_ai_ci AS item_code,
+                    delivery_date, due_qty
+                FROM dispatch_so_source_lines
+                WHERE batch_id=%s AND NULLIF(TRIM(item_code),'') IS NOT NULL
+                GROUP BY 1, 2, 3, 4
+                HAVING COUNT(*) > 1
+            )
             SELECT
                 l.id AS source_line_id,
                 l.so_no,
@@ -437,6 +757,19 @@ def unallocated_so_lines():
                 l.delivery_date,
                 l.unit_rate,
                 l.source_row,
+                dup.so_no IS NOT NULL AS duplicate_source_line,
+                EXISTS (
+                    SELECT 1
+                    FROM dispatch_fg_event_history e
+                    JOIN dispatch_planning_approvals p
+                      ON p.job_card_item_id=e.job_card_item_id AND p.is_dispatched=1
+                    WHERE e.event_type IN ('SO Completed Dispatch Import', 'Actual Dispatch')
+                      AND NULLIF(TRIM(l.item_code),'') IS NOT NULL
+                      AND TRIM(e.so_no) COLLATE utf8mb4_0900_ai_ci =
+                          TRIM(l.so_no) COLLATE utf8mb4_0900_ai_ci
+                      AND TRIM(e.parent_code) COLLATE utf8mb4_0900_ai_ci =
+                          TRIM(l.item_code) COLLATE utf8mb4_0900_ai_ci
+                ) AS dispatch_evidence,
                 CASE
                     WHEN l.delivery_date < CURDATE()
                     THEN 1 ELSE 0
@@ -446,30 +779,52 @@ def unallocated_so_lines():
                 SELECT
                     s.source_line_id,
                     SUM(d.qty) AS allocated_qty
-                FROM dispatch_so_source_allocations s
+                FROM reservation_refs s
                 JOIN dispatch_wo_so_allocations d
                   ON d.id=s.allocation_id
                 GROUP BY s.source_line_id
             ) linked
               ON linked.source_line_id=l.id
+            LEFT JOIN duplicate_lines dup
+              ON dup.so_no=TRIM(l.so_no) COLLATE utf8mb4_0900_ai_ci
+             AND dup.item_code=TRIM(l.item_code) COLLATE utf8mb4_0900_ai_ci
+             AND dup.delivery_date <=> l.delivery_date
+             AND dup.due_qty=l.due_qty
             WHERE l.batch_id=%s
               AND l.due_qty > 0
               AND NULLIF(TRIM(l.so_no), '') IS NOT NULL
 
               AND l.due_qty > COALESCE(linked.allocated_qty,0)
 
-              -- Preserve protection for manual SO mappings.
+              -- Manual, prior-batch and contradictory references cannot
+              -- establish the unreserved balance of a current ERP line.
               AND NOT EXISTS (
                   SELECT 1
                   FROM dispatch_wo_so_allocations a
-                  WHERE TRIM(a.so_no)=TRIM(l.so_no)
-                    AND a.source_line_id IS NULL
+                  WHERE TRIM(a.so_no) COLLATE utf8mb4_0900_ai_ci =
+                        TRIM(l.so_no) COLLATE utf8mb4_0900_ai_ci
+                    AND (
+                        NOT EXISTS (
+                            SELECT 1 FROM reservation_refs r
+                            WHERE r.allocation_id=a.id
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM reservation_refs r
+                            LEFT JOIN dispatch_so_source_lines src ON src.id=r.source_line_id
+                            WHERE r.allocation_id=a.id
+                              AND (src.id IS NULL OR src.batch_id<>l.batch_id)
+                        )
+                        OR (
+                            SELECT COUNT(*) FROM reservation_refs r
+                            WHERE r.allocation_id=a.id
+                        ) > 1
+                    )
               )
 
               AND NOT EXISTS (
                   SELECT 1
                   FROM job_cards jc
-                  WHERE TRIM(jc.so_no)=TRIM(l.so_no)
+                  WHERE TRIM(jc.so_no) COLLATE utf8mb4_0900_ai_ci = TRIM(l.so_no) COLLATE utf8mb4_0900_ai_ci
                     AND NULLIF(TRIM(jc.work_order_no),'')
                         IS NOT NULL
               )
@@ -481,109 +836,10 @@ def unallocated_so_lines():
                 l.id
 
             LIMIT 10001
-        """, (batch['id'],))
+        """, (batch['id'], batch['id']))
 
         raw = cur.fetchall() or []
 
-        # NMTG_UNALLOCATED_COMPLETED_DISPATCH_FILTER_V1
-        # Suppress only unique, exact SO/product/quantity matches
-        # explicitly marked Completed with zero remaining.
-        # Historical dispatch quantities are NOT deducted.
-        from collections import Counter, defaultdict
-        from decimal import Decimal
-        import re
-
-        def normalize_text(value):
-            value = re.sub(
-                r'(?i)_x000d_', '',
-                str(value or '')
-            )
-            return re.sub(r'\s+', '', value).upper()
-
-        def product_key(so, model_text, size_text, qty):
-            return (
-                str(so or '').strip().upper(),
-                normalize_text(model_text),
-                normalize_text(size_text),
-                Decimal(str(qty or 0))
-            )
-
-        cur.execute("""
-            SELECT
-                id, so_no, model_description,
-                size_description, due_qty
-            FROM dispatch_so_source_lines
-            WHERE batch_id=%s
-        """, (batch['id'],))
-
-        source_records = cur.fetchall() or []
-        source_keys = {}
-        source_counts = Counter()
-
-        for source in source_records:
-            key = product_key(
-                source['so_no'],
-                source['model_description'],
-                source['size_description'],
-                source['due_qty']
-            )
-
-            source_keys[int(source['id'])] = key
-            source_counts[key] += 1
-
-        cur.execute("""
-            SELECT
-                so_no, item_desc, size_text, qty,
-                pend_qty, so_status, line_status
-            FROM so_dispatched_import
-        """)
-
-        import_groups = defaultdict(list)
-
-        for dispatched in cur.fetchall() or []:
-            key = product_key(
-                dispatched['so_no'],
-                dispatched['item_desc'],
-                dispatched['size_text'],
-                dispatched['qty']
-            )
-            import_groups[key].append(dispatched)
-
-        completed_keys = set()
-
-        for key, records in import_groups.items():
-            if source_counts[key] != 1 or len(records) != 1:
-                continue
-
-            record = records[0]
-
-            if (
-                str(record['so_status'] or '').strip().upper()
-                    == 'COMPLETED'
-                and str(record['line_status'] or '').strip().upper()
-                    == 'COMPLETED'
-                and Decimal(str(record['pend_qty'] or 0)) == 0
-                and key[1]
-                and key[2]
-                and key[3] > 0
-            ):
-                completed_keys.add(key)
-
-        hidden_ids = {
-            source_id
-            for source_id, key in source_keys.items()
-            if key in completed_keys
-        }
-
-        hidden_dispatched_lines = sum(
-            int(item['source_line_id']) in hidden_ids
-            for item in raw
-        )
-
-        raw = [
-            item for item in raw
-            if int(item['source_line_id']) not in hidden_ids
-        ]
         truncated = len(raw) > 10000
 
         if truncated:
@@ -596,13 +852,19 @@ def unallocated_so_lines():
         ready_count = 0
         needs_mapping = 0
         overdue_count = 0
+        dispatch_review_count = 0
+        duplicate_review_count = 0
 
         for item in raw:
             source_id = int(item['source_line_id'])
             so_no = str(item['so_no'] or '').strip()
-            original_qty = int(item['due_qty'] or 0)
-            allocated_qty = int(item.get('linked_qty') or 0)
-            qty = max(0, original_qty - allocated_qty)
+            original_qty = item['due_qty']
+            allocated_qty = item['linked_qty']
+            qty = original_qty - allocated_qty
+            dispatch_review = bool(item['dispatch_evidence'])
+            duplicate_review = bool(item['duplicate_source_line'])
+            dispatch_review_count += dispatch_review
+            duplicate_review_count += duplicate_review
 
             family = str(
                 item.get('family_key') or ''
@@ -622,6 +884,10 @@ def unallocated_so_lines():
                 and size
                 and item.get('delivery_date')
                 and item.get('unit_rate') is not None
+                and qty == int(qty)
+                and original_qty == int(original_qty)
+                and not dispatch_review
+                and not duplicate_review
             )
 
             status = (
@@ -651,9 +917,13 @@ def unallocated_so_lines():
                 'family_key': family,
                 'model_key': model,
                 'size_key': size,
-                'pending_qty': qty,
-                'original_due_qty': original_qty,
-                'allocated_qty': allocated_qty,
+                'pending_qty': int(qty) if qty == int(qty) else str(qty),
+                'original_due_qty': int(original_qty) if original_qty == int(original_qty) else str(original_qty),
+                'allocated_qty': int(allocated_qty),
+                'eligibility_review': (
+                    'Existing SERVER dispatch evidence for this SO and item' if dispatch_review else
+                    'Indistinguishable lines in the current ERP batch' if duplicate_review else None
+                ),
                 'allocation_status': (
                     'Partially Allocated'
                     if allocated_qty > 0 else 'Unallocated'
@@ -674,11 +944,12 @@ def unallocated_so_lines():
             summary={
                 'total_sos': len(sos),
                 'total_lines': len(rows),
-                'total_pending_qty': total_qty,
+                'total_pending_qty': int(total_qty) if total_qty == int(total_qty) else str(total_qty),
                 'ready_lines': ready_count,
                 'needs_mapping': needs_mapping,
                 'overdue_lines': overdue_count,
-                'completed_dispatch_hidden_lines': hidden_dispatched_lines
+                'dispatch_evidence_review_lines': dispatch_review_count,
+                'duplicate_source_review_lines': duplicate_review_count
             },
             rows=rows,
             truncated=truncated
@@ -717,24 +988,33 @@ def matches():
         batch = _latest_batch(cur)
         options = []
         if batch:
-            cur.execute('''SELECT l.id, l.so_no, l.customer_name, l.due_qty, l.delivery_date,
+            cur.execute('''SELECT l.id, l.so_no, l.so_date, l.customer_name, l.due_qty, l.delivery_date,
                                l.unit_rate, l.source_row,
                                COALESCE(SUM(live.qty),0) AS already_assigned
                            FROM dispatch_so_source_lines l
                            LEFT JOIN dispatch_so_source_allocations a ON a.source_line_id=l.id
                            LEFT JOIN dispatch_wo_so_allocations live ON live.id=a.allocation_id
-                           WHERE l.batch_id=%s AND l.family_key=%s AND l.model_key=%s
-                             AND l.size_key=%s AND l.due_qty>0 AND l.delivery_date IS NOT NULL AND l.unit_rate IS NOT NULL
-                           GROUP BY l.id,l.so_no,l.customer_name,l.due_qty,l.delivery_date,l.unit_rate,l.source_row
+                           WHERE l.batch_id=%s
+                             AND (UPPER(TRIM(l.item_code))=UPPER(%s)
+                                  OR (NULLIF(TRIM(l.item_code),'') IS NULL AND %s
+                                      AND l.family_key=%s AND l.model_key=%s AND l.size_key=%s))
+                             AND l.due_qty>0 AND l.delivery_date IS NOT NULL AND l.unit_rate IS NOT NULL
+                           GROUP BY l.id,l.so_no,l.so_date,l.customer_name,l.due_qty,l.delivery_date,l.unit_rate,l.source_row
                            ORDER BY l.delivery_date, l.so_no, l.source_row
-                           LIMIT 200''', (batch['id'], family, model, size))
+                           LIMIT 200''', (batch['id'], fg_code, bool(family and model and size), family, model, size))
+            from routes.dispatch_native_so import remaining_on_line
             for line in cur.fetchall() or []:
-                remaining = max(0, int(line['due_qty']) - int(line['already_assigned']))
+                remaining = remaining_on_line(cur,line,fg_code,int(line['already_assigned']))
                 if not remaining:
                     continue
                 option = {
                     'id': line['id'], 'so_no': line['so_no'], 'customer_name': line['customer_name'],
                     'due_qty': line['due_qty'], 'available_qty': remaining,
+                    # NMTG_ASSIGN_SO_DATE_DISPLAY_V1
+                    'so_date': (
+                        line['so_date'].isoformat()
+                        if line.get('so_date') else None
+                    ),
                     'delivery_date': line['delivery_date'].isoformat(), 'source_row': line['source_row'],
                 }
                 if _admin():
@@ -774,20 +1054,19 @@ def assign():
     cur = conn.cursor(dictionary=True)
     try:
         from routes.dispatch_fg_traceability import _fg_identity, _write_event
-        from routes.dispatch_planning import _advance_whole_fg_qty
+        from routes.dispatch_native_so import advance_capacity, remaining_on_line
+        conn.start_transaction(isolation_level='READ COMMITTED')
         # Lock the FG to coordinate with the original allocation route.
         group = _fg_identity(cur, item_id, lock=True)
-        if str(group.get('so_no') or '').strip():
-            raise ValueError('This FG already has a Job Card SO')
-        _, _, family, model, size = _identity(cur, item_id)
-        cur.execute('SELECT id FROM dispatch_so_source_batches ORDER BY id DESC LIMIT 1')
-        latest = (cur.fetchone() or {}).get('id')
+        _, fg_code, family, model, size = _identity(cur, item_id)
         cur.execute('''SELECT * FROM dispatch_so_source_lines WHERE id=%s FOR UPDATE''', (source_line_id,))
         line = cur.fetchone()
+        cur.execute('SELECT id FROM dispatch_so_source_batches WHERE LEFT(original_name, 13) <> %s ORDER BY id DESC LIMIT 1 FOR UPDATE', (HISTORICAL_BATCH_PREFIX,))
+        latest = (cur.fetchone() or {}).get('id')
         if not line or line['batch_id'] != latest:
             raise ValueError('SO Excel has changed; reload the dropdown')
-        if (family, model, size) != (line['family_key'], line['model_key'], line['size_key']):
-            raise ValueError('SO model/size does not match the FG item master')
+        if not _matches_source_item(line, fg_code, (family, model, size)):
+            raise ValueError('SO source item does not match the FG')
         if not line['delivery_date'] or not line['customer_name'] or line['due_qty'] <= 0 or line['unit_rate'] is None:
             raise ValueError('SO line is missing customer, due quantity or delivery date')
         cur.execute('''SELECT COALESCE(SUM(live.qty),0) AS reserved
@@ -795,7 +1074,7 @@ def assign():
                        JOIN dispatch_wo_so_allocations live ON live.id=a.allocation_id
                        WHERE a.source_line_id=%s''', (source_line_id,))
         used = int((cur.fetchone() or {}).get('reserved') or 0)
-        if qty > int(line['due_qty']) - used:
+        if qty > remaining_on_line(cur,line,fg_code,used):
             raise ValueError('Quantity exceeds remaining SO due quantity')
         cur.execute('''SELECT COALESCE(sales_status,'Not Done') AS billing,
                               COALESCE(is_dispatched,0) AS dispatched
@@ -803,8 +1082,10 @@ def assign():
         approval = cur.fetchone() or {}
         if approval.get('billing') == 'Done' or int(approval.get('dispatched') or 0):
             raise ValueError('This WO is already billed/dispatched')
-        cur.execute('''SELECT so_no,source_line_id,qty FROM dispatch_wo_so_allocations
-                       WHERE fg_item_id=%s FOR UPDATE''', (item_id,))
+        cur.execute('''SELECT a.so_no, COALESCE(s.source_line_id, a.source_line_id) AS source_line_id, a.qty
+                       FROM dispatch_wo_so_allocations a
+                       LEFT JOIN dispatch_so_source_allocations s ON s.allocation_id=a.id
+                       WHERE a.fg_item_id=%s FOR UPDATE''', (item_id,))
         existing = cur.fetchall() or []
         # NMTG_SO_SOURCE_LINE_ID_V2
         if any(
@@ -820,7 +1101,7 @@ def assign():
             for a in existing
         ):
             raise ValueError('SO is already manually assigned to this WO')
-        capacity = _advance_whole_fg_qty(cur, group)
+        capacity = advance_capacity(cur,item_id,group)
         remaining = capacity - sum(int(a['qty']) for a in existing)
         if qty > remaining:
             raise ValueError('Only %s Nos. remain available for this WO' % max(0, remaining))
@@ -844,8 +1125,10 @@ def assign():
     except ValueError as exc:
         conn.rollback()
         return jsonify(success=False, error=str(exc)), 409
-    except Exception:
+    except Exception as exc:
         conn.rollback()
+        if getattr(exc, 'errno', None) == 1062:
+            return jsonify(success=False, error='This WO/SO already has a reservation. Refresh allocations.'), 409
         current_app.logger.exception('SO source allocation failed')
         return jsonify(success=False, error='Could not save SO allocation'), 500
     finally:
@@ -899,9 +1182,10 @@ def assign_source_batch():
 
     try:
         from routes.dispatch_fg_traceability import _fg_identity, _write_event
-        from routes.dispatch_planning import _advance_whole_fg_qty
+        from routes.dispatch_native_so import advance_capacity, remaining_on_line
+        conn.start_transaction(isolation_level='READ COMMITTED')
 
-        cur.execute('SELECT MAX(id) AS id FROM dispatch_so_source_batches')
+        cur.execute('SELECT MAX(id) AS id FROM dispatch_so_source_batches WHERE LEFT(original_name, 13) <> %s', (HISTORICAL_BATCH_PREFIX,))
         latest = (cur.fetchone() or {}).get('id')
 
         if not latest:
@@ -913,8 +1197,6 @@ def assign_source_batch():
         for fg_id in sorted({item for item, _, _ in plan}):
             group = _fg_identity(cur, fg_id, lock=True)
 
-            if str(group.get('so_no') or '').strip():
-                raise ValueError('WO has an original Job Card SO')
 
             _, fg_code, family, model, size = _identity(cur, fg_id)
 
@@ -932,12 +1214,13 @@ def assign_source_batch():
                     or int(approval.get('dispatched') or 0)):
                 raise ValueError('WO is already billed or dispatched')
 
-            capacity = _advance_whole_fg_qty(cur, group)
+            capacity = advance_capacity(cur,fg_id,group)
 
             cur.execute("""
-                SELECT so_no, qty, source_line_id
-                FROM dispatch_wo_so_allocations
-                WHERE fg_item_id=%s
+                SELECT a.so_no, a.qty, COALESCE(s.source_line_id, a.source_line_id) AS source_line_id
+                FROM dispatch_wo_so_allocations a
+                LEFT JOIN dispatch_so_source_allocations s ON s.allocation_id=a.id
+                WHERE a.fg_item_id=%s
                 FOR UPDATE
             """, (fg_id,))
 
@@ -946,6 +1229,7 @@ def assign_source_batch():
             wo_state[fg_id] = {
                 'group': group,
                 'identity': (family, model, size),
+                'fg_code': fg_code,
                 'balance': capacity - sum(int(a['qty']) for a in old),
                 'source_lines': {
                     int(a['source_line_id'])
@@ -972,7 +1256,9 @@ def assign_source_batch():
 
             line = cur.fetchone()
 
-            if not line or int(line['batch_id']) != int(latest):
+            cur.execute('SELECT id FROM dispatch_so_source_batches WHERE LEFT(original_name, 13) <> %s ORDER BY id DESC LIMIT 1 FOR UPDATE', (HISTORICAL_BATCH_PREFIX,))
+            current = (cur.fetchone() or {}).get('id')
+            if not line or line['batch_id'] != current or current != latest:
                 raise ValueError('SO Excel changed; reload matches')
 
             if (not line.get('customer_name')
@@ -992,9 +1278,12 @@ def assign_source_batch():
 
             used = sum(int(r['qty']) for r in (cur.fetchall() or []))
 
+            codes = {wo_state[fg]['fg_code'] for fg,target,_ in plan if target == line_id}
+            if len(codes) != 1:
+                raise ValueError('One SO source line cannot be assigned to different FG codes.')
             line_state[line_id] = {
                 'line': line,
-                'balance': int(line['due_qty']) - used
+                'balance': remaining_on_line(cur,line,codes.pop(),used)
             }
 
         actor = str(
@@ -1011,12 +1300,8 @@ def assign_source_batch():
             line = source['line']
             so_number = str(line['so_no'] or '').strip()
 
-            if wo['identity'] != (
-                line['family_key'],
-                line['model_key'],
-                line['size_key']
-            ):
-                raise ValueError('SO model/size does not match selected WO')
+            if not _matches_source_item(line, wo['fg_code'], wo['identity']):
+                raise ValueError('SO source item does not match selected WO')
 
             if not so_number:
                 raise ValueError('SO number is missing')
@@ -1102,8 +1387,10 @@ def assign_source_batch():
         conn.rollback()
         return jsonify(success=False, error=str(exc)), 409
 
-    except Exception:
+    except Exception as exc:
         conn.rollback()
+        if getattr(exc, 'errno', None) == 1062:
+            return jsonify(success=False, error='A WO/SO already has a reservation. No batch entries were saved.'), 409
         current_app.logger.exception('Atomic multi-SO allocation failed')
         return jsonify(
             success=False,
@@ -1142,7 +1429,7 @@ def suggest_wos_for_so_line():
 
         cur.execute("""
             SELECT id, batch_id, so_no, customer_name,
-                   due_qty, family_key, model_key, size_key,
+                   due_qty, item_code, family_key, model_key, size_key,
                    delivery_date
             FROM dispatch_so_source_lines
             WHERE id=%s
@@ -1159,7 +1446,8 @@ def suggest_wos_for_so_line():
             str(line.get('size_key') or '').strip()
         )
 
-        if not all(identity):
+        source_code = str(line['item_code'] or '').strip()
+        if not source_code and not all(identity):
             raise ValueError(
                 'SO family, model or size is incomplete; matching is unsafe'
             )
@@ -1182,35 +1470,14 @@ def suggest_wos_for_so_line():
         suggestions = []
 
         if remaining > 0:
-            # Match using the same product normalization used
-            # by the existing WO-to-SO allocation module.
-            cur.execute("""
-                SELECT item_code, item_description, size
-                FROM items
-                WHERE item_code IS NOT NULL
-                  AND item_description IS NOT NULL
-            """)
-
-            matching_codes = []
-
-            for product in cur.fetchall() or []:
-                try:
-                    product_identity = _product(
-                        product.get('item_description'),
-                        product.get('size')
-                    )
-                except (ValueError, TypeError):
-                    continue
-
-                if product_identity == identity:
-                    code = str(
-                        product.get('item_code') or ''
-                    ).strip()
-
-                    if code:
-                        matching_codes.append(code)
-
-            matching_codes = sorted(set(matching_codes))
+            if source_code:
+                matching_codes = [source_code]
+            else:
+                cur.execute("SELECT item_code,item_description,size FROM items WHERE item_description IS NOT NULL")
+                matching_codes = sorted({
+                    row['item_code'] for row in cur.fetchall()
+                    if _product(row['item_description'],row['size']) == identity
+                })
 
             if matching_codes:
                 placeholders = ','.join(
@@ -1269,7 +1536,7 @@ def suggest_wos_for_so_line():
                             cur, fg_id
                         )
 
-                        if (family, model, size) != identity:
+                        if not _matches_source_item(line, fg_code, (family, model, size)):
                             continue
 
                         cur.execute("""
@@ -1388,12 +1655,12 @@ def suggest_wos_for_so_source():
 
         group, fg_code, family, model, size = _identity(cur, item_id)
 
-        cur.execute('SELECT MAX(id) AS id FROM dispatch_so_source_batches')
+        cur.execute('SELECT MAX(id) AS id FROM dispatch_so_source_batches WHERE LEFT(original_name, 13) <> %s', (HISTORICAL_BATCH_PREFIX,))
         latest = (cur.fetchone() or {}).get('id')
 
         cur.execute("""
             SELECT id, batch_id, so_no, customer_name, due_qty,
-                   family_key, model_key, size_key
+                   item_code, family_key, model_key, size_key
             FROM dispatch_so_source_lines
             WHERE id=%s
         """, (line_id,))
@@ -1403,10 +1670,8 @@ def suggest_wos_for_so_source():
         if not latest or not line or line['batch_id'] != latest:
             raise ValueError('SO Excel source changed; reload suggestions')
 
-        if (family, model, size) != (
-            line['family_key'], line['model_key'], line['size_key']
-        ):
-            raise ValueError('SO line does not match FG model and size')
+        if not _matches_source_item(line, fg_code, (family, model, size)):
+            raise ValueError('SO source item does not match the FG')
 
         cur.execute("""
             SELECT COALESCE(SUM(d.qty),0) AS used_qty

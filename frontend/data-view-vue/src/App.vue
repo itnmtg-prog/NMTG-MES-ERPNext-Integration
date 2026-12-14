@@ -1,4 +1,9 @@
 <script setup>
+
+// NMTG_DATAVIEW_VENDOR_SELECT_V2
+import { nextTick as nmtgVendorNextTick } from "vue";
+
+
 import {
     computed,
     onBeforeUnmount,
@@ -8,6 +13,8 @@ import {
 } from "vue";
 
 import Button from "primevue/button";
+import Dialog from "primevue/dialog";
+import NMTGStandardTable from "../../shared/NMTGStandardTable.vue";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";
 import ProgressSpinner from "primevue/progressspinner";
@@ -153,6 +160,11 @@ const NORMAL_COLUMNS = [
         width: 205
     },
     {
+        key: "cut_size",
+        label: "Cutting Size",
+        width: 120
+    },
+    {
         key: "so_qty",
         label: "SO Qty",
         width: 90,
@@ -257,6 +269,7 @@ const FILTERABLE_COLUMNS =
         "work_order_no",
         "item_name",
         "material",
+        "cut_size",
         "so_qty",
         "actual_qty",
         "wip_status",
@@ -1775,54 +1788,50 @@ function statusSeverity(value) {
 }
 
 
-function wipClass(value) {
+// NMTG_WIP_BUSINESS_COLORS_V1
 
-    const normalized =
-        String(
-            value || ""
-        )
-            .trim()
-            .toLowerCase();
+function wipFlag(value) {
+    return value === true ||
+           value === 1 ||
+           value === "1";
+}
 
+function wipClass(value, row = null) {
+    const normalized = String(value || "")
+        .trim().toLowerCase();
 
-    if (
-        normalized === "store"
-    ) {
-        return "complete";
-    }
-
-
-    if (
-        normalized.includes(
-            "quality"
-        ) ||
-        normalized.includes(
-            "inspection"
-        )
-    ) {
-        return "quality";
-    }
-
-
-    if (
-        normalized.includes(
-            "raw material"
-        )
-    ) {
-        return "raw";
-    }
-
-
-    if (
-        normalized.includes(
-            "subcontract"
-        )
-    ) {
+    // Preserve original subcontract priority.
+    if (wipFlag(row?.is_subcontract))
         return "subcontract";
-    }
 
+    // Use existing purchase shortage calculation.
+    if (normalized === "raw material" &&
+        wipFlag(row?.purchase_shortage_zero))
+        return "rm-covered";
+
+    if (["store", "complete", "completed"].includes(normalized))
+        return "complete";
+
+    // NMTG_WIP_COLOR_DISPATCH_MOBILE_V1 - quality uses normal WIP color
+
+    if (normalized.includes("raw material"))
+        return "raw";
 
     return "active";
+}
+
+function wipColorTitle(row) {
+    const cls = wipClass(row?.wip_status, row);
+
+    if (cls === "rm-covered")
+        return "Purchase shortage is zero";
+
+    if (cls === "subcontract")
+        return row?.vendor_name
+            ? "Subcontracting: " + row.vendor_name
+            : "Subcontracting process";
+
+    return String(row?.wip_status || "");
 }
 
 
@@ -1912,7 +1921,470 @@ function openDetail(row) {
 }
 
 
+
+
+// NMTG_NATIVE_JOB_CARD_EDIT_V1
+
+const nmtgEditOriginal = ref(null);
+const nmtgEditForm = ref({});
+const nmtgEditReason = ref("");
+const nmtgEditBusy = ref(false);
+const nmtgEditError = ref("");
+
+const nmtgEditFields = [
+    { key: "job_card_no", label: "JC No" },
+    { key: "so_no", label: "SO No" },
+    { key: "customer_name", label: "Customer" },
+    { key: "work_order_no", label: "WO No" },
+    { key: "parent_code", label: "Parent Code" },
+    { key: "child_code", label: "Child Code" },
+    { key: "item_name", label: "Item Name", wide: true },
+    { key: "material", label: "Material", wide: true },
+    { key: "so_qty", label: "SO Qty", numeric: true },
+    { key: "actual_qty", label: "Actual Qty", numeric: true }
+];
+
+// ========================================
+// EXISTING USER PERMISSIONS
+// ========================================
+
+function nmtgEditRole() {
+    return String(bootstrap.role || "")
+        .trim().toLowerCase();
+}
+
+function nmtgEditPrivileged() {
+    return nmtgEditRole() === "admin" ||
+        bootstrap.canDeleteJobCard === true;
+}
+
+function nmtgEditDispatch() {
+    return nmtgEditRole() === "admin" ||
+        (
+            nmtgEditRole() === "supervisor" &&
+            bootstrap.dispatchAccess === true
+        );
+}
+
+function nmtgEditAssignedFields(row) {
+    return Array.isArray(row?.page5_editable_fields)
+        ? row.page5_editable_fields
+        : [];
+}
+
+function nmtgEditDispatchOnly(row) {
+    return nmtgEditRole() === "supervisor" &&
+        !nmtgEditPrivileged() &&
+        nmtgEditDispatch() &&
+        nmtgEditAssignedFields(row).length === 0;
+}
+
+function nmtgEditCan(key, row = nmtgEditOriginal.value) {
+
+    if (!row) return false;
+
+    const role = nmtgEditRole();
+
+    if (role === "plant_head") {
+        return key === "remarks";
+    }
+
+    if (key === "delivery_date") {
+        return nmtgEditDispatch();
+    }
+
+    if (nmtgEditDispatchOnly(row)) {
+        return false;
+    }
+
+    if (nmtgEditPrivileged()) {
+        return true;
+    }
+
+    if (role !== "supervisor") {
+        return false;
+    }
+
+    if (
+        key === "remarks" &&
+        !wipFlag(row.can_edit_current_process)
+    ) {
+        return false;
+    }
+
+    return nmtgEditAssignedFields(row).includes(key);
+}
+
+function nmtgEditCanVendor(
+    row = nmtgEditOriginal.value
+) {
+    return nmtgEditCan("vendor_name", row) ||
+        nmtgEditCan("subcontractor_name", row);
+}
+
+function nmtgCanOpenEdit(row) {
+
+    if (!row) return false;
+
+    return nmtgEditFields.some(
+        field => nmtgEditCan(field.key, row)
+    ) ||
+        nmtgEditCan("remarks", row) ||
+        nmtgEditCan("delivery_date", row) ||
+        nmtgEditCanVendor(row);
+}
+
+// ========================================
+// FORM INITIALIZATION
+// ========================================
+
+function nmtgEditString(value) {
+    return String(value ?? "").trim();
+}
+
+function nmtgEditDate(value) {
+    const text = nmtgEditString(value);
+
+    return /^\d{4}-\d{2}-\d{2}/.test(text)
+        ? text.slice(0, 10)
+        : text;
+}
+
+function nmtgEditInitial(row) {
+
+    const form = {};
+
+    for (const field of nmtgEditFields) {
+        form[field.key] =
+            nmtgEditString(row[field.key]);
+    }
+
+    form.remarks =
+        nmtgEditString(row.remarks);
+
+    form.delivery_date =
+        nmtgEditDate(row.delivery_date);
+
+    form.vendor_name =
+        nmtgEditString(row.vendor_name);
+
+    form.is_subcontract =
+        wipFlag(row.is_subcontract) ||
+        Boolean(form.vendor_name);
+
+    return form;
+}
+
+function nmtgInitializeEdit(row) {
+
+    nmtgEditOriginal.value = { ...row };
+
+    nmtgEditForm.value =
+        nmtgEditInitial(row);
+
+    nmtgEditReason.value = "";
+    nmtgEditError.value = "";
+}
+
+const nmtgEditVisibleFields = computed(() => {
+
+    if (
+        nmtgEditDispatchOnly(
+            nmtgEditOriginal.value
+        )
+    ) {
+        return nmtgEditFields.filter(
+            field => [
+                "so_no",
+                "customer_name"
+            ].includes(field.key)
+        );
+    }
+
+    return nmtgEditFields;
+});
+
+// ========================================
+// CHANGED FIELDS ONLY
+// ========================================
+
+const nmtgEditChanges = computed(() => {
+
+    const row = nmtgEditOriginal.value;
+
+    if (!row) return {};
+
+    const before = nmtgEditInitial(row);
+    const form = nmtgEditForm.value;
+    const changes = {};
+
+    for (const key of [
+        ...nmtgEditFields.map(field => field.key),
+        "remarks",
+        "delivery_date"
+    ]) {
+
+        if (!nmtgEditCan(key, row)) {
+            continue;
+        }
+
+        const value =
+            nmtgEditString(form[key]);
+
+        if (value === before[key]) {
+            continue;
+        }
+
+        const apiKey = key === "job_card_no"
+            ? "new_job_card_no"
+            : key;
+
+        changes[apiKey] = value;
+    }
+
+    if (nmtgEditCanVendor(row)) {
+
+        const enabled =
+            Boolean(form.is_subcontract);
+
+        const vendor = enabled
+            ? nmtgEditString(form.vendor_name)
+            : "";
+
+        if (
+            enabled !== before.is_subcontract ||
+            vendor !== before.vendor_name
+        ) {
+            changes.is_subcontract =
+                enabled ? 1 : 0;
+
+            changes.vendor_name = vendor;
+        }
+    }
+
+    return changes;
+});
+
+const nmtgEditDateChanged = computed(() =>
+    Object.hasOwn(
+        nmtgEditChanges.value,
+        "delivery_date"
+    )
+);
+
+const nmtgEditHasChanges = computed(() =>
+    Object.keys(nmtgEditChanges.value).length > 0
+);
+
+// ========================================
+// NATIVE SAVE
+// ========================================
+
+async function nmtgSaveJobCard() {
+
+    const row = nmtgEditOriginal.value;
+
+    if (
+        nmtgEditBusy.value ||
+        !row ||
+        !nmtgCanOpenEdit(row)
+    ) {
+        return;
+    }
+
+    nmtgEditError.value = "";
+
+    const changes = {
+        ...nmtgEditChanges.value
+    };
+
+    if (!Object.keys(changes).length) {
+        nmtgEditError.value =
+            "No changes to save.";
+        return;
+    }
+
+    if (
+        !row.job_card_no ||
+        (!row.item_id && !row.item_name)
+    ) {
+        nmtgEditError.value =
+            "Record identifier is missing.";
+        return;
+    }
+
+    if (
+        Object.hasOwn(
+            changes,
+            "new_job_card_no"
+        ) &&
+        !changes.new_job_card_no
+    ) {
+        nmtgEditError.value =
+            "Job Card No is required.";
+        return;
+    }
+
+    for (const key of [
+        "so_qty",
+        "actual_qty"
+    ]) {
+
+        if (!Object.hasOwn(changes, key)) {
+            continue;
+        }
+
+        const raw = changes[key];
+
+        if (
+            raw !== "" &&
+            (
+                !Number.isFinite(Number(raw)) ||
+                Number(raw) < 0
+            )
+        ) {
+            nmtgEditError.value =
+                "Enter a valid non-negative quantity.";
+            return;
+        }
+    }
+
+    
+
+    if (
+        changes.is_subcontract === 1 &&
+        changes.vendor_name &&
+        (
+            editVendorLoading.value ||
+            editVendorError.value ||
+            !editVendorOptions.value.includes(
+                changes.vendor_name
+            )
+        )
+    ) {
+        nmtgEditError.value =
+            "Select an active subcontractor from the dropdown.";
+        return;
+    }
+
+    if (
+        changes.is_subcontract === 1 &&
+        !changes.vendor_name
+    ) {
+        nmtgEditError.value =
+            "Please enter vendor name for subcontracting.";
+        return;
+    }
+
+    if (
+        Object.hasOwn(
+            changes,
+            "delivery_date"
+        )
+    ) {
+
+        if (
+            !/^\d{4}-\d{2}-\d{2}$/.test(
+                changes.delivery_date
+            )
+        ) {
+            nmtgEditError.value =
+                "Enter a valid delivery date.";
+            return;
+        }
+
+        const reason =
+            nmtgEditReason.value.trim();
+
+        if (!reason) {
+            nmtgEditError.value =
+                "Delivery date change reason is required.";
+            return;
+        }
+
+        changes.dd_change_reason = reason;
+    }
+
+    const payload = {
+        job_card_no: row.job_card_no,
+        item_id: row.item_id || null,
+        original_item_name: row.item_name,
+        process_name: row.wip_status || "",
+        ...changes
+    };
+
+    nmtgEditBusy.value = true;
+
+    let result;
+
+    try {
+
+        const response = await fetch(
+            "/api/job_card/update_fields",
+            {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(payload)
+            }
+        );
+
+        result = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(
+                result.error || "Update failed"
+            );
+        }
+
+    } catch (error) {
+
+        nmtgEditError.value =
+            error.message ||
+            "Unable to update Job Card";
+
+        return;
+
+    } finally {
+
+        nmtgEditBusy.value = false;
+    }
+
+    closeSidePanel();
+
+    stageToast(
+        result.message ||
+        "Job Card updated successfully.",
+        "success"
+    );
+
+    try {
+
+        await loadPpcData();
+
+    } catch {
+
+        stageToast(
+            "Record saved. Refresh Data View.",
+            "warn"
+        );
+    }
+}
+
+
 function openEditPreview(row) {
+
+    if (
+        nmtgEditBusy.value ||
+        !nmtgCanOpenEdit(row)
+    ) {
+        return;
+    }
+
+    nmtgInitializeEdit(row);
+
 
     sideMode.value = "edit";
 
@@ -1945,7 +2417,7 @@ window.JMS_STAGE_CHANGED = function () { loadPpcData(); };
 // DVV_STAGE_FORM_V1
 const stageSaving = ref(false);
 const stageConfirm = ref(false);
-const stageForm = ref({ actual: "", remark: "", rm: "", sub: false, vendor: "", leadDays: "" });
+const stageForm = ref({ actual: "", remark: "", rm: "", sub: false, vendor: "" });
 
 const stagePlanned = computed(() => {
   const it = stageItem.value || {};
@@ -1960,13 +2432,395 @@ const stageIsRm = computed(() =>
   String(previewNextProcess.value || "").trim().toLowerCase() === "raw material"
 );
 
-const stageExpected = computed(() => {
-  const d = parseInt(stageForm.value.leadDays, 10);
-  if (!d || d < 1) { return ""; }
-  const t = new Date();
-  t.setDate(t.getDate() + d);
-  return t.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+
+
+// NMTG_DATAVIEW_SUBCONTRACT_CUTSIZE_V1
+
+const nmtgStageVendors = ref([]);
+
+const nmtgStageVendorLoading = ref(false);
+const nmtgStageVendorError = ref("");
+
+let nmtgStageVendorRequest = 0;
+
+function nmtgStageNormalize(value) {
+    return String(value ?? "").trim().toLowerCase();
+}
+
+// Match the next process using the existing saved timeline.
+
+const nmtgStageLeadDays = computed(() => {
+
+    const next = nmtgStageNormalize(
+        previewNextProcess.value
+    );
+
+    if (!next) return null;
+
+    const timeline = stageItem.value?.process_timeline;
+
+    if (!Array.isArray(timeline))
+        return null;
+
+    const row = timeline.find(item =>
+        nmtgStageNormalize(item.process_name) === next
+    );
+
+    const days = Number(row?.lead_days);
+
+    return Number.isInteger(days) && days > 0
+        ? days
+        : null;
 });
+
+// Same calendar-day calculation as original Data View.
+
+const stageExpected = computed(() => {
+
+    const days = nmtgStageLeadDays.value;
+
+    if (days === null)
+        return "";
+
+    const date = new Date();
+
+    date.setDate(date.getDate() + days);
+
+    return date.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric"
+    });
+});
+
+async function nmtgLoadStageVendors() {
+
+    const requestId = ++nmtgStageVendorRequest;
+
+    nmtgStageVendorLoading.value = true;
+    nmtgStageVendorError.value = "";
+    nmtgStageVendors.value = [];
+
+    stageForm.value.vendor = "";
+    stageConfirm.value = false;
+
+    try {
+
+        const response = await fetch(
+            "/api/subcontractors",
+            {
+                credentials: "same-origin",
+                cache: "no-store"
+            }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+            throw new Error(
+                data.error || "Unable to load subcontractors"
+            );
+        }
+
+        if (requestId !== nmtgStageVendorRequest)
+            return;
+
+        const records = data.subcontractors;
+
+        if (!Array.isArray(records))
+            throw new Error("Invalid subcontractor master response");
+
+        nmtgStageVendors.value = [
+            ...new Set(
+                records
+                    .map(row =>
+                        String(
+                            row.subcontractor_name ?? ""
+                        ).trim()
+                    )
+                    .filter(Boolean)
+            )
+        ].sort((a, b) => a.localeCompare(b));
+
+        if (!nmtgStageVendors.value.length) {
+            nmtgStageVendorError.value =
+                "No active subcontractors found.";
+        }
+
+    } catch (error) {
+
+        if (requestId === nmtgStageVendorRequest) {
+            nmtgStageVendorError.value =
+                error.message ||
+                "Unable to load subcontractors";
+        }
+
+    } finally {
+
+        if (requestId === nmtgStageVendorRequest) {
+            nmtgStageVendorLoading.value = false;
+        }
+    }
+}
+
+
+
+// NMTG_STAGE_VENDOR_INLINE_V3
+
+const nmtgVendorOpen = ref(false);
+const nmtgVendorQuery = ref("");
+const nmtgVendorSearchRef = ref(null);
+const nmtgVendorTriggerRef = ref(null);
+
+const nmtgVendorOptions = computed(() => {
+
+    const query = nmtgStageNormalize(
+        nmtgVendorQuery.value
+    );
+
+    return nmtgStageVendors.value.filter(name =>
+        nmtgStageNormalize(name).includes(query)
+    );
+});
+
+async function nmtgToggleVendorPicker() {
+
+    if (
+        stageSaving.value ||
+        nmtgStageVendorLoading.value ||
+        !nmtgStageVendors.value.length
+    ) return;
+
+    nmtgVendorOpen.value =
+        !nmtgVendorOpen.value;
+
+    nmtgVendorQuery.value = "";
+
+    if (nmtgVendorOpen.value) {
+
+        await nmtgVendorNextTick();
+
+        nmtgVendorSearchRef.value?.focus();
+    }
+}
+
+function nmtgCloseVendorPicker() {
+
+    nmtgVendorOpen.value = false;
+    nmtgVendorQuery.value = "";
+}
+
+function nmtgSelectStageVendor(name) {
+
+    if (
+        stageSaving.value ||
+        nmtgStageVendorLoading.value ||
+        !nmtgStageVendors.value.includes(name)
+    ) return;
+
+    stageForm.value.vendor = name;
+
+    stageConfirm.value = false;
+
+    nmtgCloseVendorPicker();
+
+    nmtgVendorTriggerRef.value?.focus();
+}
+
+watch(
+    [
+        sideOpen,
+        sideMode,
+        stageItem,
+        () => stageForm.value.sub
+    ],
+    nmtgCloseVendorPicker
+);
+
+watch(nmtgStageVendorLoading, loading => {
+    if (loading)
+        nmtgCloseVendorPicker();
+});
+
+
+
+// NMTG_EDIT_VENDOR_PICKER_V1
+
+const editVendorOptions = ref([]);
+const editVendorLoading = ref(false);
+const editVendorError = ref("");
+const editVendorOpen = ref(false);
+const editVendorQuery = ref("");
+const editVendorSearchRef = ref(null);
+
+let editVendorRequest = 0;
+
+const editFilteredVendors = computed(() => {
+
+    const query = nmtgStageNormalize(
+        editVendorQuery.value
+    );
+
+    return editVendorOptions.value.filter(name =>
+        nmtgStageNormalize(name).includes(query)
+    );
+});
+
+function closeEditVendorPicker() {
+
+    editVendorOpen.value = false;
+    editVendorQuery.value = "";
+}
+
+async function loadEditVendors() {
+
+    if (
+        !nmtgEditCanVendor() ||
+        nmtgEditBusy.value ||
+        !nmtgEditForm.value.is_subcontract
+    ) return;
+
+    const requestId = ++editVendorRequest;
+
+    editVendorLoading.value = true;
+    editVendorError.value = "";
+    editVendorOptions.value = [];
+
+    closeEditVendorPicker();
+
+    try {
+
+        const response = await fetch(
+            "/api/subcontractors",
+            {
+                credentials: "same-origin",
+                cache: "no-store"
+            }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success)
+            throw new Error(
+                data.error || "Unable to load subcontractors"
+            );
+
+        if (requestId !== editVendorRequest)
+            return;
+
+        if (!Array.isArray(data.subcontractors))
+            throw new Error("Invalid subcontractor master response");
+
+        editVendorOptions.value = [
+            ...new Set(
+                data.subcontractors
+                    .map(row =>
+                        String(
+                            row.subcontractor_name ?? ""
+                        ).trim()
+                    )
+                    .filter(Boolean)
+            )
+        ].sort((a, b) => a.localeCompare(b));
+
+        if (!editVendorOptions.value.length)
+            editVendorError.value =
+                "No active subcontractors found.";
+
+    } catch (error) {
+
+        if (requestId === editVendorRequest)
+            editVendorError.value =
+                error.message || "Unable to load subcontractors";
+
+    } finally {
+
+        if (requestId === editVendorRequest)
+            editVendorLoading.value = false;
+    }
+}
+
+async function toggleEditVendorPicker() {
+
+    if (
+        !nmtgEditCanVendor() ||
+        nmtgEditBusy.value ||
+        editVendorLoading.value ||
+        !editVendorOptions.value.length
+    ) return;
+
+    editVendorOpen.value = !editVendorOpen.value;
+    editVendorQuery.value = "";
+
+    if (editVendorOpen.value) {
+
+        await nmtgVendorNextTick();
+
+        editVendorSearchRef.value?.focus();
+    }
+}
+
+function selectEditVendor(name) {
+
+    if (
+        !nmtgEditCanVendor() ||
+        nmtgEditBusy.value ||
+        editVendorLoading.value ||
+        !editVendorOptions.value.includes(name)
+    ) return;
+
+    nmtgEditForm.value.vendor_name = name;
+
+    closeEditVendorPicker();
+}
+
+watch(
+    [
+        sideOpen,
+        sideMode,
+        nmtgEditOriginal,
+        () => nmtgEditForm.value?.is_subcontract
+    ],
+    ([open, mode, row, subcontract]) => {
+
+        ++editVendorRequest;
+
+        closeEditVendorPicker();
+
+        editVendorOptions.value = [];
+        editVendorError.value = "";
+        editVendorLoading.value = false;
+
+        if (
+            open &&
+            mode === "edit" &&
+            row &&
+            subcontract &&
+            nmtgEditCanVendor()
+        ) {
+            loadEditVendors();
+        }
+    }
+);
+
+watch(nmtgEditBusy, busy => {
+
+    if (busy)
+        closeEditVendorPicker();
+});
+
+const nmtgStageVendorReady = computed(() =>
+    !nmtgStageVendorLoading.value &&
+    !nmtgStageVendorError.value &&
+    nmtgStageVendors.value.includes(
+        stageForm.value.vendor
+    )
+);
+
+const nmtgStageSubcontractReady = computed(() =>
+    nmtgStageVendorReady.value &&
+    nmtgStageLeadDays.value !== null
+);
 
 watch(stageItem, (it) => {
   stageConfirm.value = false;
@@ -1974,7 +2828,7 @@ watch(stageItem, (it) => {
   const planned = stagePlanned.value;
   let a = it && it.actual_qty;
   if (!a || String(a) === "0") { a = planned == null ? "" : planned; }
-  stageForm.value = { actual: a, remark: "", rm: "", sub: false, vendor: "", leadDays: "" };
+  stageForm.value = { actual: a, remark: "", rm: "", sub: false, vendor: "" };
 });
 
 // DVV_RAIL_V1
@@ -2018,8 +2872,21 @@ async function submitStageChange() {
     stageToast("Actual Qty cannot be more than Planned Qty", "error"); return;
   }
   if (stageForm.value.sub) {
-    if (!String(stageForm.value.vendor).trim()) { stageToast("Enter the vendor name", "error"); return; }
-    if (!parseInt(stageForm.value.leadDays, 10)) { stageToast("Enter the lead days", "error"); return; }
+    
+    if (!nmtgStageVendorReady.value) {
+        stageToast(
+            "Select an active subcontractor from the dropdown",
+            "error"
+        );
+        return;
+    }
+    if (nmtgStageLeadDays.value === null) {
+        stageToast(
+            "Default lead days are not configured for " + next,
+            "error"
+        );
+        return;
+    }
   }
 
   if (!stageConfirm.value) { stageConfirm.value = true; return; }
@@ -2038,7 +2905,7 @@ async function submitStageChange() {
         body: JSON.stringify({
           job_card_no: jcNo, item_name: itemName, process: next,
           vendor_name: String(stageForm.value.vendor).trim(),
-          lead_days: parseInt(stageForm.value.leadDays, 10),
+          lead_days: nmtgStageLeadDays.value,
           changed_by: by,
           stage_remark: String(stageForm.value.remark || "").trim(),
           rm_hold_reason: stageForm.value.rm || null
@@ -2153,6 +3020,14 @@ async function openStagePreview(row) {
 
 function closeSidePanel() {
 
+    if (
+        nmtgEditBusy.value &&
+        sideMode.value === "edit"
+    ) {
+        return;
+    }
+
+
     sideOpen.value = false;
 
     sideMode.value = "";
@@ -2181,7 +3056,7 @@ const sideTitle =
                 return "Stage Change Preview";
 
             case "edit":
-                return "Edit Job Card Preview";
+                return "Edit Job Card";
 
             case "priority":
                 return "Priority Preview";
@@ -2204,6 +3079,53 @@ const previewNextProcess = computed(() => {
     return idx + 1 < procs.length ? procs[idx + 1] : "Store";
 });
 
+
+
+
+// NMTG_STAGE_VENDOR_WATCH_V1
+
+watch(
+    [
+        sideOpen,
+        sideMode,
+        stageItem,
+        previewNextProcess,
+        () => stageForm.value.sub
+    ],
+    ([open, mode, item, next, subcontract]) => {
+
+        ++nmtgStageVendorRequest;
+
+        
+        nmtgStageVendorError.value = "";
+        nmtgStageVendorLoading.value = false;
+        nmtgStageVendors.value = [];
+
+        stageForm.value.vendor = "";
+        stageConfirm.value = false;
+
+        if (
+            open &&
+            mode === "stage" &&
+            item &&
+            next &&
+            subcontract
+        ) {
+            nmtgLoadStageVendors();
+        }
+    }
+);
+
+watch(
+    [
+        () => stageForm.value.vendor,
+        () => stageForm.value.sub,
+        nmtgStageLeadDays
+    ],
+    () => {
+        stageConfirm.value = false;
+    }
+);
 
 function fieldEditable(key) {
 
@@ -2509,50 +3431,154 @@ function csvEscape(value) {
 
 
 // DVV_EXCEL_EXPORT_V1
+
+// NMTG_OFFLINE_EXCEL_V1
+
+let nmtgXlsxPromise = null;
+
+function nmtgXlsxReady() {
+    const lib = window.XLSX;
+
+    return Boolean(
+        lib &&
+        lib.version === "0.20.3" &&
+        lib.utils &&
+        typeof lib.utils.aoa_to_sheet === "function" &&
+        typeof lib.writeFile === "function"
+    );
+}
+
 function loadXlsx() {
-  if (window.XLSX) { return Promise.resolve(window.XLSX); }
-  if (window.__xlsxPromise) { return window.__xlsxPromise; }
-  window.__xlsxPromise = new Promise(function (resolve, reject) {
-    var s = document.createElement("script");
-    s.src = "https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js";
-    s.onload = function () { resolve(window.XLSX); };
-    s.onerror = function () { reject(new Error("Could not load the Excel library.")); };
-    document.head.appendChild(s);
-  });
-  return window.__xlsxPromise;
+
+    if (nmtgXlsxReady()) {
+        return Promise.resolve(window.XLSX);
+    }
+
+    if (nmtgXlsxPromise) {
+        return nmtgXlsxPromise;
+    }
+
+    function attempt() {
+
+        return new Promise((resolve, reject) => {
+
+            const script = document.createElement("script");
+
+            let finished = false;
+
+            function finish(error) {
+
+                if (finished) return;
+
+                finished = true;
+                clearTimeout(timer);
+
+                script.onload = null;
+                script.onerror = null;
+
+                if (error) {
+                    script.remove();
+                    reject(error);
+                } else {
+                    resolve(window.XLSX);
+                }
+            }
+
+            const timer = setTimeout(() => {
+                finish(new Error("Excel library loading timed out."));
+            }, 15000);
+
+            script.src =
+                "/static/vendor/sheetjs/0.20.3/xlsx.full.min.js";
+
+            script.onload = () => {
+
+                if (nmtgXlsxReady()) {
+                    finish(null);
+                } else {
+                    finish(new Error(
+                        "Invalid JMS Excel library."
+                    ));
+                }
+            };
+
+            script.onerror = () => {
+                finish(new Error(
+                    "JMS Excel library temporarily unavailable."
+                ));
+            };
+
+            document.head.appendChild(script);
+        });
+    }
+
+    nmtgXlsxPromise = (async () => {
+
+        let lastError;
+
+        for (let i = 0; i < 3; i++) {
+
+            try {
+                return await attempt();
+
+            } catch (error) {
+
+                lastError = error;
+
+                if (i < 2) {
+                    await new Promise(resolve =>
+                        setTimeout(resolve, 500 * (i + 1))
+                    );
+                }
+            }
+        }
+
+        throw lastError;
+
+    })().finally(() => {
+
+        // Never retain a failed loading promise.
+        nmtgXlsxPromise = null;
+    });
+
+    return nmtgXlsxPromise;
 }
 
 async function exportExcel() {
   exportLoading.value = true;
   errorMessage.value = "";
   try {
-    const XLSX = await loadXlsx();
+    await loadXlsx();
     const data = await apiJson(
       "/api/data/job_cards?" + buildPpcParams({ exportAll: true }).toString()
     );
     const exportRows = Array.isArray(data.data) ? data.data : [];
-    const columns = visibleColumns.value;
+    const columns = standardExportColumns();
 
-    const aoa = [columns.map(function (c) { return c.label; })];
-    exportRows.forEach(function (row) {
-      aoa.push(columns.map(function (c) {
+    const headers = columns.map(function (c) { return c.label; });
+    const rows = exportRows.map(function (row) {
+      return columns.map(function (c) {
         const val = displayValue(row, c);
         return val === "\u2014" ? "" : val;
-      }));
+      });
     });
-
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = columns.map(function (c) {
-      return { wch: Math.max(10, Math.min(42, Math.round((c.width || 120) / 7))) };
-    });
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Data View");
 
     const d = new Date();
     const stamp = d.getFullYear() +
       String(d.getMonth() + 1).padStart(2, "0") +
       String(d.getDate()).padStart(2, "0");
-    XLSX.writeFile(wb, "Data View " + stamp + ".xlsx");
+    if (!window.ERP?.export?.excel) {
+      throw new Error("JMS offline export helper is unavailable.");
+    }
+    window.ERP.export.excel({
+      headers,
+      rows,
+      widths: columns.map(function (c) {
+        return Math.max(10, Math.min(42, Math.round((c.width || 120) / 7)));
+      }),
+      sheetName: "Data View",
+      filename: "Data View " + stamp + ".xlsx"
+    });
   } catch (err) {
     errorMessage.value = err.message || "Export failed.";
   } finally {
@@ -2583,8 +3609,7 @@ async function exportCsv() {
                 : [];
 
 
-        const columns =
-            visibleColumns.value;
+        const columns = standardExportColumns();
 
 
         const matrix = [
@@ -2708,7 +3733,7 @@ function handleDocumentClick(event) {
             ".dvv-header-filter-popover"
         ) &&
         !target.closest(
-            ".dvv-th-filter"
+            ".dvv-th-filter, .erp-grid-filter"
         )
     ) {
 
@@ -2855,6 +3880,576 @@ onBeforeUnmount(
 
     }
 );
+
+// NMTG_DATA_VIEW_TABLE_V1
+
+const standardTableRef = ref(null);
+
+const desktopStandardColumns = computed(() => [
+    ...baseColumns.value.map(column => ({
+        ...column,
+        visible: visibleColumns.value.some(
+            c => c.key === column.key
+        ),
+        sortable: !column.noSort,
+        filterable: isFilterable(column.key)
+    })),
+    {
+        key: "__nmtg_actions",
+        label: "Actions",
+        width: 92,
+        pinRight: true,
+        hideable: false,
+        resizable: false,
+        searchable: false
+    }
+]);
+
+
+// NMTG_MOBILE_COLUMNS_V2
+
+const mobileTableLayout = ref(window.innerWidth <= 768);
+
+function syncMobileTableLayout() {
+    mobileTableLayout.value = window.innerWidth <= 768;
+}
+
+onMounted(() => {
+    window.addEventListener("resize", syncMobileTableLayout);
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener("resize", syncMobileTableLayout);
+});
+
+// NMTG_SHARED_MOBILE_PROFILE_V1
+
+const standardMobileColumns = computed(() => {
+
+    const columns = ["job_card_no", "wip_status"].map(key => {
+        const column = desktopStandardColumns.value.find(
+            c => c.key === key
+        );
+
+        if (!column)
+            throw new Error("Required mobile column missing: " + key);
+
+        return {
+            ...column,
+            visible: true,
+            hideable: false,
+            resizable: false,
+            width: key === "job_card_no" ? 110 : 150
+        };
+    });
+
+    columns.push({
+        key: "__nmtg_edit",
+        label: "Edit",
+        width: 44,
+        hideable: false,
+        resizable: false,
+        searchable: false,
+        sortable: false,
+        filterable: false
+    });
+
+    if (canDeleteJobCard) {
+        columns.push({
+            key: "__nmtg_delete",
+            label: "Delete",
+            width: 46,
+            hideable: false,
+            resizable: false,
+            searchable: false,
+            sortable: false,
+            filterable: false
+        });
+    }
+
+    return columns;
+});
+
+const standardSort = computed(() => ({
+    key: sortCol.value,
+    direction: sortOrder.value
+}));
+
+const standardActiveFilters = computed(() =>
+    baseColumns.value
+        .filter(c => isExcelFilterActive(c.key))
+        .map(c => c.key)
+);
+
+const standardPreferenceKey = computed(() =>
+    "data-view:" + columnStorageKey + ":" + jcView.value + ":cutsize-v2"
+);
+
+function standardRowKey(row) {
+    return String(row.item_id || "") + ":" +
+        String(row.job_card_no || "") + ":" +
+        String(row.item_name || "");
+}
+
+function standardPageChange(value) {
+    if (loading.value) return;
+
+    if (value < page.value) previousPage();
+    else if (value > page.value) nextPage();
+}
+
+function standardPageSizeChange(value) {
+    if (loading.value) return;
+    if (!perPageOptions.includes(value)) return;
+
+    perPage.value = value;
+    changePerPage();
+}
+
+function standardExportColumns() {
+    if (mobileTableLayout.value)
+        return visibleColumns.value;
+
+    const columns =
+        standardTableRef.value?.getVisibleColumns();
+
+    return columns
+        ? columns.filter(c => c.key !== "__nmtg_actions")
+        : visibleColumns.value;
+}
+
+function resetStandardColumns() {
+    standardTableRef.value?.resetColumnLayout();
+}
+
+
+// NMTG_NATIVE_PRIORITY_V1
+
+const priorityPending = ref({});
+let priorityRefreshNeeded = false;
+
+async function toggleNativePriority(row) {
+    const id = Number(row.item_id);
+
+    if (!Number.isSafeInteger(id) || id <= 0) {
+        stageToast("Invalid Job Card item ID", "error");
+        return;
+    }
+
+    if (priorityPending.value[id]) return;
+
+    const next = Number(row.is_priority || 0) ? 0 : 1;
+
+    priorityPending.value[id] = true;
+
+    const controller = new AbortController();
+
+    const timeout = setTimeout(
+        () => controller.abort(), 20000
+    );
+
+    try {
+        const data = await apiJson(
+            "/api/job_card_item/priority",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                signal: controller.signal,
+                body: JSON.stringify({
+                    item_id: id,
+                    is_priority: next
+                })
+            }
+        );
+
+        const saved = Number(data.is_priority);
+
+        if (saved !== 0 && saved !== 1)
+            throw new Error("Invalid priority response");
+
+        row.is_priority = saved;
+
+        for (const item of rows.value) {
+            if (Number(item.item_id) === id)
+                item.is_priority = saved;
+        }
+
+        priorityRefreshNeeded = true;
+
+        stageToast(
+            saved ? "Marked as Urgent" : "Marked as Regular",
+            "success"
+        );
+
+    } catch (error) {
+        if (error.name === "AbortError") {
+            priorityRefreshNeeded = true;
+
+            stageToast(
+                "Request timed out. Refresh to verify priority.",
+                "error"
+            );
+        } else {
+            stageToast(
+                error.message || "Priority update failed",
+                "error"
+            );
+        }
+    } finally {
+        clearTimeout(timeout);
+
+        delete priorityPending.value[id];
+
+        if (
+            priorityRefreshNeeded &&
+            !Object.keys(priorityPending.value).length
+        ) {
+            priorityRefreshNeeded = false;
+
+            if (activeTab.value === "ppc") {
+                void loadPpcData();
+            }
+        }
+    }
+}
+
+
+
+// NMTG_AUTHORIZED_DELETE_V1
+
+const canDeleteJobCard =
+    bootstrap.canDeleteJobCard === true;
+
+const deleteOpen = ref(false);
+const deleteTarget = ref("");
+const deleteConfirmation = ref("");
+const deleteBusy = ref(false);
+const deleteError = ref("");
+
+function openJobCardDelete(row) {
+    if (!canDeleteJobCard || deleteBusy.value)
+        return;
+
+    const jc = String(row.job_card_no ?? "").trim();
+
+    if (!jc) {
+        stageToast("Invalid Job Card number", "error");
+        return;
+    }
+
+    deleteTarget.value = jc;
+    deleteConfirmation.value = "";
+    deleteError.value = "";
+    deleteOpen.value = true;
+}
+
+function closeJobCardDelete() {
+    if (deleteBusy.value) return;
+
+    deleteOpen.value = false;
+    deleteTarget.value = "";
+    deleteConfirmation.value = "";
+    deleteError.value = "";
+}
+
+async function confirmJobCardDelete() {
+    if (
+        !canDeleteJobCard ||
+        deleteBusy.value ||
+        !deleteTarget.value ||
+        deleteConfirmation.value.trim() !== deleteTarget.value
+    ) return;
+
+    deleteBusy.value = true;
+    deleteError.value = "";
+
+    try {
+        const result = await apiJson(
+            "/api/job_card_item/soft_delete",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    job_card_no: deleteTarget.value
+                })
+            }
+        );
+
+        if (result.success !== true)
+            throw new Error("Deletion was not confirmed");
+
+        stageToast(
+            "Job Card " + deleteTarget.value + " deleted",
+            "success"
+        );
+
+        deleteOpen.value = false;
+
+        if (activeTab.value === "ppc") {
+            page.value = 1;
+            void loadPpcData();
+        }
+
+    } catch (error) {
+        deleteError.value =
+            (error.message || "Deletion failed") +
+            ". Refresh and verify the record before retrying.";
+
+        deleteConfirmation.value = "";
+    } finally {
+        deleteBusy.value = false;
+    }
+}
+
+
+
+// NMTG_WIP_DETAIL_TABLE_V1
+
+const wipStandardDetailColumns = [
+    {
+        key: "job_card_no",
+        label: "JC No",
+        width: 120
+    },
+    {
+        key: "item_name",
+        label: "Item",
+        width: 280,
+        align: "left"
+    },
+    {
+        key: "changed_by",
+        label: "Completed By",
+        width: 160
+    },
+    {
+        key: "changed_at_ist",
+        label: "Completed At",
+        width: 180
+    },
+    {
+        key: "advanced_to",
+        label: "Advanced To",
+        width: 180
+    }
+].map(column => ({
+    ...column,
+    sortable: false,
+    filterable: false,
+    format: value => text(value)
+}));
+
+const wipStandardDetailRows = computed(() =>
+    wipDetailRows.value.map((row, index) => ({
+        ...row,
+        __nmtgWipKey: index + ":" + row.job_card_no
+    }))
+);
+
+
+
+// NMTG_WIP_MATRIX_NATIVE_V1
+
+const wipMatrixRef = ref(null);
+const wipProcessSearch = ref("");
+
+const wipHideEmpty = ref(
+    localStorage.getItem("jms_wip_matrix_hide_empty") === "1"
+);
+
+watch(wipHideEmpty, value => {
+    try {
+        localStorage.setItem(
+            "jms_wip_matrix_hide_empty",
+            value ? "1" : "0"
+        );
+    } catch {}
+});
+
+function wipCount(row, process) {
+    const count = Number(row[process] || 0);
+    return Number.isFinite(count) ? count : 0;
+}
+
+const wipProcessStats = computed(() =>
+    wipProcesses.value.map((process, index) => ({
+        key: "__wip_process_" + index,
+        process,
+        total: wipRows.value.reduce(
+            (sum, row) => sum + wipCount(row, process), 0
+        )
+    }))
+);
+
+const wipVisibleStats = computed(() => {
+    const query = wipProcessSearch.value
+        .trim().toLowerCase();
+
+    return wipProcessStats.value.filter(stat =>
+        (!query || stat.process.toLowerCase().includes(query)) &&
+        (!wipHideEmpty.value || stat.total > 0)
+    );
+});
+
+const wipVisibleTotal = computed(() =>
+    wipVisibleStats.value.reduce(
+        (sum, stat) => sum + stat.total, 0
+    )
+);
+
+const wipTopStat = computed(() => {
+    let top = null;
+
+    for (const stat of wipVisibleStats.value) {
+        if (stat.total > 0 && (!top || stat.total > top.total))
+            top = stat;
+    }
+
+    return top;
+});
+
+const wipPeak = computed(() => {
+    let peak = { count: 0, date: null, key: null };
+
+    for (const stat of wipVisibleStats.value) {
+        for (const row of wipRows.value) {
+            const count = wipCount(row, stat.process);
+
+            if (count > peak.count) {
+                peak = {
+                    count,
+                    date: row.date,
+                    key: stat.key
+                };
+            }
+        }
+    }
+
+    return peak;
+});
+
+const wipStandardColumns = computed(() => [
+    {
+        key: "date",
+        label: "Date",
+        width: 130,
+        align: "left",
+        cellClass: "dvv-wip-date-cell",
+        hideable: false
+    },
+    ...wipVisibleStats.value.map(stat => ({
+        ...stat,
+        label: stat.process,
+        width: 145,
+        cellClass: "dvv-wip-number"
+    }))
+]);
+
+function wipDayTotal(row) {
+    return wipVisibleStats.value.reduce(
+        (sum, stat) => sum + wipCount(row, stat.process), 0
+    );
+}
+
+function wipMatrixCellClass(row, column) {
+    if (column.key === "date") return "";
+
+    return {
+        "wse2-load-cell": wipCount(row, column.process) > 0,
+        "wse2-top-process":
+            column.key === wipTopStat.value?.key,
+        "wse2-peak-cell":
+            row.date === wipPeak.value.date &&
+            column.key === wipPeak.value.key
+    };
+}
+
+function wipMatrixCellStyle(row, column) {
+    if (column.key === "date" || !wipPeak.value.count)
+        return null;
+
+    const count = wipCount(row, column.process);
+
+    return count > 0
+        ? {
+            "--wse2-load":
+                Math.max(
+                    8, Math.min(100, count / wipPeak.value.count * 100)
+                ) + "%"
+        }
+        : null;
+}
+
+function focusNativeTopProcess() {
+    const top = wipTopStat.value;
+
+    if (!top) {
+        stageToast("No active process found", "error");
+        return;
+    }
+
+    const header = wipMatrixRef.value?.querySelector(
+        'th[data-key="' + top.key + '"]'
+    );
+
+    header?.scrollIntoView({
+        behavior: "smooth",
+        inline: "center",
+        block: "nearest"
+    });
+}
+
+function exportNativeWipMatrix() {
+    function escapeCsv(value) {
+        let text = String(value ?? "");
+
+        // Prevent spreadsheet formula injection.
+        if (/^[=+@-]/.test(text) && text !== "?")
+            text = "'" + text;
+
+        return '"' + text.replace(/"/g, '""') + '"';
+    }
+
+    const stats = wipVisibleStats.value;
+
+    const records = [
+        ["Date", ...stats.map(stat => stat.process)],
+        ...wipRows.value.map(row => [
+            formatDate(row.date),
+            ...stats.map(stat =>
+                wipCount(row, stat.process) || String.fromCharCode(8212)
+            )
+        ])
+    ];
+
+    const csv = records.map(row =>
+        row.map(escapeCsv).join(",")
+    ).join("\r\n");
+
+    const url = URL.createObjectURL(
+        new Blob(["\uFEFF", csv], {
+            type: "text/csv;charset=utf-8"
+        })
+    );
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.download =
+        "wip-summary-" + new Date().toISOString().slice(0, 10) + ".csv";
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    stageToast("Visible WIP Summary exported", "success");
+}
+
 </script>
 
 
@@ -3344,316 +4939,62 @@ onBeforeUnmount(
                  TABLE CARD
             ============================================== -->
 
-            <section class="dvv-table-card">
+            
+<NMTGStandardTable
+    ref="standardTableRef"
+    :key="jcView"
+    :columns="desktopStandardColumns"
+    :mobile-columns="standardMobileColumns"
+    :rows="rows"
+    :row-key="standardRowKey"
+    :total="total"
+    :page="page"
+    :page-size="perPage"
+    :page-size-options="perPageOptions"
+    :sort="standardSort"
+    :active-filters="standardActiveFilters"
+    :row-class="rowClass"
+    :cell-class-for="cellClass"
+    :preference-key="standardPreferenceKey"
+     
+     
+    :loading="loading && !rows.length"
+    :busy="loading"
+    :client-side="false"
+    external-toolbar
+    @sort="sortBy"
+    @filter="openHeaderFilter"
+    @page-change="standardPageChange"
+    @page-size-change="standardPageSizeChange"
+    @row-click="openDetail"
+>
+    <template #cell-default="{ row, column }">
+        
 
+<!-- URGENT -->
 
-                <div class="dvv-table-info">
+<template v-if="column.key === 'is_priority'">
 
-                    <div>
+    <button
+        type="button"
+        data-native-priority="true"
+        class="dv-priority-control"
+        :class="Number(row.is_priority || 0)
+            ? 'dv-priority-urgent'
+            : 'dv-priority-regular'"
+        :disabled="!!priorityPending[row.item_id]"
+        @click.stop="toggleNativePriority(row)"
+    >
+        {{ priorityPending[row.item_id]
+            ? "Saving..."
+            : Number(row.is_priority || 0)
+                ? "URGENT"
+                : "Mark Urgent" }}
+    </button>
 
-                        <strong>
-                            PPC Records
-                        </strong>
+</template>
 
-                        <span>
-                            {{
-                                Number(total || 0)
-                                    .toLocaleString(
-                                        'en-IN'
-                                    )
-                            }}
-                            records
-                        </span>
-
-                    </div>
-
-
-                    <div class="dvv-table-info-right">
-
-                        <span>
-                            {{
-                                visibleColumns.length
-                            }}
-                            columns visible
-                        </span>
-
-                        <span>
-                            Click WIP status for
-                            stage preview
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div
-                    v-if="
-                        loading &&
-                        !rows.length
-                    "
-                    class="dvv-table-loading"
-                >
-
-                    <Skeleton
-                        v-for="n in 10"
-                        :key="n"
-                        height="39px"
-                        class="dvv-skeleton"
-                    />
-
-                </div>
-
-
-                <div
-                    v-else
-                    class="dvv-table-scroll"
-                >
-
-                    <table class="dvv-table">
-
-                        <thead>
-
-                            <tr>
-
-                                <th
-                                    v-for="
-                                        column
-                                        in visibleColumns
-                                    "
-                                    :key="column.key"
-                                    :style="{
-                                        minWidth:
-                                            column.width +
-                                            'px',
-                                        width:
-                                            column.width +
-                                            'px'
-                                    }"
-                                    :data-key="
-                                        column.key
-                                    "
-                                >
-
-                                    <div class="dvv-th-inner">
-
-                                        <button
-                                            type="button"
-                                            class="dvv-th-sort"
-                                            :class="{
-                                                disabled:
-                                                    column.noSort
-                                            }"
-                                            @click="
-                                                sortBy(
-                                                    column
-                                                )
-                                            "
-                                        >
-
-                                            <span>
-                                                {{
-                                                    column.label
-                                                }}
-                                            </span>
-
-
-                                            <i
-                                                v-if="
-                                                    !column.noSort
-                                                "
-                                                :class="
-                                                    sortIcon(
-                                                        column
-                                                    )
-                                                "
-                                            ></i>
-
-                                        </button>
-
-
-                                        <button
-                                            v-if="
-                                                isFilterable(
-                                                    column.key
-                                                )
-                                            "
-                                            type="button"
-                                            class="dvv-th-filter"
-                                            :class="{
-                                                active:
-                                                    isExcelFilterActive(
-                                                        column.key
-                                                    )
-                                            }"
-                                            title="Filter column"
-                                            @click="
-                                                openHeaderFilter(
-                                                    $event,
-                                                    column
-                                                )
-                                            "
-                                        >
-
-                                            <i
-                                                class="pi pi-filter"
-                                            ></i>
-
-                                        </button>
-
-                                    </div>
-
-                                </th>
-
-
-                                <th
-                                    class="dvv-action-head"
-                                >
-                                    Actions
-                                </th>
-
-                            </tr>
-
-                        </thead>
-
-
-                        <tbody>
-
-                            <tr
-                                v-if="
-                                    !loading &&
-                                    !rows.length
-                                "
-                            >
-
-                                <td
-                                    :colspan="
-                                        visibleColumns.length +
-                                        1
-                                    "
-                                    class="dvv-empty"
-                                >
-
-                                    <i
-                                        class="pi pi-search"
-                                    ></i>
-
-                                    <strong>
-                                        No records found
-                                    </strong>
-
-                                    <span>
-                                        Change search or
-                                        filters and try
-                                        again.
-                                    </span>
-
-                                </td>
-
-                            </tr>
-
-
-                            <tr
-                                v-for="
-                                    row
-                                    in rows
-                                "
-                                v-else
-                                :key="
-                                    String(
-                                        row.item_id ||
-                                        ''
-                                    ) +
-                                    ':' +
-                                    String(
-                                        row.job_card_no ||
-                                        ''
-                                    ) +
-                                    ':' +
-                                    String(
-                                        row.item_name ||
-                                        ''
-                                    )
-                                "
-                                :class="
-                                    rowClass(row)
-                                "
-                                @click="
-                                    openDetail(row)
-                                "
-                            >
-
-                                <td
-                                    v-for="
-                                        column
-                                        in visibleColumns
-                                    "
-                                    :key="
-                                        column.key
-                                    "
-                                    :class="
-                                        cellClass(
-                                            row,
-                                            column
-                                        )
-                                    "
-                                    :data-key="
-                                        column.key
-                                    "
-                                >
-
-
-                                    <!-- URGENT -->
-
-                                    <template
-                                        v-if="
-                                            column.key ===
-                                            'is_priority'
-                                        "
-                                    >
-
-                                        <button
-                                            type="button"
-                                            class="dvv-priority"
-                                            :class="{
-                                                active:
-                                                    Number(
-                                                        row.is_priority ||
-                                                        0
-                                                    )
-                                            }"
-                                            :title="
-                                                Number(
-                                                    row.is_priority ||
-                                                    0
-                                                )
-                                                    ? 'Urgent'
-                                                    : 'Normal Priority'
-                                            "
-                                            @click.stop="
-                                                openPriorityPreview(
-                                                    row
-                                                )
-                                            "
-                                        >
-
-                                            <i
-                                                :class="
-                                                    Number(
-                                                        row.is_priority ||
-                                                        0
-                                                    )
-                                                        ? 'pi pi-star-fill'
-                                                        : 'pi pi-star'
-                                                "
-                                            ></i>
-
-                                        </button>
-
-                                    </template>
-
-
-                                    <!-- JC NUMBER -->
+<!-- JC NUMBER -->
 
                                     <template
                                         v-else-if="
@@ -3693,10 +5034,9 @@ onBeforeUnmount(
                                         <button
                                             type="button"
                                             class="dvv-wip-pill"
+ :title="wipColorTitle(row)"
                                             :class="
-                                                wipClass(
-                                                    row.wip_status
-                                                )
+                                                wipClass(row.wip_status, row)
                                             "
                                             @click.stop="
                                                 openStagePreview(
@@ -3821,34 +5161,21 @@ onBeforeUnmount(
 
                                     </template>
 
-                                </td>
+                                
+    </template>
 
+    <template #cell-__nmtg_actions="{ row }">
+        <div class="nmtg-actions"
+             style="display:flex;gap:4px;justify-content:center"
+             @click.stop>
+            
 
-                                <!-- ACTIONS -->
-
-                                <td
-                                    class="dvv-row-actions"
-                                    @click.stop
-                                >
-
-                                    <button
-                                        type="button"
-                                        title="View"
-                                        @click="
-                                            openDetail(
-                                                row
-                                            )
-                                        "
-                                    >
-                                        <i
-                                            class="pi pi-eye"
-                                        ></i>
-                                    </button>
+                                    <!-- NMTG_ROW_CLICK_DETAIL_V1 -->
 
 
                                     <button
                                         type="button"
-                                        title="Edit Preview"
+                                        v-if="nmtgCanOpenEdit(row)" title="Edit Job Card"
                                         @click="
                                             openEditPreview(
                                                 row
@@ -3860,119 +5187,57 @@ onBeforeUnmount(
                                         ></i>
                                     </button>
 
-                                </td>
-
-                            </tr>
-
-                        </tbody>
-
-                    </table>
-
-                </div>
-
-
-                <!-- =========================================
-                     PAGINATION
-                ========================================== -->
-
-                <footer class="dvv-pagination">
-
-                    <div class="dvv-page-count">
-
-                        Showing
-
-                        <strong>
-                            {{ firstRecord }}
-                        </strong>
-
-                        –
-
-                        <strong>
-                            {{ lastRecord }}
-                        </strong>
-
-                        of
-
-                        <strong>
-                            {{
-                                Number(total || 0)
-                                    .toLocaleString(
-                                        'en-IN'
-                                    )
-                            }}
-                        </strong>
-
-                    </div>
+<button
+    v-if="canDeleteJobCard"
+    type="button"
+    title="Delete Job Card"
+    aria-label="Delete Job Card"
+    class="nmtg-delete-job-card"
+    @click.stop="openJobCardDelete(row)"
+>
+    <i class="pi pi-trash"></i>
+</button>
 
 
-                    <div class="dvv-pagination-actions">
 
-                        <span>
-                            Rows
-                        </span>
+                                
+        </div>
+    </template>
 
+<template #cell-__nmtg_edit="{ row }">
+    <div class="nmtg-actions" @click.stop>
+        <button
+                                        type="button"
+                                        v-if="nmtgCanOpenEdit(row)" title="Edit Job Card"
+                                        @click="
+                                            openEditPreview(
+                                                row
+                                            )
+                                        "
+                                    >
+                                        <i
+                                            class="pi pi-pencil"
+                                        ></i>
+                                    </button>
+    </div>
+</template>
 
-                        <Select
-                            v-model="perPage"
-                            :options="
-                                perPageOptions
-                            "
-                            class="dvv-per-page"
-                            @change="
-                                changePerPage
-                            "
-                        />
+<template #cell-__nmtg_delete="{ row }">
+    <div class="nmtg-actions" @click.stop>
+        <button
+    v-if="canDeleteJobCard"
+    type="button"
+    title="Delete Job Card"
+    aria-label="Delete Job Card"
+    class="nmtg-delete-job-card"
+    @click.stop="openJobCardDelete(row)"
+>
+    <i class="pi pi-trash"></i>
+</button>
+    </div>
+</template>
 
-
-                        <Button
-                            icon="pi pi-angle-left"
-                            severity="secondary"
-                            outlined
-                            size="small"
-                            :disabled="
-                                page <= 1 ||
-                                loading
-                            "
-                            aria-label="Previous Page"
-                            @click="
-                                previousPage
-                            "
-                        />
-
-
-                        <span class="dvv-page-label">
-                            Page
-                            <strong>
-                                {{ page }}
-                            </strong>
-                            of
-                            <strong>
-                                {{ totalPages }}
-                            </strong>
-                        </span>
-
-
-                        <Button
-                            icon="pi pi-angle-right"
-                            severity="secondary"
-                            outlined
-                            size="small"
-                            :disabled="
-                                page >=
-                                    totalPages ||
-                                loading
-                            "
-                            aria-label="Next Page"
-                            @click="
-                                nextPage
-                            "
-                        />
-
-                    </div>
-
-                </footer>
-
-            </section>
+</NMTGStandardTable>
 
         </template>
 
@@ -4093,105 +5358,140 @@ onBeforeUnmount(
 
                 <div
                     v-else
-                    class="dvv-wip-scroll"
+                    class="nmtg-wip-matrix-wrap"
                 >
 
-                    <table class="dvv-wip-table">
+                    
 
-                        <thead>
+<div class="wse2-toolbar nmtg-native-wip-toolbar">
 
-                            <tr>
+    <div class="wse2-search">
+        <i class="pi pi-search"></i>
 
-                                <th class="dvv-wip-date-col">
-                                    Date
-                                </th>
+        <input
+            v-model="wipProcessSearch"
+            placeholder="Find process..."
+            aria-label="Find process"
+        />
+
+        <button
+            v-if="wipProcessSearch"
+            type="button"
+            class="wse2-search-clear visible"
+            aria-label="Clear process search"
+            @click="wipProcessSearch = ''">
+            <i class="pi pi-times"></i>
+        </button>
+    </div>
+
+    <button
+        type="button"
+        class="wse2-action"
+        :class="{ active: wipHideEmpty }"
+        :aria-pressed="wipHideEmpty"
+        @click="wipHideEmpty = !wipHideEmpty">
+        <i class="pi pi-eye-slash"></i>
+        Hide Empty
+    </button>
+
+    <button
+        type="button"
+        class="wse2-action"
+        @click="focusNativeTopProcess">
+        <i class="pi pi-crosshairs"></i>
+        Focus Top Process
+    </button>
+
+    <button
+        type="button"
+        class="wse2-action"
+        @click="exportNativeWipMatrix">
+        <i class="pi pi-download"></i>
+        Export
+    </button>
+
+    <div class="wse2-stats">
+        <div>
+            <span>Processes</span>
+            <strong>
+                {{ wipVisibleStats.length }}/{{ wipProcessStats.length }}
+            </strong>
+        </div>
+
+        <div>
+            <span>Total Completions</span>
+            <strong>{{ wipVisibleTotal }}</strong>
+        </div>
+
+        <div class="wse2-top-stat">
+            <span>Top Process</span>
+            <strong>
+                {{ wipTopStat
+                    ? wipTopStat.process + ' (' + wipTopStat.total + ')'
+                    : '?' }}
+            </strong>
+        </div>
+    </div>
+</div>
+
+<div ref="wipMatrixRef" class="nmtg-native-wip-matrix">
+
+    <NMTGStandardTable
+        :columns="wipStandardColumns"
+        :rows="wipRows"
+        row-key="date"
+        :pagination="false"
+        :column-controls="false"
+        :client-side="false"
+        :cell-class-for="wipMatrixCellClass"
+        :cell-style-for="wipMatrixCellStyle"
+        external-toolbar
+    >
+        <template #header-default="{ column }">
+            <div :class="{
+                'nmtg-wip-top-header':
+                    column.key === wipTopStat?.key
+            }">
+                {{ column.label }}
+
+                <div
+                    v-if="column.key !== 'date'"
+                    class="wse2-process-total">
+                    {{ column.total }} total
+                </div>
+            </div>
+        </template>
+
+        <template #cell-date="{ row }">
+            <div>{{ formatDate(row.date) }}</div>
+            <div class="wse2-day-total">
+                {{ wipDayTotal(row) }} total
+            </div>
+        </template>
+
+        <template #cell-default="{ row, column }">
+
+            <button
+                v-if="wipCount(row, column.process) > 0"
+                type="button"
+                class="nmtg-wip-count"
+                :title="column.process + ' - ' + formatDate(row.date)"
+                @click.stop="openWipDetail(
+                    row.date,
+                    column.process,
+                    wipCount(row, column.process)
+                )">
+                {{ wipCount(row, column.process) }}
+            </button>
+
+            <span v-else class="nmtg-wip-zero">&mdash;</span>
+
+        </template>
+    </NMTGStandardTable>
+
+</div>
 
 
-                                <th
-                                    v-for="
-                                        process
-                                        in wipProcesses
-                                    "
-                                    :key="process"
-                                >
-                                    {{ process }}
-                                </th>
-
-                            </tr>
-
-                        </thead>
-
-
-                        <tbody>
-
-                            <tr
-                                v-for="
-                                    row
-                                    in wipRows
-                                "
-                                :key="row.date"
-                            >
-
-                                <td class="dvv-wip-date-cell">
-
-                                    {{
-                                        formatDate(
-                                            row.date
-                                        )
-                                    }}
-
-                                </td>
-
-
-                                <td
-                                    v-for="
-                                        process
-                                        in wipProcesses
-                                    "
-                                    :key="process"
-                                    class="dvv-wip-number"
-                                >
-
-                                    <button
-                                        v-if="
-                                            Number(
-                                                row[
-                                                    process
-                                                ] || 0
-                                            ) > 0
-                                        "
-                                        type="button"
-                                        @click="
-                                            openWipDetail(
-                                                row.date,
-                                                process,
-                                                row[
-                                                    process
-                                                ]
-                                            )
-                                        "
-                                    >
-
-                                        {{
-                                            row[
-                                                process
-                                            ]
-                                        }}
-
-                                    </button>
-
-
-                                    <span v-else>
-                                        —
-                                    </span>
-
-                                </td>
-
-                            </tr>
-
-                        </tbody>
-
-                    </table>
 
                 </div>
 
@@ -4236,7 +5536,13 @@ onBeforeUnmount(
             </div>
 
 
-            <div class="dvv-column-list">
+            <button type="button"
+        class="dvv-link-button"
+        @click="resetStandardColumns">
+        Reset column order and width
+    </button>
+
+    <div class="dvv-column-list">
 
                 <label
                     v-for="
@@ -4359,46 +5665,7 @@ onBeforeUnmount(
             </div>
 
 
-            <div class="dvv-filter-sort-actions">
-
-                <button
-                    type="button"
-                    @click="
-                        sortCol =
-                            headerFilter.key;
-                        sortOrder = 'asc';
-                        page = 1;
-                        closeHeaderFilter();
-                        loadPpcData();
-                    "
-                >
-
-                    <i class="pi pi-sort-amount-up"></i>
-
-                    Sort A → Z
-
-                </button>
-
-
-                <button
-                    type="button"
-                    @click="
-                        sortCol =
-                            headerFilter.key;
-                        sortOrder = 'desc';
-                        page = 1;
-                        closeHeaderFilter();
-                        loadPpcData();
-                    "
-                >
-
-                    <i class="pi pi-sort-amount-down"></i>
-
-                    Sort Z → A
-
-                </button>
-
-            </div>
+            <!-- Sorting remains in the column header -->
 
 
             <div class="dvv-filter-search">
@@ -4630,7 +5897,28 @@ onBeforeUnmount(
                         "
                     >
 
-                        <div class="dvv-detail-title">
+                        <div v-if="mobileTableLayout && canSeePriority && sideRow"
+          class="nmtg-mobile-priority">
+
+        <button
+            type="button"
+            class="dv-priority-control"
+            :class="Number(sideRow.is_priority || 0)
+                ? 'dv-priority-urgent'
+                : 'dv-priority-regular'"
+            :disabled="!!priorityPending[sideRow.item_id]"
+            @click.stop="toggleNativePriority(sideRow)"
+        >
+            {{ priorityPending[sideRow.item_id]
+                ? "Saving..."
+                : Number(sideRow.is_priority || 0)
+                    ? "Mark as Regular"
+                    : "Mark as Urgent" }}
+        </button>
+
+    </div>
+
+    <div class="dvv-detail-title">
 
                             <div>
 
@@ -4801,11 +6089,9 @@ onBeforeUnmount(
 
                                 <span
                                     class="dvv-wip-pill"
+ :title="wipColorTitle(sideRow)"
                                     :class="
-                                        wipClass(
-                                            sideRow
-                                                ?.wip_status
-                                        )
+                                        wipClass(sideRow?.wip_status, sideRow)
                                     "
                                 >
                                     {{
@@ -4899,245 +6185,300 @@ onBeforeUnmount(
 
 
 
-                        <div class="dvv-preview-form">
+                        
 
-                            <label>
+<!-- NMTG_NATIVE_JOB_CARD_EDIT_V1 -->
 
-                                <span>
-                                    JC No
-                                </span>
+<form
+    class="nmtg-native-edit"
+    @submit.prevent="nmtgSaveJobCard"
+>
 
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.job_card_no ||
-                                        ''
-                                    "
-                                    readonly
-                                />
+    <div class="dvv-preview-form">
 
-                                <small
-                                    v-if="
-                                        fieldEditable(
-                                            'job_card_no'
-                                        )
-                                    "
-                                >
-                                    Editable on original page
-                                </small>
+        <label
+            v-for="field in nmtgEditVisibleFields"
+            :key="field.key"
+            :class="{ wide: field.wide }"
+        >
 
-                            </label>
+            <span>{{ field.label }}</span>
 
+            <input
+                v-model="nmtgEditForm[field.key]"
+                :type="field.numeric ? 'number' : 'text'"
+                :step="field.numeric ? 'any' : undefined"
+                :min="field.numeric ? 0 : undefined"
+                :readonly="!nmtgEditCan(field.key)"
+                :disabled="nmtgEditBusy"
+                :class="{
+                    'nmtg-edit-allowed':
+                        nmtgEditCan(field.key)
+                }"
+            />
 
-                            <label>
+        </label>
 
-                                <span>
-                                    SO No
-                                </span>
+        <label
+            v-if="nmtgEditDispatch()"
+            class="wide"
+        >
 
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.so_no ||
-                                        ''
-                                    "
-                                    readonly
-                                />
+            <span>Delivery Date</span>
 
-                            </label>
+            <input
+                v-model="nmtgEditForm.delivery_date"
+                type="date"
+                class="nmtg-edit-allowed"
+                :disabled="nmtgEditBusy"
+            />
 
+        </label>
 
-                            <label>
+        <label
+            v-if="nmtgEditDateChanged"
+            class="wide nmtg-dd-change-reason"
+        >
 
-                                <span>
-                                    Customer
-                                </span>
+            <span>Delivery Date Change Reason *</span>
 
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.customer_name ||
-                                        ''
-                                    "
-                                    readonly
-                                />
+            <small>
+                {{ nmtgEditOriginal?.delivery_date || '-' }}
+                &rarr;
+                {{ nmtgEditForm.delivery_date }}
+            </small>
 
-                            </label>
+            <textarea
+                v-model="nmtgEditReason"
+                rows="3"
+                required
+                class="nmtg-edit-allowed"
+                :disabled="nmtgEditBusy"
+                placeholder="Enter reason for changing delivery date"
+            ></textarea>
 
+        </label>
 
-                            <label>
+        <label
+            v-if="!nmtgEditDispatchOnly(nmtgEditOriginal)"
+            class="wide nmtg-edit-subcontract"
+        >
 
-                                <span>
-                                    WO No
-                                </span>
+            <input
+                v-model="nmtgEditForm.is_subcontract"
+                type="checkbox"
+                :disabled="
+                    nmtgEditBusy ||
+                    !nmtgEditCanVendor()
+                "
+            />
 
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.work_order_no ||
-                                        ''
-                                    "
-                                    readonly
-                                />
+            <span>Subcontracted Process</span>
 
-                            </label>
+        </label>
 
+<div
+            v-if="
+                nmtgEditForm.is_subcontract &&
+                !nmtgEditDispatchOnly(nmtgEditOriginal)
+            "
+            class="wide"
+        >
 
-                            <label>
+            <span>Vendor Name</span>
 
-                                <span>
-                                    Parent Code
-                                </span>
+            
 
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.parent_code ||
-                                        ''
-                                    "
-                                    readonly
-                                />
+<div
+    class="nmtg-stage-picker nmtg-edit-vendor-picker"
+    @click.stop
+    @keydown.esc.stop.prevent="closeEditVendorPicker"
+>
 
-                            </label>
+    <button
+        type="button"
+        class="nmtg-stage-picker-trigger"
+        :aria-expanded="editVendorOpen"
+        :disabled="
+            !nmtgEditCanVendor() ||
+            nmtgEditBusy ||
+            editVendorLoading ||
+            !editVendorOptions.length
+        "
+        @click="toggleEditVendorPicker"
+    >
 
+        <span :class="{
+            'nmtg-picker-placeholder':
+                !nmtgEditForm.vendor_name
+        }">
 
-                            <label>
+            {{
+                editVendorLoading
+                    ? 'Loading subcontractors...'
+                    : nmtgEditForm.vendor_name ||
+                      'Select subcontractor'
+            }}
 
-                                <span>
-                                    Child Code
-                                </span>
+        </span>
 
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.child_code ||
-                                        ''
-                                    "
-                                    readonly
-                                />
+        <i :class="editVendorOpen
+            ? 'pi pi-chevron-up'
+            : 'pi pi-chevron-down'">
+        </i>
 
-                            </label>
+    </button>
 
+    <div
+        v-if="editVendorOpen"
+        class="nmtg-stage-picker-panel"
+    >
 
-                            <label class="wide">
+        <div class="nmtg-stage-picker-search">
 
-                                <span>
-                                    Item Name
-                                </span>
+            <i class="pi pi-search"></i>
 
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.item_name ||
-                                        ''
-                                    "
-                                    readonly
-                                />
+            <input
+                ref="editVendorSearchRef"
+                v-model="editVendorQuery"
+                type="search"
+                placeholder="Search subcontractors..."
+                aria-label="Search subcontractors"
+                autocomplete="off"
+            />
 
-                            </label>
+        </div>
 
+        <div class="nmtg-stage-picker-options">
 
-                            <label class="wide">
+            <button
+                v-for="name in editFilteredVendors"
+                :key="name"
+                type="button"
+                class="nmtg-stage-picker-option"
+                :class="{
+                    selected:
+                        nmtgEditForm.vendor_name === name
+                }"
+                :disabled="nmtgEditBusy"
+                :aria-pressed="
+                    nmtgEditForm.vendor_name === name
+                "
+                @click="selectEditVendor(name)"
+            >
 
-                                <span>
-                                    Material
-                                </span>
+                <span>{{ name }}</span>
 
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.material ||
-                                        ''
-                                    "
-                                    readonly
-                                />
+                <i
+                    v-if="nmtgEditForm.vendor_name === name"
+                    class="pi pi-check"
+                ></i>
 
-                            </label>
+            </button>
 
+            <div
+                v-if="!editFilteredVendors.length"
+                class="nmtg-stage-picker-empty"
+            >
+                No matching subcontractors.
+            </div>
 
-                            <label>
+        </div>
 
-                                <span>
-                                    SO Qty
-                                </span>
+    </div>
 
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.so_qty ??
-                                        ''
-                                    "
-                                    readonly
-                                />
+    <small
+        v-if="editVendorError"
+        class="nmtg-stage-sub-error"
+    >
+        {{ editVendorError }}
+    </small>
 
-                            </label>
+    <button
+        v-if="editVendorError && nmtgEditCanVendor()"
+        type="button"
+        class="nmtg-stage-vendor-retry"
+        :disabled="nmtgEditBusy"
+        @click="loadEditVendors"
+    >
+        Retry loading subcontractors
+    </button>
 
-
-                            <label>
-
-                                <span>
-                                    Actual Qty
-                                </span>
-
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.actual_qty ??
-                                        ''
-                                    "
-                                    readonly
-                                />
-
-                            </label>
-
-
-                            <label class="wide">
-
-                                <span>
-                                    Delivery Date
-                                </span>
-
-                                <input
-                                    :value="
-                                        sideRow
-                                            ?.delivery_date ||
-                                        ''
-                                    "
-                                    readonly
-                                />
-
-                            </label>
-
-
-                            <label class="wide">
-
-                                <span>
-                                    Remarks
-                                </span>
-
-                                <textarea
-                                    :value="
-                                        sideRow
-                                            ?.remarks ||
-                                        ''
-                                    "
-                                    rows="4"
-                                    readonly
-                                ></textarea>
-
-                            </label>
-
-                        </div>
+</div>
 
 
-                        <Button
-                            label="Open Original Data View to Edit"
-                            icon="pi pi-external-link"
-                            class="dvv-full-button"
-                            @click="
-                                openOriginalPage
-                            "
-                        />
+
+        </div>
+
+<label
+            v-if="!nmtgEditDispatchOnly(nmtgEditOriginal)"
+            class="wide"
+        >
+
+            <span>Remarks</span>
+
+            <textarea
+                v-model="nmtgEditForm.remarks"
+                rows="4"
+                :readonly="!nmtgEditCan('remarks')"
+                :disabled="nmtgEditBusy"
+                :class="{
+                    'nmtg-edit-allowed':
+                        nmtgEditCan('remarks')
+                }"
+            ></textarea>
+
+        </label>
+
+        
+
+        
+
+    </div>
+
+    <p
+        v-if="nmtgEditError"
+        class="nmtg-native-edit-error"
+        role="alert"
+    >
+        {{ nmtgEditError }}
+    </p>
+
+    <div class="nmtg-native-edit-actions">
+
+        <button
+            type="button"
+            :disabled="nmtgEditBusy"
+            class="nmtg-edit-cancel"
+            @click="closeSidePanel"
+        >
+            Cancel
+        </button>
+
+        <button
+            type="submit"
+            class="nmtg-edit-save"
+            :disabled="
+                nmtgEditBusy ||
+                !nmtgEditHasChanges
+            "
+        >
+
+            <i :class="nmtgEditBusy
+                ? 'pi pi-spin pi-spinner'
+                : 'pi pi-save'"></i>
+
+            {{ nmtgEditBusy
+                ? 'Saving...'
+                : 'Save Changes' }}
+
+        </button>
+
+    </div>
+
+</form>
+
+
 
                     </template>
 
@@ -5218,15 +6559,174 @@ onBeforeUnmount(
                             </label>
 
                             <div v-if="stageForm.sub" class="dvv-sf-sub">
-                                <label class="dvv-sf">
+                                <div class="dvv-sf">
                                     <span>Vendor</span>
-                                    <input type="text" v-model="stageForm.vendor" placeholder="Vendor or subcontractor" />
-                                </label>
+                                    
+
+    
+
+    
+
+<div
+    class="nmtg-stage-picker"
+    @click.stop
+    @keydown.esc.stop.prevent="nmtgCloseVendorPicker"
+>
+
+    <button
+        ref="nmtgVendorTriggerRef"
+        type="button"
+        class="nmtg-stage-picker-trigger"
+        :aria-expanded="nmtgVendorOpen"
+        :disabled="
+            stageSaving ||
+            nmtgStageVendorLoading ||
+            !nmtgStageVendors.length
+        "
+        @click="nmtgToggleVendorPicker"
+    >
+
+        <span :class="{
+            'nmtg-picker-placeholder': !stageForm.vendor
+        }">
+
+            {{
+                nmtgStageVendorLoading
+                    ? 'Loading subcontractors...'
+                    : stageForm.vendor ||
+                      'Select subcontractor'
+            }}
+
+        </span>
+
+        <i :class="nmtgVendorOpen
+            ? 'pi pi-chevron-up'
+            : 'pi pi-chevron-down'">
+        </i>
+
+    </button>
+
+    <div
+        v-if="nmtgVendorOpen"
+        class="nmtg-stage-picker-panel"
+    >
+
+        <div class="nmtg-stage-picker-search">
+
+            <i class="pi pi-search"></i>
+
+            <input
+                ref="nmtgVendorSearchRef"
+                v-model="nmtgVendorQuery"
+                type="search"
+                placeholder="Search subcontractors..."
+                aria-label="Search subcontractors"
+                autocomplete="off"
+            />
+
+        </div>
+
+        <div
+            class="nmtg-stage-picker-options"
+            role="group"
+            aria-label="Subcontractors"
+        >
+
+            <button
+                v-for="name in nmtgVendorOptions"
+                :key="name"
+                type="button"
+                class="nmtg-stage-picker-option"
+                :class="{
+                    selected: stageForm.vendor === name
+                }"
+                :aria-pressed="stageForm.vendor === name"
+                :disabled="stageSaving"
+                @click="nmtgSelectStageVendor(name)"
+            >
+
+                <span>{{ name }}</span>
+
+                <i
+                    v-if="stageForm.vendor === name"
+                    class="pi pi-check"
+                ></i>
+
+            </button>
+
+            <div
+                v-if="!nmtgVendorOptions.length"
+                class="nmtg-stage-picker-empty"
+            >
+                No matching subcontractors.
+            </div>
+
+        </div>
+
+    </div>
+
+</div>
+
+
+
+
+
+    <small
+        v-if="nmtgStageVendorError"
+        class="nmtg-stage-sub-error"
+    >
+        {{ nmtgStageVendorError }}
+    </small>
+
+    <button
+        v-if="nmtgStageVendorError"
+        type="button"
+        class="nmtg-stage-vendor-retry"
+        :disabled="stageSaving"
+        @click="nmtgLoadStageVendors"
+    >
+        Retry loading subcontractors
+    </button>
+
+
+                                </div>
                                 <label class="dvv-sf">
-                                    <span>Lead days</span>
-                                    <input type="text" inputmode="numeric" v-model="stageForm.leadDays" placeholder="5" />
+                                    <span>Default Lead Days</span>
+                                    
+
+    <div class="nmtg-stage-auto-value">
+
+        <strong>
+            {{ nmtgStageLeadDays === null
+                ? 'Not configured'
+                : nmtgStageLeadDays + ' days' }}
+        </strong>
+
+        <small>From next process default days</small>
+
+    </div>
+
+    <small
+        v-if="nmtgStageLeadDays === null"
+        class="nmtg-stage-sub-error"
+    >
+        Configure the default lead days for
+        {{ previewNextProcess }} before subcontracting.
+    </small>
+
+
                                 </label>
-                                <p v-if="stageExpected" class="dvv-sf-exp">Expected {{ stageExpected }}</p>
+                                <div
+        v-if="stageExpected"
+        class="nmtg-stage-auto-value nmtg-stage-expected"
+    >
+        <small>Expected Completion Date</small>
+        <strong>
+            <i class="pi pi-calendar"></i>
+            {{ stageExpected }}
+        </strong>
+        <small>Automatically calculated</small>
+    </div>
                             </div>
 
                             <div class="dvv-rail-label">Processes</div>
@@ -5240,7 +6740,11 @@ onBeforeUnmount(
                             </div>
 
                             <button type="button" class="dvv-advance" :class="{ confirm: stageConfirm }"
-                                :disabled="!previewNextProcess || stageSaving" @click="submitStageChange">
+                                :disabled="
+        !previewNextProcess ||
+        stageSaving ||
+        (stageForm.sub && !nmtgStageSubcontractReady)
+    " @click="submitStageChange">
                                 <i :class="stageConfirm ? 'pi pi-exclamation-triangle' : 'pi pi-arrow-right'"></i>
                                 <span v-if="stageSaving">Working...</span>
                                 <span v-else-if="stageConfirm">Tap again to confirm</span>
@@ -5434,110 +6938,33 @@ onBeforeUnmount(
 
                     <div class="dvv-wip-detail-table-wrap">
 
-                        <table class="dvv-wip-detail-table">
+                        
 
-                            <thead>
-
-                                <tr>
-                                    <th>JC No</th>
-                                    <th>Item</th>
-                                    <th>Completed By</th>
-                                    <th>Completed At</th>
-                                    <th>Advanced To</th>
-                                </tr>
-
-                            </thead>
-
-
-                            <tbody>
-
-                                <tr
-                                    v-for="
-                                        (
-                                            row,
-                                            index
-                                        )
-                                        in wipDetailRows
-                                    "
-                                    :key="
-                                        index +
-                                        ':' +
-                                        row.job_card_no
-                                    "
-                                >
-
-                                    <td>
-                                        <button
-                                            type="button"
-                                            class="dvv-jc-link"
-                                            @click="
-                                                search =
-                                                    row.job_card_no;
-                                                closeWipDetail();
-                                                switchTab(
-                                                    'ppc'
-                                                );
-                                            "
-                                        >
-                                            {{
-                                                text(
-                                                    row.job_card_no
-                                                )
-                                            }}
-                                        </button>
-                                    </td>
-
-                                    <td>
-                                        {{
-                                            text(
-                                                row.item_name
-                                            )
-                                        }}
-                                    </td>
-
-                                    <td>
-                                        {{
-                                            text(
-                                                row.changed_by
-                                            )
-                                        }}
-                                    </td>
-
-                                    <td>
-                                        {{
-                                            text(
-                                                row.changed_at_ist
-                                            )
-                                        }}
-                                    </td>
-
-                                    <td>
-                                        {{
-                                            text(
-                                                row.advanced_to
-                                            )
-                                        }}
-                                    </td>
-
-                                </tr>
+<NMTGStandardTable
+    :columns="wipStandardDetailColumns"
+    :rows="wipStandardDetailRows"
+    row-key="__nmtgWipKey"
+    :pagination="false"
+    :column-controls="false"
+    :client-side="false"
+    external-toolbar
+>
+    <template #cell-job_card_no="{ row }">
+        <button
+            type="button"
+            class="dvv-jc-link"
+            @click.stop="
+                search = row.job_card_no;
+                closeWipDetail();
+                switchTab('ppc');
+            "
+        >
+            {{ text(row.job_card_no) }}
+        </button>
+    </template>
+</NMTGStandardTable>
 
 
-                                <tr
-                                    v-if="
-                                        !wipDetailRows.length
-                                    "
-                                >
-                                    <td
-                                        colspan="5"
-                                        class="dvv-empty-small"
-                                    >
-                                        No records found.
-                                    </td>
-                                </tr>
-
-                            </tbody>
-
-                        </table>
 
                     </div>
 
@@ -5552,6 +6979,75 @@ onBeforeUnmount(
              PILOT FOOTNOTE
         ================================================== -->
 
-    </main>
+    
+
+<Dialog
+    :visible="deleteOpen"
+    modal
+    header="Delete Job Card"
+    :closable="!deleteBusy"
+    :closeOnEscape="!deleteBusy"
+    :dismissableMask="false"
+    :style="{
+        width: '460px',
+        maxWidth: 'calc(100vw - 24px)'
+    }"
+    @update:visible="value => {
+        if (!value) closeJobCardDelete()
+    }"
+>
+    <div style="font-family:IBM Plex Sans,sans-serif;font-size:14px">
+
+        <p style="font-size:16px;font-weight:600">
+            Job Card: {{ deleteTarget }}
+        </p>
+
+        <p class="nmtg-delete-warning" style="color:#b91c1c;line-height:1.5">
+            This permanently deletes the entire Job Card
+            and associated records. This action cannot be undone.
+        </p>
+
+        <label style="display:block;margin:16px 0 8px">
+            Enter the Job Card number to confirm deletion.
+        </label>
+
+        <InputText
+            v-model="deleteConfirmation"
+            :disabled="deleteBusy"
+            placeholder="Enter Job Card number"
+            autocomplete="off"
+            style="width:100%;font-size:14px"
+        />
+
+        <p v-if="deleteError" style="color:#b91c1c">
+            {{ deleteError }}
+        </p>
+
+    </div>
+
+    <template #footer>
+        <Button
+            label="Cancel"
+            severity="secondary"
+            outlined
+            :disabled="deleteBusy"
+            @click="closeJobCardDelete"
+        />
+
+        <Button
+            label="Delete"
+            severity="danger"
+            icon="pi pi-trash"
+            :loading="deleteBusy"
+            :disabled="
+                deleteBusy ||
+                deleteConfirmation.trim() !== deleteTarget
+            "
+            @click="confirmJobCardDelete"
+        />
+    </template>
+</Dialog>
+
+</main>
 
 </template>

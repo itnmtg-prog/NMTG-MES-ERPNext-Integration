@@ -2744,7 +2744,7 @@ def get_job_cards():
         cursor = conn.cursor(dictionary=True)
         ensure_work_order_columns(cursor)
         cursor.execute("""
-            SELECT jc.job_card_no, jc.so_no, jc.final_status,
+            SELECT jc.job_card_no, jc.so_no, jc.customer_name, jc.final_status,
                    jc.work_order_no, jc.work_order_date,
                    jc.erp_status, jc.created_at,
                    COUNT(ji.id) as item_count
@@ -2754,6 +2754,8 @@ def get_job_cards():
             ORDER BY jc.created_at DESC
         """)
         rows = cursor.fetchall()
+        from routes.dispatch_native_so import decorate_job_cards
+        decorate_job_cards(cursor,rows)
         for r in rows:
             if r.get("work_order_date"):
                 r["work_order_date"] = r["work_order_date"].strftime(

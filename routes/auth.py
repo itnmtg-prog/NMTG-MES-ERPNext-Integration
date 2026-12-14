@@ -496,6 +496,14 @@ def redirect_by_role(role):
     if role == "operator":
         return redirect(url_for("pages.welcome"))
 
+    # NMTG_ALL_DEPARTMENT_LOGIN_FIX_V1
+    # Allow valid JMS department roles to complete login.
+    if role in (
+        "purchase", "ppc", "quality", "assembly",
+        "packaging", "store", "sales", "dispatch"
+    ):
+        return redirect(url_for("pages.welcome"))
+
     # NMTG_AUTH_UNKNOWN_ROLE_LOOP_FIX_V1
     # An authenticated unknown role must never redirect
     # to /login while its session remains authenticated.

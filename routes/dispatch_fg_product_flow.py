@@ -9,7 +9,7 @@ PRODUCTS = {
 }
 
 STAGES = {
-    "ppc": ("Production SFG Status", "derived"),
+    "ppc": ("Production SFG", "derived"),
     "quality": ("Quality Check 1", "derived"),
     "assembly": ("Assembly", "manual"),
     "assembly_qc": ("Quality Check 2", "pending_implementation"),
@@ -37,6 +37,13 @@ PRODUCTS["Other"] = "Other Product"
 PRODUCT_PATHS["Other"] = list(PRODUCT_PATHS["LA"])
 
 
+def movement_destinations(product):
+    destinations = ["Store", "Wooden Packing"]
+    if product not in ("LA", "Clutch"):
+        destinations.append("Direct Dispatch")
+    return destinations
+
+
 def build_product_flow(product, movement_route="Undecided"):
     route = str(movement_route or "Undecided").strip()
 
@@ -44,33 +51,14 @@ def build_product_flow(product, movement_route="Undecided"):
         product = "Other"
 
     path = list(PRODUCT_PATHS[product])
-    options = []
-    selected = None
-    branch_status = "NOT_APPLICABLE"
-
-    if product == "Clutch":
-        options = ["Wooden Packing", "Store"]
-
-        if route == "Wooden Packing":
-            path.append("wooden_packing")
-            selected = route
-            branch_status = "SELECTED"
-
-        elif route == "Store":
-            path.append("store")
-            selected = route
-            branch_status = "SELECTED"
-
-        elif route == "Direct Dispatch":
-            branch_status = "LEGACY_ROUTE_REVIEW_REQUIRED"
-
-        else:
-            branch_status = "AWAITING_SELECTION"
-
-    elif route == "Store":
+    options = movement_destinations(product)
+    selected = route if route in options else None
+    if route == "Wooden Packing":
+        path.append("wooden_packing")
+    if route == "Store":
         path.append("store")
-
-    path.append("dispatch")
+    if route in ("Wooden Packing", "Store", "Direct Dispatch", "Dispatch"):
+        path.append("dispatch")
 
     return {
         "classification_status": ("DEFAULT_ROUTE" if product == "Other" else "CLASSIFIED"),
@@ -86,7 +74,10 @@ def build_product_flow(product, movement_route="Undecided"):
         ],
         "branch_options": options,
         "selected_branch": selected,
-        "branch_status": branch_status,
+        "branch_status": (
+            "LEGACY_ROUTE_REVIEW_REQUIRED" if product == "Clutch" and route == "Direct Dispatch"
+            else "SELECTED" if selected else "UNDECIDED"
+        ),
         "movement_route": route,
         "sales_in_traceability": False,
         "enforcement": "NOT_ENABLED_DEV09A",
@@ -104,12 +95,9 @@ def resolve_fg_product_flow(
 
 
 # NMTG_CLUTCH_QC2_REAL_CHECK_V1
-def require_clutch_qc2_before_downstream(assembly_name,
-                                         cur=None, item_id=None):
+def require_clutch_qc2_before_downstream(assembly_name, cur, item_id):
     flow = resolve_fg_product_flow(assembly_name)
     if flow.get("product_family") != "Clutch":
-        return
-    if cur is None or item_id is None:
         return
     cur.execute(
         "SELECT operation_status FROM dispatch_fg_operations "

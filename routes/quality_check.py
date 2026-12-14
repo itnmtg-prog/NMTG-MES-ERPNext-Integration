@@ -1429,14 +1429,19 @@ def fetch_for_quality_check(job_card_no):
                 r["process_name"] for r in cursor.fetchall()
             ]
 
+        receipt = None
+        movement_ref = (request.args.get("movement_request") or "").strip()
+        if movement_ref.isascii() and movement_ref.isdecimal() and len(movement_ref) <= 18:
+            cursor.execute("""
+                SELECT id, qty_moved, qty_pending_after, to_process
+                FROM job_card_qty_movements
+                WHERE job_card_no=%s AND source_type='WIP_PARTIAL'
+                  AND source_id=%s AND changed_by_user_id=%s
+            """, (actual_job_card_no, int(movement_ref), session.get("user_id")))
+            receipt = cursor.fetchone()
         return jsonify(
-            {
-                "success": True,
-                "job_card": job_card,
-                "items": enriched_items,
-                "supervisors": supervisors,
-                "my_accessible_processes": my_accessible_processes,
-            }
+            success=True, job_card=job_card, items=enriched_items, supervisors=supervisors,
+            my_accessible_processes=my_accessible_processes, movement_receipt=receipt,
         )
 
     except Error as e:
@@ -1677,23 +1682,21 @@ def _ensure_child_c_gate_override_table(cursor):
 
 
 def _child_c_gate_override_exists(cursor, job_card_no, item_name):
-    _ensure_child_c_gate_override_table(cursor)
-
     item_name_norm = " ".join(
         str(item_name or "").strip().lower().split()
     )
 
-    cursor.execute("""
-        SELECT id
-        FROM child_c_gate_overrides
-        WHERE job_card_no = %s
-          AND item_name_norm = %s
-          AND is_active = 1
-        LIMIT 1
-    """, (
-        job_card_no,
-        item_name_norm,
-    ))
+    try:
+        cursor.execute("""
+            SELECT id
+            FROM child_c_gate_overrides
+            WHERE job_card_no=%s AND item_name_norm=%s AND is_active=1
+            LIMIT 1
+        """, (job_card_no, item_name_norm))
+    except Error as exc:
+        if exc.errno == 1146:  # A missing override table means no override was recorded.
+            return False
+        raise
 
     return cursor.fetchone() is not None
 
@@ -2077,6 +2080,8 @@ def _update_wip_from_saved_timeline():
         cursor = conn.cursor(dictionary=True)
         ensure_permission_tables(cursor)
         seed_default_permissions(cursor)
+        if role == "operator":
+            _ensure_operator_completion_log_table(cursor)
         conn.commit()
 
         actual_job_card_no = _resolve_job_card_no(cursor, job_card_no)
@@ -2276,7 +2281,8 @@ def _update_wip_from_saved_timeline():
             JOIN job_cards jc ON jc.job_card_no = ji.job_card_no
             WHERE ji.job_card_no = %s
               AND TRIM(ji.item_name) = TRIM(%s)
-            LIMIT 1
+              AND COALESCE(ji.is_deleted, 0) = 0
+            LIMIT 1 FOR UPDATE
             """,
             (job_card_no, item_name),
         )
@@ -2292,6 +2298,10 @@ def _update_wip_from_saved_timeline():
             item_row.get("wip_status")
             or "Pending"
         ).strip()
+        expected_stage = str(data.get("expected_current_stage") or "").strip()
+        if (expected_stage and not data.get("pq_sfg_partial")
+                and not _match_processes(expected_stage, legacy_item_stage)):
+            return jsonify(success=False, error="Current stage changed. Reload the Job Card."), 409
 
         split_oee_run_process = None
         split_oee_stage_available_qty = None
@@ -3608,8 +3618,6 @@ def _update_wip_from_saved_timeline():
                     "success": False,
                     "error": "Operator session is missing the user ID."
                 }), 403
-
-            _ensure_operator_completion_log_table(cursor)
 
             next_snapshot = new_process or {}
 
@@ -5722,27 +5730,8 @@ def _nmtg_auto_approval_after_traceability_v22(response):
     if response_data.get("success") is not True:
         return response
 
-    # Starting the first subcontract process and partial WIP submissions do
-    # not complete a saved route stage, so there is nothing to synchronize.
-    if path in {"/api/wip/update", "/api/wip/subcontract"}:
-        old_stage = str(response_data.get("old_stage") or "").strip()
-        new_stage = str(response_data.get("new_stage") or "").strip()
-        # NMTG_SFG_AUTO_APPROVAL_PARTIAL_TRIGGER_FIX01
-        # Partial WIP response keeps old_stage == new_stage for legacy UI.
-        # A zero source balance means the actual saved source stage closed.
-        partial_saved = response_data.get("pq_sfg_movement_saved") is True
-        if partial_saved:
-            try:
-                source_remaining = int(response_data.get("source_remaining"))
-            except (TypeError, ValueError):
-                return response
-            if source_remaining != 0:
-                return response
-        elif not old_stage or not new_stage or old_stage == new_stage:
-            return response
-        if path == "/api/wip/subcontract" and old_stage.casefold() == "pending":
-            return response
-
+    # Saved process flags determine readiness, including final-stage closures
+    # where the response has no distinct next stage.
     data = request.get_json(silent=True) or {}
 
     if not isinstance(data, dict):
@@ -5757,12 +5746,12 @@ def _nmtg_auto_approval_after_traceability_v22(response):
 
     try:
         from routes.dispatch_auto_approval import (
-            synchronize_automatic_approvals
+            synchronize_after_process_completion
         )
 
         conn = get_connection()
 
-        count = synchronize_automatic_approvals(
+        count = synchronize_after_process_completion(
             conn,
             job_card_no=jc_no
         )
@@ -6000,6 +5989,8 @@ def complete_subcontract():
 
 @quality_check_bp.route("/api/wip/rollback", methods=["POST"])
 def rollback_wip_stage():
+    conn = None
+    cursor = None
     try:
         data = request.json or {}
         job_card_no = data.get("job_card_no")
@@ -6027,12 +6018,25 @@ def rollback_wip_stage():
         if role == "supervisor" and not is_gaurang_special_user() and not supervisor_has_process_access(
             cursor, session.get("user_id"), current_stage
         ):
-            cursor.close()
-            conn.close()
             return jsonify({
                 "success": False,
                 "error": f"You do not have rights to rollback from: {current_stage}"
             }), 403
+
+        cursor.execute("""
+            SELECT id, wip_status
+            FROM job_card_items
+            WHERE job_card_no=%s AND TRIM(item_name)=TRIM(%s)
+              AND COALESCE(is_deleted, 0)=0
+            ORDER BY id FOR UPDATE
+        """, (job_card_no, item_name))
+        active_items = cursor.fetchall()
+        if len(active_items) != 1:
+            return jsonify(success=False, error="Active Job Card item is missing or ambiguous."), 409
+        item = active_items[0]
+        if not _match_processes(current_stage, item["wip_status"]):
+            return jsonify(success=False, error="Current stage changed. Reload the Job Card."), 409
+        rb_item_id = item["id"]
 
         cursor.execute("""
             SELECT id, process_name
@@ -6053,16 +6057,12 @@ def rollback_wip_stage():
                 target_idx = i
 
         if current_idx is None or target_idx is None:
-            cursor.close()
-            conn.close()
             return jsonify({
                 "success": False,
                 "error": "Current or target stage not found"
             }), 404
 
         if target_idx >= current_idx:
-            cursor.close()
-            conn.close()
             return jsonify({
                 "success": False,
                 "error": "Rollback target must be before current stage"
@@ -6101,9 +6101,8 @@ def rollback_wip_stage():
             UPDATE job_card_items
             SET wip_status = %s,
                 wip_stage_days = 0
-            WHERE job_card_no = %s
-              AND TRIM(item_name) = TRIM(%s)
-        """, (target_stage, job_card_no, item_name))
+            WHERE id = %s
+        """, (target_stage, rb_item_id))
 
         # OEE_ROLLBACK_STAGE_QTY_V1
         # Rollback predates the split-quantity ledger, so it
@@ -6112,20 +6111,6 @@ def rollback_wip_stage():
         # the target is pulled back to it, and the stages that
         # had passed those pieces forward stop counting them.
         # Scrap is not resurrected: a rollback does not un-reject.
-        cursor.execute(
-            """
-            SELECT id
-            FROM job_card_items
-            WHERE job_card_no = %s
-              AND TRIM(item_name) = TRIM(%s)
-            LIMIT 1
-            """,
-            (job_card_no, item_name),
-        )
-
-        rb_item = cursor.fetchone() or {}
-        rb_item_id = rb_item.get("id")
-
         if rb_item_id:
 
             target_name = str(
@@ -6252,8 +6237,6 @@ def rollback_wip_stage():
         """, (job_card_no, item_name, current_stage, target_stage, changed_by))
 
         conn.commit()
-        cursor.close()
-        conn.close()
 
         return jsonify({
             "success": True,
@@ -6261,10 +6244,17 @@ def rollback_wip_stage():
         })
 
     except Exception as e:
+        if conn:
+            conn.rollback()
         return jsonify({
             "success": False,
             "error": str(e)
         }), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
 
 @quality_check_bp.route("/api/revoke/list/<path:job_card_no>", methods=["GET"])
@@ -22500,11 +22490,15 @@ def oee_external_jc_upload_v1():
             session.get("role") or ""
         ).strip().lower()
 
-        if role not in ("admin", "supervisor"):
+        # NMTG_EXTERNAL_OEE_UPLOAD_RESTORE_V1
+        if not session.get("user_id") or (
+            role != "admin"
+            and str(session.get("user_id") or "").strip() != "40"
+        ):
             return jsonify({
                 "success": False,
                 "error": (
-                    "Admin or Supervisor access is required "
+                    "Only Admin or Darshil is authorized "
                     "to upload job cards."
                 ),
             }), 403

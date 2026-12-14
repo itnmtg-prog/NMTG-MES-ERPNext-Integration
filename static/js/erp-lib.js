@@ -12,6 +12,44 @@
     return Array.prototype.slice.call((root || document).querySelectorAll(sel));
   };
 
+  const savingRecords = new Set();
+  const unresolvedRecords = new Set();
+
+  // A missing response can follow a committed save. Only GETs are used to
+  // reconcile it. Never send the original write a second time.
+  ERP.saveRequest = async function (url, options, { key, reconcile } = {}) {
+    if (key && savingRecords.has(key)) throw new Error("This record is already saving.");
+    if (key && unresolvedRecords.has(key)) {
+      throw new Error("The previous save could not be confirmed. Reload and verify the saved record before trying again.");
+    }
+    if (key) savingRecords.add(key);
+    try {
+      let response, data;
+      try {
+        response = await fetch(url, options);
+        data = await response.json();
+      } catch (_) {
+        // Fall through to readback for a missing or unusable response.
+      }
+      if (response && response.status < 500 && typeof data?.success === "boolean") {
+        if (response.ok && data.success) return data;
+        throw new Error(data.error || "The server rejected the save.");
+      }
+      try {
+        const saved = await reconcile?.();
+        if (saved?.success === true) return saved;
+      } catch (_) {
+        // An interrupted read also leaves the original outcome unknown.
+      }
+      if (key) unresolvedRecords.add(key);
+      const error = new Error("Save outcome unknown. Reload and verify the saved record before trying again.");
+      error.outcomeUnknown = true;
+      throw error;
+    } finally {
+      if (key) savingRecords.delete(key);
+    }
+  };
+
   ERP.fmt = function (n, decimals) {
     if (n === null || n === undefined || n === "") return "\u2013";
     var num = Number(n);
@@ -152,6 +190,220 @@
     hide: function (target) {
       var el = typeof target === "string" ? document.getElementById(target) : target;
       if (el) el.innerHTML = "";
+    }
+  };
+
+  /* NMTG_OFFLINE_EXPORT_V1
+     SheetJS is served locally by base.html. PDF uses the browser's native
+     print-to-PDF flow, so both formats remain available without internet. */
+  function exportName(value, fallback, extension) {
+    var name = String(value || fallback || "export")
+      .replace(/[\\/:*?"<>|]+/g, "-").trim();
+    if (!name) name = fallback || "export";
+    return name.toLowerCase().endsWith(extension) ? name : name + extension;
+  }
+
+  function safeExcelValue(value) {
+    if (typeof value !== "string") return value;
+    return /^[=+\-@]/.test(value) ? "'" + value : value;
+  }
+
+  ERP.export = {
+    excel: function (options) {
+      options = options || {};
+      var XLSX = window.XLSX;
+      if (!XLSX || XLSX.version !== "0.20.3" || !XLSX.utils) {
+        throw new Error("Local SheetJS 0.20.3 is unavailable.");
+      }
+      var headers = Array.isArray(options.headers) ? options.headers : [];
+      var rows = Array.isArray(options.rows) ? options.rows : [];
+      var aoa = [headers].concat(rows).map(function (row) {
+        return row.map(safeExcelValue);
+      });
+      var sheet = XLSX.utils.aoa_to_sheet(aoa);
+      if (Array.isArray(options.widths)) {
+        sheet["!cols"] = options.widths.map(function (width) {
+          return { wch: Math.max(8, Math.min(80, Number(width) || 12)) };
+        });
+      }
+      if (headers.length) {
+        sheet["!autofilter"] = {
+          ref: XLSX.utils.encode_range({
+            s: { r: 0, c: 0 },
+            e: { r: rows.length, c: headers.length - 1 }
+          })
+        };
+      }
+      var book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(
+        book,
+        sheet,
+        String(options.sheetName || "Export").slice(0, 31)
+      );
+      XLSX.writeFile(
+        book,
+        exportName(options.filename, "export", ".xlsx"),
+        { compression: true }
+      );
+      return rows.length;
+    },
+
+    printChallan: function (report) {
+      var popup = window.open("", "_blank");
+      if (!popup) {
+        throw new Error("Allow pop-ups to open the challan print view.");
+      }
+      popup.opener = null;
+      var printDocument = popup.document;
+      var esc = ERP.esc;
+      function details(entries) {
+        return entries.map(function (entry) {
+          return "<dt>" + esc(entry[0]) + "</dt><dd>" + esc(entry[1]) + "</dd>";
+        }).join("");
+      }
+      var party = details(report.metadata.slice(0, 2));
+      var challan = details(report.metadata.slice(2));
+      var headers = report.headers.map(function (label) {
+        return "<th scope='col'>" + esc(label) + "</th>";
+      }).join("");
+      var totalWidth = report.columnWidths.reduce(function (total, width) { return total + width; }, 0);
+      var columnWidths = report.columnWidths.map(function (width) {
+        return '<col style="width:' + (100 * width / totalWidth).toFixed(4) + '%">';
+      }).join("");
+      var rows = report.rows.map(function (row) {
+        return "<tr>" + row.map(function (value) {
+          return "<td>" + esc(value) + "</td>";
+        }).join("") + "</tr>";
+      });
+      var lastRow = rows.pop() || "";
+
+      printDocument.open();
+      printDocument.write(`
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <title>${esc(report.filename)}</title>
+          <style>${report.printStyles}</style>
+          <style>
+            p { margin: 0; }
+            .challan-date { margin-top: 6px; font-size: 11px; font-weight: 600; color: #222222; }
+            .issuer { padding: 7px 16px; border-bottom: 1px solid #cbd7e2; line-height: 1.35; }
+            .issuer p + p { margin-top: 2px; }
+            .details { display: grid; grid-template-columns: 1.25fr 1fr; gap: 8mm; padding: 9px 12px; }
+            .challan-table { padding: 0 12px 10px; }
+            dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-content: start;
+                 gap: 1mm 3mm; margin: 0; }
+            dt { font-weight: 700; }
+            dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+            table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 9pt; }
+            thead { display: table-header-group; }
+            tr, .final-rows { page-break-inside: avoid; break-inside: avoid; }
+            th, td { border: 0.6pt solid #64758a; padding: 1.3mm 2mm; text-align: left;
+                      vertical-align: top; overflow-wrap: anywhere; }
+            th { background: #edf1f5; print-color-adjust: exact; }
+            :is(th, td):nth-last-child(n+2):nth-last-child(-n+4) { text-align: right; }
+            td.closeout-cell { border: 0; padding: 3mm 0 0; font-size: 10pt; }
+            .closeout { display: flex; justify-content: space-between; align-items: end; }
+            .closeout p + p { margin-top: 1mm; }
+            .signature { width: 50mm; margin-top: 8mm; padding-top: 1mm;
+                         border-top: 0.6pt solid; text-align: center; }
+            .challan-remark { margin-top: 3mm; white-space: pre-wrap; overflow-wrap: anywhere; }
+            @media print { .challan-table { padding: 0; } }
+          </style>
+        </head>
+        <body>
+          <div class="screen-actions no-print">
+            <button type="button" id="challan-print" class="screen-btn primary">Print / Save as PDF</button>
+          </div>
+          <main class="print-sheet">
+            <header class="document-header">
+              <div class="brand-section">
+                <img class="nmtg-logo" src="${esc(report.logo)}" alt="NMTG">
+                <div class="company-copy"><div class="company-name">${esc(report.company.displayName)}</div></div>
+              </div>
+              <div class="document-title">
+                <h1>${esc(report.title.toUpperCase())}</h1>
+                <div class="challan-date">Date: ${esc(report.date)}</div>
+              </div>
+            </header>
+            <div class="issuer">
+              <p>${esc(report.company.legalName)}</p>
+              <p>${esc(report.company.registeredAddress)}</p>
+              <p><strong>NMTG GSTIN</strong> ${esc(report.company.gstin)}</p>
+            </div>
+            <div class="details"><dl>${party}</dl><dl>${challan}</dl></div>
+            <section class="challan-table">
+              <table>
+                <colgroup>${columnWidths}</colgroup>
+                <thead><tr>${headers}</tr></thead>
+                <tbody>${rows.join("")}</tbody>
+                <tbody class="final-rows">
+                  ${lastRow}
+                  <tr><td class="closeout-cell" colspan="${report.headers.length}">
+                    <div class="closeout">
+                      <div>
+                        ${report.totalQty === "" ? "" : "<p><strong>Total quantity</strong> " + esc(report.totalQty) + " Nos.</p>"}
+                        ${report.weightSummary.value === "" ? "" : "<p><strong>" + esc(report.weightSummary.label) +
+                          "</strong> " + esc(report.weightSummary.value) + " kg</p>"}
+                      </div>
+                      <p class="signature">Authorized Signatory</p>
+                    </div>
+                  </td></tr>
+                </tbody>
+              </table>
+              ${report.remark ? '<p class="challan-remark"><strong>Remark:</strong> ' + esc(report.remark) + '</p>' : ""}
+            </section>
+          </main>
+        </body>
+        </html>
+      `);
+      printDocument.close();
+
+      function print() {
+        popup.focus();
+        popup.print();
+      }
+      printDocument.getElementById("challan-print").addEventListener("click", print);
+      if (report.autoPrint) {
+        printDocument.querySelector(".nmtg-logo").decode().then(print, print);
+      }
+    },
+
+    pdf: function (options) {
+      options = options || {};
+      var headers = Array.isArray(options.headers) ? options.headers : [];
+      var rows = Array.isArray(options.rows) ? options.rows : [];
+      var popup = window.open("", "_blank");
+      if (!popup) {
+        throw new Error("Allow pop-ups to open the offline PDF print view.");
+      }
+      popup.opener = null;
+      var title = ERP.esc(options.title || "JMS Export");
+      var metadata = (options.metadata || []).map(function (entry) {
+        return "<dt>" + ERP.esc(entry[0]) + "</dt><dd>" + ERP.esc(entry[1]) + "</dd>";
+      }).join("");
+      if (metadata) metadata = "<dl>" + metadata + "</dl>";
+      var head = headers.map(function (value) {
+        return "<th>" + ERP.esc(value) + "</th>";
+      }).join("");
+      function printRow(row, className) {
+        return "<tr" + (className ? " class='print-total'" : "") + ">" + row.map(function (value) {
+          return "<td>" + ERP.esc(value == null ? "" : value) + "</td>";
+        }).join("") + "</tr>";
+      }
+      var body = rows.map(function (row) { return printRow(row, false); }).join("");
+      if (Array.isArray(options.footer)) body += printRow(options.footer, true);
+      popup.document.open();
+      popup.document.write(
+        "<!doctype html><html><head><meta charset='utf-8'><title>" + title +
+        "</title><style>@page{size:landscape;margin:10mm}body{font:11px 'IBM Plex Sans',Arial,sans-serif;color:#1f2937}h1{font-size:16px}dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px}dt,.print-total{font-weight:bold}dd{margin:0;white-space:pre-wrap}table{border-collapse:collapse;width:100%}th,td{border:1px solid #94a3b8;padding:4px 6px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#1e3a5f;color:#fff;position:sticky;top:0}tr{break-inside:avoid}@media print{button{display:none}th{position:static;print-color-adjust:exact}}</style></head><body><button onclick='window.print()'>Print / Save as PDF</button><h1>" +
+        title + "</h1>" + metadata + "<table><thead><tr>" + head + "</tr></thead><tbody>" +
+        body + "</tbody></table></body></html>"
+      );
+      popup.document.close();
+      popup.document.title = exportName(options.filename, "export", ".pdf");
+      return rows.length;
     }
   };
 

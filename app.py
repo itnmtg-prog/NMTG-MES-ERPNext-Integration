@@ -27,6 +27,7 @@ from routes.raw_material_shortage import raw_material_shortage_bp
 from routes.subcontracting_planning import subcontracting_planning_bp
 from routes.data_view import data_view_bp
 from routes.job_cards import job_cards_bp
+from routes.jobwork_challan import bp as jobwork_challan_bp
 from routes.pages import pages_bp
 from routes.oee_dashboard import oee_dashboard_bp
 from routes.oee_machine_summary import oee_machine_summary_bp
@@ -195,6 +196,7 @@ app.register_blueprint(pages_bp)
 app.register_blueprint(oee_dashboard_bp)
 app.register_blueprint(oee_machine_summary_bp)
 app.register_blueprint(job_cards_bp)
+app.register_blueprint(jobwork_challan_bp)
 app.register_blueprint(process_master_bp)
 app.register_blueprint(quality_check_bp)
 app.register_blueprint(oee_bp)
@@ -232,6 +234,13 @@ app.register_blueprint(dispatch_fg_search_bp)
 # NMTG_FG_STAGE_FLOW_V1
 from routes.dispatch_fg_stage_flow import bp as dispatch_fg_stage_flow_bp
 app.register_blueprint(dispatch_fg_stage_flow_bp)
+
+# NMTG_IMPORTED_TRACEABILITY_REGISTER_V1
+from routes.dispatch_imported_traceability import bp as imported_traceability_bp
+app.register_blueprint(imported_traceability_bp)
+
+from routes.dispatch_only_features import bp as dispatch_only_features_bp
+app.register_blueprint(dispatch_only_features_bp)
 
 # NMTG_PAGE_ACCESS_V1
 from routes.page_access import register as register_page_access

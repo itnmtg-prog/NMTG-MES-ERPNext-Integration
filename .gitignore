@@ -88,3 +88,19 @@ Claude outputs/
 bom_rm_audit/
 ui_ux_audit/
 Claude outputs/
+# JMS local-only artifacts
+.local-build/
+brag-output/
+instance/
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.combinablebak
+*.creflowbak
+storage-state.json
+
+# ---- Added 2026-12-14 ----
+export_env/
+test-results/
+frontend/dispatch-planning-vue/traceability-server/

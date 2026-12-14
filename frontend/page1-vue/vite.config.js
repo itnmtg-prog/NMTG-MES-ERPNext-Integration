@@ -5,21 +5,25 @@ import { fileURLToPath } from "node:url";
 const inputFile = fileURLToPath(
   new URL("./src/main.js", import.meta.url)
 );
+const jobworkFile = fileURLToPath(new URL("./src/jobwork.js", import.meta.url));
 
 export default defineConfig({
+  base: "./",
   plugins: [
     vue()
   ],
+
+  resolve: { dedupe: ["vue", "primevue"] },
 
   build: {
     outDir: "../../static/vue/page1",
     emptyOutDir: true,
 
     rollupOptions: {
-      input: inputFile,
+      input: { app: inputFile, jobwork: jobworkFile },
 
       output: {
-        entryFileNames: "app.js",
+        entryFileNames: "[name].js",
 
         chunkFileNames:
           "assets/[name]-[hash].js",
@@ -33,7 +37,7 @@ export default defineConfig({
           if (
             name.endsWith(".css")
           ) {
-            return "app.css";
+            return name === "jobwork.css" ? "jobwork.css" : "app.css";
           }
 
           return "assets/[name]-[hash][extname]";

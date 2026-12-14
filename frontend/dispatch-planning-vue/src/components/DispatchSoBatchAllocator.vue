@@ -421,19 +421,38 @@ async function confirmAllocations() {
 }
 
 onMounted(loadSources);
+
+
+// NMTG_DP_FONT_DROPDOWN_STANDARD_V1
+// Presentation only: inherit the main table font.
+
+const nmtgAllocationFont = (() => {
+    if (typeof document === "undefined")
+        return '"IBM Plex Sans", sans-serif';
+
+    const reference =
+        document.querySelector(".dispatch-main .dvv-table td") ||
+        document.querySelector(".dispatch-main") ||
+        document.getElementById("app") ||
+        document.body;
+
+    return window.getComputedStyle(reference).fontFamily;
+})();
+
 </script>
 
 <template>
 <Teleport to="body">
-  <div class="single-so-overlay"
+  <div class="single-so-overlay nmtg-alloc-mask"
        @click.self="!busy && emit('close')">
 
-    <aside class="single-so-drawer"
+    <aside class="single-so-drawer nmtg-alloc-drawer"
+:style="{ '--nmtg-alloc-main-font': nmtgAllocationFont }"
            role="dialog"
            aria-modal="true"
            aria-label="Allocate one Work Order to Sales Orders">
 
-      <header class="single-so-header">
+      <header class="single-so-header nmtg-alloc-header">
         <div>
           <small>DISPATCH PLANNING / ADVANCE PLAN</small>
           <h2>Assign Work Order to Sales Orders</h2>
@@ -448,9 +467,9 @@ onMounted(loadSources);
         </button>
       </header>
 
-      <div class="single-so-content">
+      <div class="single-so-content nmtg-alloc-content">
 
-        <section class="single-so-wo">
+        <section class="single-so-wo nmtg-alloc-identity">
           <div>
             <small>SELECTED WORK ORDER</small>
             <strong>{{ preferredWo }}</strong>
@@ -462,7 +481,7 @@ onMounted(loadSources);
           </div>
         </section>
 
-        <section class="single-so-totals">
+        <section class="single-so-totals nmtg-alloc-stats">
           <div>
             <small>WO Available</small>
             <strong>{{ woAvailable }}</strong>
@@ -477,8 +496,8 @@ onMounted(loadSources);
           </div>
         </section>
 
-        <section class="single-so-section">
-          <div class="single-so-section-head">
+        <section class="single-so-section nmtg-alloc-section">
+          <div class="single-so-section-head nmtg-alloc-section-head">
             <div>
               <h3>Select Sales Orders</h3>
               <p>Choose multiple SOs and enter the quantity for each.</p>
@@ -487,22 +506,22 @@ onMounted(loadSources);
           </div>
 
           <input v-model.trim="searchText"
-                 class="single-so-search"
+                 class="single-so-search nmtg-alloc-search"
                  type="search"
                  placeholder="Search SO number, customer, Excel row" />
 
-          <p v-if="loading" class="single-so-info">
+          <p v-if="loading" class="single-so-info nmtg-alloc-message">
             Loading matching Sales Orders...
           </p>
 
-          <p v-else-if="!sources.length" class="single-so-info">
+          <p v-else-if="!sources.length" class="single-so-info nmtg-alloc-message">
             No matching SO lines with remaining quantities.
           </p>
 
-          <div v-else class="single-so-list">
+          <div v-else class="single-so-list nmtg-alloc-list">
             <div v-for="source in visibleSources"
                  :key="source.id"
-                 class="single-so-entry"
+                 class="single-so-entry nmtg-alloc-entry"
                  :class="{
                    selected: isSelected(source),
                    locked: alreadyAssigned(source)
@@ -516,7 +535,7 @@ onMounted(loadSources);
                 @change="toggleSource(source)"
               />
 
-              <div class="single-so-details">
+              <div class="single-so-details nmtg-alloc-details">
                 <div class="single-so-identity">
                   <strong>{{ source.so_no }}</strong>
                   <span>Excel row {{ source.source_row }}</span>
@@ -529,7 +548,9 @@ onMounted(loadSources);
                 <div class="single-so-meta">
                   <span>SO Due: <b>{{ source.due_qty }}</b></span>
                   <span>SO Remaining: <b>{{ source.available_qty }}</b></span>
-                  <span>DD: {{ source.delivery_date }}</span>
+                  <!-- NMTG_ASSIGN_SO_DATE_DISPLAY_V1 -->
+                  <span>SO Date: {{ source.so_date || '-' }}</span>
+                  <span>DD: {{ source.delivery_date || '-' }}</span>
                 </div>
 
                 <small v-if="alreadyAssigned(source)"
@@ -540,7 +561,7 @@ onMounted(loadSources);
 
               </div>
 
-              <div class="single-so-input">
+              <div class="single-so-input nmtg-alloc-qty">
                 <label :for="'so-qty-' + source.id">
                   Assign Qty
                 </label>
@@ -557,7 +578,7 @@ onMounted(loadSources);
               </div>
             </div>
 
-            <p v-if="!visibleSources.length" class="single-so-info">
+            <p v-if="!visibleSources.length" class="single-so-info nmtg-alloc-message">
               No Sales Orders match your search.
             </p>
           </div>
@@ -568,8 +589,8 @@ onMounted(loadSources);
         </section>
 
         <section v-if="shortageQty > 0"
-                 class="single-so-section single-so-alternate-section">
-          <div class="single-so-section-head">
+                 class="single-so-section single-so-alternate-section nmtg-alloc-section">
+          <div class="single-so-section-head nmtg-alloc-section-head">
             <div>
               <h3>Additional Work Order Required</h3>
               <p>
@@ -580,13 +601,13 @@ onMounted(loadSources);
             </div>
           </div>
 
-          <p v-if="alternateLoading" class="single-so-info">
+          <p v-if="alternateLoading" class="single-so-info nmtg-alloc-message">
             <i class="pi pi-spin pi-spinner"></i>
             Finding matching Work Orders...
           </p>
 
           <p v-if="alternateError"
-             class="single-so-error" role="alert">
+             class="single-so-error nmtg-alloc-error" role="alert">
             {{ alternateError }}
           </p>
 
@@ -595,7 +616,7 @@ onMounted(loadSources);
             <button v-for="wo in alternateWos"
                     :key="wo.fg_item_id"
                     type="button"
-                    class="single-so-alternate-option"
+                    class="single-so-alternate-option nmtg-alloc-option"
                     :class="{
                       selected: selectedAlternateId === String(wo.fg_item_id)
                     }"
@@ -621,7 +642,7 @@ onMounted(loadSources);
           </div>
 
           <p v-else-if="!alternateLoading && !alternateError"
-             class="single-so-info">
+             class="single-so-info nmtg-alloc-message">
             No additional matching WO is currently available.
           </p>
 
@@ -631,12 +652,12 @@ onMounted(loadSources);
           </p>
         </section>
         <section v-if="chosenSources.length"
-                 class="single-so-review">
+                 class="single-so-review nmtg-alloc-summary">
           <h3>Allocation Summary</h3>
 
           <div v-for="source in chosenSources"
                :key="source.id"
-               class="single-so-review-row">
+               class="single-so-review-row nmtg-alloc-summary-row">
             <span>
               {{ source.so_no }}
               <small>Excel row {{ source.source_row }}</small>
@@ -655,28 +676,28 @@ onMounted(loadSources);
             </span>
           </div>
 
-          <div class="single-so-review-total">
+          <div class="single-so-review-total nmtg-alloc-summary-total">
             <span>Total to Allocate</span>
             <strong>{{ selectedTotal }} Nos.</strong>
           </div>
 
-          <div class="single-so-review-balance">
+          <div class="single-so-review-balance nmtg-alloc-balance">
             WO Remaining after Save:
             <strong>{{ woRemaining }} Nos.</strong>
           </div>
         </section>
 
         <p v-if="chosenSources.length && validationError"
-           class="single-so-error">
+           class="single-so-error nmtg-alloc-error">
           {{ validationError }}
         </p>
 
-        <p v-if="error" class="single-so-error" role="alert">
+        <p v-if="error" class="single-so-error nmtg-alloc-error" role="alert">
           {{ error }}
         </p>
       </div>
 
-      <footer class="single-so-footer">
+      <footer class="single-so-footer nmtg-alloc-footer">
         <span>
           Allocation will use <b>{{ preferredWo }}</b>
           <template v-if="shortageQty > 0">
@@ -687,14 +708,14 @@ onMounted(loadSources);
 
         <div>
           <button type="button"
-                  class="single-so-cancel"
+                  class="single-so-cancel nmtg-alloc-secondary"
                   :disabled="busy"
                   @click="emit('close')">
             Cancel
           </button>
 
           <button type="button"
-                  class="single-so-save"
+                  class="single-so-save nmtg-alloc-primary"
                   :disabled="!canConfirm"
                   @click="confirmAllocations">
             <i class="pi pi-check"></i>

@@ -2,6 +2,7 @@
 import { computed, ref, watch, nextTick } from 'vue';
 import DatePicker from 'primevue/datepicker';
 import AutoComplete from 'primevue/autocomplete';
+import FGStageRevert from './FGStageRevert.vue';
 
 // NMTG_FG_DEPARTMENT_JOURNEY_V1
 // Display-only FG department journey.
@@ -10,11 +11,26 @@ import AutoComplete from 'primevue/autocomplete';
 const props = defineProps({
   fg: { type: Object, default: () => ({}) },
   journey: { type: Object, default: () => ({}) },
-  loading: { type: Boolean, default: false }
+  loading: { type: Boolean, default: false },
+  refreshJourney: { type: Function, default: null },
+  localTraceability: { type: Boolean, default: false },
+  sourceOnly: { type: Boolean, default: false },
+  sourceRecord: { type: Object, default: () => ({}) },
+  sourceComponents: { type: Array, default: () => [] },
+  importedSo: { type: Object, default: null },
+  showImportedRate: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(['back', 'select-department', 'refresh']);
+const emit = defineEmits(['back', 'select-department', 'refresh', 'source-stage', 'source-saved']);
 const selectedDepartment = ref('ppc');
+const sourceRef = computed(() => props.fg.source_ref || '');
+const sourceApi = computed(() => sourceRef.value
+  ? '/api/dispatch-planning/traceability/imports/' + sourceRef.value : '');
+const sourceOptions = computed(() => props.journey.imported_options || {});
+const hasImportWorkflow = computed(() => Boolean(sourceRef.value));
+const nativeAssemblyMissing = computed(() => props.localTraceability && props.fg.item_id &&
+  !String(props.fg.assembly_name || '').trim());
+const unlinkedImportedSo = computed(() => Boolean(props.importedSo && !props.fg.item_id && !sourceRef.value));
 
 const departmentDefinitions = [
   { key: 'ppc', title: 'SFG Production', subtitle: 'Planning Approval' },
@@ -36,114 +52,43 @@ const isClutchFg = computed(() =>
 const visibleDepartmentDefinitions = computed(() => {
   const ordered = props.journey.product_flow?.ordered_stages;
 
-  const fallback = departmentDefinitions.filter(
-    d => !['assembly_qc', 'wooden_packing'].includes(d.key)
-  );
-
-  if (!Array.isArray(ordered) || !ordered.length) {
-    return fallback;
-  }
-
-  const known = Object.fromEntries(
-    departmentDefinitions.map(d => [d.key, d])
-  );
-
-  const seen = new Set();
-  const result = [];
-
-  for (const stage of ordered) {
-    const key = String(stage?.key || '');
-
-    if (!key || !known[key] || seen.has(key)) {
-      continue;
-    }
-
-    seen.add(key);
-
-    result.push({
+  const known = Object.fromEntries(departmentDefinitions.map(department => [department.key, department]));
+  const stages = Array.isArray(ordered) && ordered.length ? ordered : [
+    { key: 'ppc', title: 'Production SFG' },
+    { key: 'quality', title: 'Quality Check 1' },
+    { key: 'assembly', title: 'Assembly' }
+  ];
+  return stages.filter(({ key }) => known[key] && (isClutchFg.value || key !== 'packaging'))
+    .map(({ key, title }) => ({
       ...known[key],
-      title: String(stage.title || known[key].title)
-    });
-  }
-
-  const base = result.length ? result : fallback;
-  // NMTG_CLUTCH_SAME_TAIL_V1 Clutch keeps its pills but shares the tail.
-  const merged = [];
-  for (const d of base) {
-    if (!isClutchFg.value && d.key === 'packaging') continue;
-    if (!isClutchFg.value && d.key === 'assembly') { merged.push({ key: 'assembly', title: 'Assembly + Box Pack', subtitle: 'Assembly and Box Packing' }); continue; }
-    merged.push(d);
-  }
-  if (!merged.some(d => d.key === 'wooden_packing')) {
-    let at = merged.findIndex(d => d.key === 'store');
-    if (at < 0) { at = merged.findIndex(d => d.key === 'dispatch'); }
-    const wb = { key: 'wooden_packing', title: 'Wooden Box Pack', subtitle: 'Before dispatch' };
-    if (at >= 0) { merged.splice(at, 0, wb); } else { merged.push(wb); }
-  }
-  if (!merged.some(d => d.key === 'store')) {
-    const sd = merged.findIndex(d => d.key === 'dispatch');
-    const st = { key: 'store', title: 'Store', subtitle: 'FG Receipt' };
-    if (sd >= 0) { merged.splice(sd, 0, st); } else { merged.push(st); }
-  }
-  // NMTG_TAIL_FROM_LEDGER_V1
-  const pq = (props.journey.partial_quantity || {}).stages || [];
-  const held = name => pq.some(r => r.department === name &&
-    (Number(r.available || 0) + Number(r.hold || 0)) > 0);
-  const ledgerWooden = held('Wooden Packing');
-  const ledgerStore = held('Store') || held('Store Pending');
-  const rt = String(props.journey.movement_route || 'Undecided');
-  const head = merged.filter(d => !['wooden_packing', 'store', 'dispatch'].includes(d.key));
-  const byKey = {};
-  merged.forEach(d => { byKey[d.key] = d; });
-  if (!byKey.dispatch) { byKey.dispatch = { key: 'dispatch', title: 'Dispatch', subtitle: 'Actual Dispatch' }; }
-  const tail = [];
-  if (rt === 'Store' || ledgerStore) { tail.push(byKey.store); }
-  if (rt === 'Store' || ledgerWooden || ledgerStore) { tail.push(byKey.wooden_packing, byKey.dispatch); }
-  if ((rt === 'Wooden Packing' || rt === 'Direct Dispatch') && !ledgerStore) { tail.push(byKey.wooden_packing, byKey.dispatch); }
-  return head.concat(tail.filter(Boolean));
+      title: key === 'assembly' && !isClutchFg.value ? 'Assembly + Box Packing' : title || known[key].title
+    }));
 });
 
-
-// NMTG_DEV09H3_ROUTE_CARDS_V1
-// Presentation-only selection. Backend gates remain authoritative.
-const routeChoices = computed(() => isClutchFg.value
-  ? [
-      {
-        value: 'Wooden Packing',
-        label: 'Wooden Packing',
-        description: 'Clutch wooden packing',
-        icon: 'pi pi-box'
-      },
-      {
-        value: 'Store',
-        label: 'Store',
-        description: 'Receive finished goods',
-        icon: 'pi pi-home'
-      }
-    ]
-  : [
-      {
-        value: 'Store',
-        label: 'Store',
-        description: 'Receive finished goods',
-        icon: 'pi pi-home'
-      },
-      {
-        value: 'Wooden Packing',
-        label: 'Wooden Box Pack',
-        description: 'Wooden box packing before dispatch',
-        icon: 'pi pi-send'
-      }
-    ]
-);
-
-const route = computed(() =>
-  String(props.journey.movement_route || 'Undecided')
-);
+const routeControls = {
+  Store: { label: 'Store', description: 'Transfer to Store for receipt', icon: 'pi pi-home' },
+  'Wooden Packing': {
+    label: 'Wooden Box Pack', description: 'Transfer for wooden box packing', icon: 'pi pi-box'
+  }
+};
+const routeChoices = computed(() => (props.journey.product_flow?.branch_options || [])
+  .filter(value => Object.hasOwn(routeControls, value))
+  .map(value => ({
+    ...routeControls[value],
+    value
+  })));
 
 // NMTG_FGPQ10_LEDGER_DISPLAY_STATUS
 // Visual status only; no approval or operation DB changes.
 function fgPqDisplayStatus(definition) {
+  if (sourceRef.value) return null;
+  const packingStage = definition.key === 'packaging' ||
+    (definition.key === 'assembly' && !isClutchFg.value && !props.fg.source_only);
+  const packing = props.journey.departments?.packaging;
+  if (packingStage && packing?.operation_status === 'Completed') {
+    return { state: packing.state, label: packing.label };
+  }
+
   const pq = props.journey.partial_quantity || {};
   if (pq.active !== true) return null;
 
@@ -211,11 +156,19 @@ const departments = computed(() => {
     const record = supplied[definition.key] || {};
     const state = ['completed', 'progress', 'pending', 'blocked',
       'na'].includes(record.state) ? record.state : 'na';
-    const pqDisplay = fgPqDisplayStatus(definition);
+    const combined = definition.key === 'assembly' && !isClutchFg.value && !props.fg.source_only;
+    const packing = supplied.packaging || {};
+    let pqDisplay = fgPqDisplayStatus(definition);
+    if (combined && record.operation_status === 'Completed' &&
+        packing.operation_status === 'Completed' && packing.state !== 'blocked') {
+      pqDisplay = { state: 'completed', label: 'Done' };
+    } else if (combined && (pqDisplay?.state === 'completed' || state === 'completed') &&
+        packing.operation_status !== 'Completed') {
+      pqDisplay = { state: 'progress', label: 'Box Packing Pending' };
+    }
     const displayState = pqDisplay?.state || state;
 
-    const applicable = definition.key !== 'store'
-      || route.value !== 'Direct Dispatch';
+    const applicable = record.state !== 'skipped';
 
     return {
       ...definition,
@@ -238,6 +191,18 @@ const departments = computed(() => {
     };
   });
 });
+
+const timelineDepartments = computed(() => departments.value.map(department => {
+  if (department.key !== 'dispatch' || department.state === 'completed') return department;
+
+  return {
+    ...department,
+    state: 'pending',
+    label: props.journey.departments?.sales?.state === 'completed'
+      ? 'Awaiting Actual Dispatch'
+      : 'Awaiting Billing'
+  };
+}));
 
 // NMTG_FIRST_OPEN_STAGE_V1
 const firstOpenKey = computed(() => {
@@ -297,7 +262,7 @@ function stageQuantityText(department) {
   const planned = props.fg.calculated_fg_qty;
 
   if (
-    props.fg.fg_qty_status === 'OK' &&
+    ['OK', 'UPLOADED_SOURCE'].includes(props.fg.fg_qty_status) &&
     planned !== null &&
     planned !== undefined &&
     planned !== ''
@@ -364,9 +329,13 @@ const ppcBomLoading = ref(false);
 const ppcBomError = ref('');
 let ppcBomRequestId = 0;
 
+// NMTG_BOM_DEDUPE_V1
+let ppcBomLoadedKey = '';
 async function loadFgSfgBom() {
-  const requestId = ++ppcBomRequestId;
   const itemId = Number(props.fg.item_id);
+  if (String(itemId) === ppcBomLoadedKey) return;
+  ppcBomLoadedKey = String(itemId);
+  const requestId = ++ppcBomRequestId;
   ppcBomComponents.value = [];
   ppcBomInputs.value = {};
   ppcBomError.value = '';
@@ -382,6 +351,17 @@ async function loadFgSfgBom() {
       throw new Error(data.error || 'Unable to load FG BOM');
     }
     if (requestId !== ppcBomRequestId || Number(props.fg.item_id) !== itemId) return;
+    if (props.fg.work_order_no && !props.fg.source_only) {
+      if (!fgActionAccess.value.ppc) return;
+      const query = new URLSearchParams({ wo: props.fg.work_order_no });
+      const candidates = await fetch('/api/dispatch-planning/fg-jc-candidates?' + query,
+        { credentials:'same-origin', cache:'no-store' });
+      const result = await candidates.json();
+      if (requestId !== ppcBomRequestId) return;
+      if (!candidates.ok || !result.success || !result.data.some(row => Number(row.item_id) === itemId)) {
+        throw new Error(result.error || 'The WO no longer contains this FG candidate.');
+      }
+    }
     ppcBomComponents.value = Array.isArray(data.components) ? data.components : [];
     ppcBomInputs.value = Object.fromEntries(
       ppcBomComponents.value.map(c => [c.child_code, ''])
@@ -389,6 +369,7 @@ async function loadFgSfgBom() {
   } catch (error) {
     if (requestId === ppcBomRequestId) {
       ppcBomError.value = error.message || 'Unable to load SFG list';
+      ppcBomLoadedKey = '';
     }
   } finally {
     if (requestId === ppcBomRequestId) ppcBomLoading.value = false;
@@ -627,9 +608,10 @@ function selectPpcSfg(key) {
 
 // NMTG_FG_PILL_MODAL_V1
 const stageModalOpen = ref(false);
+const stageFooter = ref(null);
 
 function closeStageModal() {
-  if (stageBusy.value) return;
+  if (stageBusy.value || movementBusy.value) return;
   stageModalOpen.value = false;
 }
 
@@ -840,6 +822,16 @@ async function findPpcJcFromPill() {
   }
 }
 function selectFgDepartment(key) {
+  // NMTG_SOURCE_FG_PILL_DRAWER_V1
+  // Never route uploaded-source actions to normal JC endpoints.
+  if (props.fg.source_only === true) {
+    selectedDepartment.value = key;
+    ppcDrawerOpen.value = false;
+    sourceResetNative();
+    stageModalOpen.value = true;
+    return;
+  }
+
   selectedDepartment.value = key;
 
   if (key === 'ppc') {
@@ -989,13 +981,12 @@ watch(
 
     if (!itemId) return;
 
-    if (
-      itemId !== previousItemId ||
-      target !== previousTarget
-    ) {
+    if (itemId !== previousItemId) {
       selectedDepartment.value = target;
       stageModalOpen.value = false;
       ppcDrawerOpen.value = false;
+    } else if (target !== previousTarget && !stageModalOpen.value && !ppcDrawerOpen.value) {
+      selectedDepartment.value = target;
     }
   },
   { immediate: true }
@@ -1005,17 +996,6 @@ watch(
 // NMTG_FG_INLINE_OPERATIONS_V1
 // NMTG_FG_INLINE_MOVEMENT_STORE_V1
 const fgMovementInfo = ref({});
-const fgRouteChoice = ref('');
-const fgMovementRemark = ref('');
-const fgStoreRemark = ref('');
-const fgMovementBusy = ref(false);
-const fgStoreBusy = ref(false);
-const fgFlowError = ref('');
-const fgFlowNotice = ref('');
-
-const fgRoute = computed(() =>
-  String(props.journey.movement_route || 'Undecided')
-);
 
 const fgPackagingComplete = computed(() =>
   String(
@@ -1027,35 +1007,68 @@ const fgStoreReceived = computed(() =>
   Boolean(fgMovementInfo.value.store_received_at)
 );
 
-const fgCanSelectMovement = computed(() =>
-  Boolean(
-    !isClutchFg.value &&
-    fgActionAccess.value.movement &&
-    fgPackagingComplete.value &&
-    !fgStoreReceived.value
-  )
-);
-
-const fgCanReceiveStore = computed(() =>
-  Boolean(
-    // NMTG_STORE_RECEIPT_ALL_FAMILIES_V1
-    fgActionAccess.value.store &&
-    fgRoute.value === 'Store' &&
-    fgPackagingComplete.value &&
-    !fgStoreReceived.value
-  )
-);
-
 // NMTG_STORE_RECEIPT_QTY_V1
 const storeReceiptPending = computed(() => {
+  if (sourceRef.value) return sourceOptions.value.store || 0;
+  if (fgStoreReceived.value) return 0;
   const ledger = props.journey.partial_quantity || {};
-  if (ledger.active === true) return fgPendingRouteQty('Store Pending');
-  return Number(
-    props.journey.departments?.packaging?.operation_qty || 0
-  );
+  if (ledger.active === true) {
+    const stages = ledger.stages || [];
+    if (stages.some(stage => stage.department === 'Store Pending')) {
+      return fgPendingRouteQty('Store Pending');
+    }
+    if (stages.length === 2 && stages.some(stage => stage.department === 'Store Received')) {
+      return fgPendingRouteQty('Packaging');
+    }
+    return 0;
+  }
+  return fgPackagingComplete.value
+    ? Number(props.journey.departments?.packaging?.operation_qty || 0)
+    : 0;
+});
+const storeQc2Cleared = computed(() =>
+  !isClutchFg.value || ['Approved', 'Completed'].includes(
+    String(props.journey.departments?.assembly_qc?.operation_status || '').trim()
+  )
+);
+const storeReceivedQty = computed(() => {
+  const received = props.journey.partial_quantity?.stages?.find(row => row.department === 'Store Received');
+  if (received) return Number(received.available) + Number(received.moved_out) +
+    Number(received.hold) + Number(received.rejected);
+  return fgStoreReceived.value ? Number(props.journey.departments?.packaging?.operation_qty || 0) : 0;
+});
+const storeReceiptUnavailable = computed(() => {
+  if (fgAccessLoading.value) return 'Checking Store receipt eligibility...';
+  if (!fgActionAccess.value.store) return fgActionError.value || 'Store department permission is required.';
+  if (fgStoreReceived.value) return 'Store receipt is already finalized.';
+  if (fgAlreadyDispatched.value) return 'FG has already been physically dispatched.';
+  if (sourceRef.value) return storeReceiptPending.value > 0 ? '' : 'No quantity is pending for Store receipt.';
+  const upstream = props.journey.departments || {};
+  if (props.localTraceability ? !productionCanAdvance.value
+    : (upstream.ppc?.approval_status !== 'Approved' || upstream.quality?.approval_status !== 'Approved')) {
+    return 'SFG Production and QC1 must be Approved before Store receipt. ' +
+      'SFG Production: ' + (upstream.ppc?.approval_status || 'Pending') + '. ' +
+      'QC1: ' + (upstream.quality?.approval_status || 'Pending') + '.';
+  }
+  if (['On Hold', 'Rejected'].includes(upstream.store?.approval_status)) {
+    return 'The Store decision is ' + upstream.store.approval_status + ' and requires reconciliation.';
+  }
+  if (!storeQc2Cleared.value) return 'Quality Check 2 approval is required before Store receipt.';
+  if (!['Undecided', 'Store'].includes(fgMovementInfo.value.movement_route || 'Undecided')) {
+    return 'FG is not assigned to Store.';
+  }
+  const stages = props.journey.partial_quantity?.stages || [];
+  const source = stages.find(row => row.department === 'Store Pending') ||
+    stages.find(row => row.department === 'Packaging');
+  if (Number(source?.hold) || Number(source?.rejected)) return 'Store hold/rejected quantity requires review.';
+  if (storeReceiptPending.value <= 0) return 'No verified quantity is pending for Store receipt.';
+  return '';
 });
 
-const fgActionAccess = ref({});
+const nativeFgActionAccess = ref({});
+const fgActionAccess = computed(() => sourceRef.value
+  ? props.journey.importedEditable || {}
+  : nativeFgActionAccess.value);
 const fgAccessLoading = ref(false);
 const fgActionBusy = ref(false);
 const fgActionError = ref('');
@@ -1095,17 +1108,17 @@ async function loadFgActionAccess() {
   const itemId = Number(props.fg.item_id);
   const requestId = ++fgAccessRequest;
 
-  fgActionAccess.value = {};
+  nativeFgActionAccess.value = {};
   fgMovementInfo.value = {};
-  fgRouteChoice.value = '';
-  fgMovementRemark.value = '';
-  fgStoreRemark.value = '';
-  fgFlowError.value = '';
-  fgFlowNotice.value = '';
+
   fgActionError.value = '';
   fgActionNotice.value = '';
 
-  if (!Number.isSafeInteger(itemId) || itemId <= 0) return;
+  // The imported journey already includes the server's current permissions.
+  if (sourceRef.value || !Number.isSafeInteger(itemId) || itemId <= 0) {
+    fgAccessLoading.value = false;
+    return;
+  }
 
   fgAccessLoading.value = true;
 
@@ -1127,14 +1140,10 @@ async function loadFgActionAccess() {
 
     if (requestId !== fgAccessRequest) return;
 
-    fgActionAccess.value = result.editable || {};
+    nativeFgActionAccess.value = nativeAssemblyMissing.value ? {} : result.editable || {};
     fgMovementInfo.value = result.movement || {};
-    fgRouteChoice.value =
-      ['Wooden Packing', 'Store', 'Direct Dispatch'].includes(
-        result.movement?.movement_route
-      )
-        ? result.movement.movement_route
-        : '';
+    if (fgActionAccess.value.ppc) void loadFgSfgBom();
+
   } catch (err) {
     if (requestId === fgAccessRequest) {
       fgActionError.value =
@@ -1147,10 +1156,10 @@ async function loadFgActionAccess() {
   }
 }
 
+// NMTG_ACCESS_WATCH_STABLE_V1
 watch(
-  () => props.fg.item_id,
+  [() => props.fg.item_id, sourceRef],
   () => {
-    fgActionBusy.value = false;
     loadFgActionAccess();
   },
   { immediate: true }
@@ -1175,7 +1184,6 @@ watch(
 
 
 // NMTG_FG_SALES_DISPATCH_ACTIONS_V1
-const fgSalesChoice = ref('');
 const fgDispatchDate = ref('');
 
 // NMTG_DEV09L9_UNIFIED_DISPATCH_DATE_V1
@@ -1237,7 +1245,6 @@ const fgToday = () => {
 };
 
 function resetFgFinalActions() {
-  fgSalesChoice.value = '';
   fgDispatchDate.value = fgToday();
   fgFinalBusy.value = false;
   fgFinalError.value = '';
@@ -1249,6 +1256,71 @@ watch(
   resetFgFinalActions,
   { immediate: true }
 );
+
+function saveFgAction(url, body, reconcile) {
+  if (sourceApi.value) {
+    const action = {
+      'packing-destination-transfer': 'transfer',
+      'partial-packaging-transfer': 'transfer',
+      'partial-store-receipt': 'receive',
+      next: 'next',
+      'complete-advance': 'complete-advance',
+      'wooden-dispatch-handoff': 'wooden-dispatch-handoff',
+      revert: 'revert'
+    }[url.split('/').at(-1)];
+    if (!action) return Promise.reject(new Error('This action requires a verified JMS FG.'));
+    return window.ERP.saveRequest(sourceApi.value + '/' + action, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, item_id: undefined })
+    }, { key: 'imported-fg:' + sourceRef.value, reconcile });
+  }
+  const operation = url.split('/').at(-1);
+  const traceabilityOperations = ['next', 'complete-advance', 'partial-assembly-transfer', 'partial-qc2-transfer',
+    'partial-packaging-transfer', 'packing-destination-transfer', 'partial-store-receipt', 'wooden-dispatch-handoff'];
+  if (props.localTraceability && url.startsWith('/api/dispatch-fg-stage/') && traceabilityOperations.includes(operation)) {
+    url = '/api/dispatch-planning/traceability/imports/verified/' + operation;
+  }
+  return window.ERP.saveRequest(url, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }, { key: 'fg:' + body.item_id, reconcile });
+}
+
+async function refreshSavedFg() {
+  if (props.refreshJourney) await props.refreshJourney();
+  else emit('refresh');
+  await loadFgActionAccess();
+}
+
+async function refreshRevertedFg() {
+  await refreshSavedFg();
+  if (!departments.value.some(department => department.key === selectedDepartment.value)) {
+    closeStageModal();
+  }
+}
+
+async function readFgMovementReceipt(itemId, requestId) {
+  const response = await fetch(
+    (sourceApi.value || '/api/dispatch-fg-traceability/' + itemId) + '?request_id=' + encodeURIComponent(requestId),
+    { cache: 'no-store' }
+  );
+  const data = await response.json();
+  return response.ok && data.request_receipt
+    ? { success: true, recovered: true, ...data.request_receipt } : null;
+}
+
+async function confirmSavedDispatch(itemId, date) {
+  if (!date) return null;
+  const response = await fetch('/api/dispatch-planning/assembly-details/' + itemId, { cache: 'no-store' });
+  const data = await response.json();
+  const dispatch = data.actual_dispatch;
+  return response.ok && dispatch?.is_dispatched && dispatch.actual_dispatch_date === date
+    ? { ...dispatch, success: true } : null;
+}
 
 async function sendFgFinalAction(url, payload, successMessage) {
   const itemId = Number(props.fg.item_id);
@@ -1264,34 +1336,18 @@ async function sendFgFinalAction(url, payload, successMessage) {
   fgFinalNotice.value = '';
 
   try {
-    const response = await fetch(url, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        item_id: itemId,
-        ...payload
-      })
-    });
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(
-        result.error || 'Action could not be saved.'
-      );
-    }
+    await saveFgAction(url, { item_id: itemId, ...payload },
+      () => confirmSavedDispatch(itemId, payload.actual_dispatch_date));
 
     if (Number(props.fg.item_id) !== itemId) return;
 
     fgFinalNotice.value = successMessage;
-    emit('refresh');
-    // NMTG_RELOAD_AFTER_ACTION_V1
-    loadFgActionAccess();
+    await refreshSavedFg();
 
   } catch (err) {
+    if (err.outcomeUnknown && Number(props.fg.item_id) === itemId) {
+      await refreshSavedFg();
+    }
     if (Number(props.fg.item_id) === itemId) {
       fgFinalError.value =
         err.message || 'Unable to save action.';
@@ -1310,12 +1366,6 @@ const fgAlreadyDispatched = computed(() =>
   Number(props.journey.actual_dispatch?.is_dispatched || 0) === 1 ||
   String(props.journey.departments?.dispatch?.label || '')
     .trim().toLowerCase() === 'actually dispatched'
-);
-
-const fgCanEditSales = computed(() =>
-  !fgAlreadyDispatched.value &&
-  !fgAccessLoading.value &&
-  fgActionAccess.value.sales === true
 );
 
 // NMTG_DEV09L6_DISPATCH_ACCESS_V1
@@ -1344,6 +1394,8 @@ watch(
     const id = Number(itemId);
 
     if (
+      props.fg.source_only ||
+      fgAlreadyDispatched.value ||
       stage !== 'dispatch' ||
       !opened ||
       !Number.isSafeInteger(id) ||
@@ -1371,19 +1423,28 @@ watch(
 
       if (requestId !== fgDispatchAccessRequest) return;
 
-      const allowed = Boolean(
-        response.ok &&
-        result.success === true &&
-        result.editable?.dispatch === true
-      );
+      if (!response.ok || result.success !== true || result.editable?.dispatch !== true) {
+        fgDispatchAccess.value = {
+          loading: false,
+          allowed: false,
+          error: result.error || 'Dispatch permission was not granted.'
+        };
+        return;
+      }
 
+      const details = await fetch('/api/dispatch-planning/assembly-details/' + id, {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      const data = await details.json();
+      if (requestId !== fgDispatchAccessRequest) return;
+      const eligibility = data.dispatch_eligibility;
+      const allowed = details.ok && eligibility?.eligible === true;
       fgDispatchAccess.value = {
         loading: false,
         allowed,
-        error: allowed
-          ? ''
-          : (result.error ||
-             'Dispatch permission was not granted.')
+        error: allowed ? '' : (eligibility?.blocking_reasons?.join('. ') ||
+          data.error || 'Actual Dispatch is not available.')
       };
     } catch (error) {
       if (requestId === fgDispatchAccessRequest) {
@@ -1403,23 +1464,6 @@ const fgCanEditDispatch = computed(() =>
   !fgDispatchAccess.value.loading &&
   fgDispatchAccess.value.allowed === true
 );
-
-async function submitFgSalesInline() {
-  if (!fgCanEditSales.value) return;
-  const status = fgSalesChoice.value;
-
-  if (!['Done', 'Not Done'].includes(status)) return;
-
-  if (!window.confirm(
-    'Confirm Sales Billing status: ' + status + '?'
-  )) return;
-
-  await sendFgFinalAction(
-    '/api/dispatch-planning/sales',
-    { status },
-    'Sales Billing status saved.'
-  );
-}
 
 async function submitFgDispatchInline() {
   if (!fgCanEditDispatch.value) return;
@@ -1450,121 +1494,6 @@ async function submitFgDispatchInline() {
   );
 }
 
-async function submitFgRouteInline() {
-  const itemId = Number(props.fg.item_id);
-
-  if (
-    !fgCanSelectMovement.value ||
-    !['Wooden Packing', 'Store', 'Direct Dispatch'].includes(fgRouteChoice.value) ||
-    fgMovementBusy.value ||
-    fgStoreBusy.value ||
-    fgActionBusy.value
-  ) return;
-
-  if (!window.confirm(
-    'Confirm movement to ' + fgRouteChoice.value +
-    ' for FG ' + itemId + '?'
-  )) return;
-
-  fgMovementBusy.value = true;
-  fgFlowError.value = '';
-  fgFlowNotice.value = '';
-
-  try {
-    const response = await fetch(
-      '/api/dispatch-fg-traceability/movement',
-      {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          item_id: itemId,
-          route: fgRouteChoice.value,
-          remark: fgMovementRemark.value.trim()
-        })
-      }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(
-        result.error || 'Movement route could not be saved.'
-      );
-    }
-
-    if (Number(props.fg.item_id) !== itemId) return;
-
-    fgFlowNotice.value = 'Movement route saved.';
-    emit('refresh');
-    await loadFgActionAccess();
-
-  } catch (err) {
-    if (Number(props.fg.item_id) === itemId) {
-      fgFlowError.value =
-        err.message || 'Unable to update movement route.';
-    }
-  } finally {
-    fgMovementBusy.value = false;
-  }
-}
-
-async function submitFgStoreInline() {
-  const itemId = Number(props.fg.item_id);
-
-  if (
-    !fgCanReceiveStore.value ||
-    fgStoreBusy.value ||
-    fgMovementBusy.value ||
-    fgActionBusy.value
-  ) return;
-
-  if (!window.confirm(
-    'Confirm physical FG receipt in Store for FG ' +
-    itemId + '?'
-  )) return;
-
-  fgStoreBusy.value = true;
-  fgFlowError.value = '';
-  fgFlowNotice.value = '';
-
-  try {
-    const response = await fetch(
-      '/api/dispatch-fg-traceability/store-receipt',
-      {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          item_id: itemId,
-          remark: fgStoreRemark.value.trim()
-        })
-      }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(
-        result.error || 'Store receipt could not be saved.'
-      );
-    }
-
-    if (Number(props.fg.item_id) !== itemId) return;
-
-    fgFlowNotice.value = 'Store receipt confirmed.';
-    emit('refresh');
-    await loadFgActionAccess();
-
-  } catch (err) {
-    if (Number(props.fg.item_id) === itemId) {
-      fgFlowError.value =
-        err.message || 'Unable to confirm Store receipt.';
-    }
-  } finally {
-    fgStoreBusy.value = false;
-  }
-}
 
 async function submitInlineFgOperation() {
   const department = activeOperationDepartment.value;
@@ -1591,39 +1520,23 @@ async function submitInlineFgOperation() {
   fgActionNotice.value = '';
 
   try {
-    const response = await fetch(
-      '/api/dispatch-fg-traceability/operation',
-      {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          item_id: itemId,
-          department,
-          action
-        })
-      }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(result.error || 'Operation could not be saved.');
-    }
+    await saveFgAction('/api/dispatch-fg-traceability/operation', {
+      item_id: itemId, department, action
+    });
 
     if (Number(props.fg.item_id) !== itemId) return;
 
     fgActionNotice.value =
       department + ' operation ' + action + ' successful.';
 
-    emit('refresh');
-    // NMTG_RELOAD_AFTER_ACTION_V1
-    loadFgActionAccess();
+    window.ERP.toast(fgActionNotice.value, 'success');
+    await refreshSavedFg();
 
   } catch (err) {
     if (Number(props.fg.item_id) === itemId) {
+      if (err.outcomeUnknown) {
+        await refreshSavedFg();
+      }
       fgActionError.value =
         err.message || 'Unable to save operation.';
     }
@@ -1636,51 +1549,34 @@ async function submitInlineFgOperation() {
 // One-click Next Stage and one-stage Revert.
 // Calls /api/dispatch-fg-stage/* only. No local stage rules.
 // NMTG_FGPQ13_STORE_RECEIPT_UI
-const pqStoreOpen = ref(false);
 const pqStoreQty = ref('');
 const pqStoreRemark = ref('');
 const pqStoreError = ref('');
 const pqStoreBusy = ref(false);
-
-function openPqStore() {
-  pqStoreQty.value = '';
-  pqStoreRemark.value = '';
-  pqStoreError.value = '';
-  pqStoreOpen.value = true;
-}
-
-function closePqStore() {
-  if (pqStoreBusy.value) return;
-  pqStoreOpen.value = false;
-}
-
-async function submitPqStoreReceipt() {
-  const itemId = Number(props.fg.item_id);
-  const available = storeReceiptPending.value;
+const storeQtyError = computed(() => {
   const raw = String(pqStoreQty.value ?? '').trim();
   const qty = Number(raw);
+  if (!raw) return 'Enter the actual received quantity.';
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(qty) || qty > 1000000) {
+    return 'Enter a whole quantity from 1 to 1,000,000 Nos.';
+  }
+  if (qty > storeReceiptPending.value) {
+    return 'Received Qty exceeds the pending Store balance of ' + storeReceiptPending.value + ' Nos.';
+  }
+  return '';
+});
+const storeReceiptMessage = computed(() =>
+  pqStoreError.value || storeReceiptUnavailable.value || storeQtyError.value
+);
+watch(pqStoreQty, () => { pqStoreError.value = ''; });
 
+async function submitPqStoreReceipt() {
+  if (pqStoreBusy.value) return;
+  const itemId = Number(props.fg.item_id);
+  const qty = Number(pqStoreQty.value);
+  if ((!sourceRef.value && (!Number.isSafeInteger(itemId) || itemId <= 0))
+      || storeReceiptUnavailable.value || storeQtyError.value) return;
   pqStoreError.value = '';
-
-  if (
-    !fgActionAccess.value.store ||
-    fgAlreadyDispatched.value
-  ) {
-    pqStoreError.value = 'Store permission required.';
-    return;
-  }
-
-  if (
-    !Number.isSafeInteger(itemId) ||
-    itemId <= 0 ||
-    !/^[1-9]\d*$/.test(raw) ||
-    !Number.isSafeInteger(qty) ||
-    qty > available
-  ) {
-    pqStoreError.value =
-      'Enter a valid quantity within Store Pending balance.';
-    return;
-  }
 
   if (!window.confirm(
     'Confirm Store receipt of ' + qty + ' Nos.?'
@@ -1689,34 +1585,24 @@ async function submitPqStoreReceipt() {
   pqStoreBusy.value = true;
 
   try {
-    const response = await fetch(
-      '/api/dispatch-fg-stage/partial-store-receipt',
-      {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          item_id: itemId,
-          qty: qty,
-          request_id: crypto.randomUUID(),
-          remark: String(pqStoreRemark.value || '').trim()
-        })
-      }
-    );
+    const requestId = crypto.randomUUID();
+    await saveFgAction('/api/dispatch-fg-stage/partial-store-receipt', {
+      item_id: itemId,
+      qty,
+      request_id: requestId,
+      remark: String(pqStoreRemark.value || '').trim()
+    }, () => readFgMovementReceipt(itemId, requestId));
 
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(result.error || 'Store receipt failed.');
-    }
-
-    pqStoreOpen.value = false;
+    if (!sourceRef.value && Number(props.fg.item_id) !== itemId) return;
+    window.ERP.toast('Store receipt recorded.', 'success');
     pqStoreQty.value = '';
     pqStoreRemark.value = '';
-    emit('refresh');
-    // NMTG_STORE_RELOAD_AFTER_RECEIPT_V1
-    loadFgActionAccess();
+    pqStoreRemark.value = '';
+    await refreshSavedFg();
   } catch (error) {
+    if (error.outcomeUnknown && (sourceRef.value || Number(props.fg.item_id) === itemId)) {
+      await refreshSavedFg();
+    }
     pqStoreError.value =
       error.message || 'Unable to confirm Store receipt.';
   } finally {
@@ -1728,12 +1614,10 @@ const stageBusy = ref(false);
 const stageError = ref('');
 const stageNotice = ref('');
 const stageRemark = ref('');
-const stageRouteChoice = ref('');
 // NMTG_FG_STAGE_QTY_INPUT_FIX_V1
 const stageQty = ref('');
 // NMTG_DEV09I2_QC2_FRONTEND_V1
 const qc2Decision = ref('');
-const stageRevertMode = ref(false);
 
 const STAGE_PERMISSION_KEY = {
   ppc: 'ppc',
@@ -1749,19 +1633,202 @@ const STAGE_PERMISSION_KEY = {
 
 const stageKey = computed(() => String(selectedDepartment.value || ''));
 
+// NMTG_SOURCE_SHARED_NATIVE_DRAWER_V1
+// Shared drawer; separate backends according to FG identity.
+const sourceNativeQty = ref('');
+const sourceNativeRemark = ref('');
+const sourceNativeConfirmed = ref(false);
+const sourceNativeRevert = ref(false);
+const sourceNativeBusy = ref(false);
+const sourceNativeError = ref('');
+
+function sourceResetNative() {
+  sourceNativeQty.value = String(props.fg.calculated_fg_qty ?? '');
+  sourceNativeRemark.value = '';
+  sourceNativeConfirmed.value = false;
+  sourceNativeRevert.value = false;
+  sourceNativeBusy.value = false;
+  sourceNativeError.value = '';
+}
+
+const sourceNativeNext = computed(() => ({
+  ppc: 'Quality Check 1',
+  quality: 'Assembly + Box Pack',
+  wooden_packing: 'Downstream Dispatch Process',
+  store: 'Downstream Dispatch Process'
+}[stageKey.value] || 'Next Department'));
+
+const sourceNativeAction = computed(() => {
+  if (!props.fg.source_only) return '';
+
+  const key = stageKey.value;
+  const state = stageData.value.state || 'pending';
+
+  if (['ppc', 'quality'].includes(key)) {
+    return state === 'pending' ? 'approve' : '';
+  }
+
+  if (key === 'assembly') {
+    return state === 'pending' ? 'complete' : '';
+  }
+
+  if (key === 'wooden_packing' && props.journey.departments?.assembly?.state === 'completed') {
+    return state === 'pending'
+      ? 'start'
+      : state === 'progress' ? 'complete' : '';
+  }
+
+  if (key === 'store' && props.journey.departments?.assembly?.state === 'completed') {
+    return state === 'pending'
+      ? 'receive'
+      : state === 'progress' ? 'approve' : '';
+  }
+
+  return '';
+});
+
+const sourceNativeCanRevert = computed(() => {
+  if (!props.fg.source_only) return false;
+
+  return [
+    'ppc', 'quality', 'assembly', 'wooden_packing', 'store'
+  ].includes(stageKey.value) && [
+    'completed', 'progress'
+  ].includes(stageData.value.state);
+});
+
+const sourceNativeNeedsQty = computed(() =>
+  ['ppc', 'quality', 'assembly'].includes(stageKey.value)
+  || (
+    stageKey.value === 'wooden_packing'
+    && sourceNativeAction.value === 'complete'
+  )
+  || (
+    stageKey.value === 'store'
+    && sourceNativeAction.value === 'receive'
+  )
+);
+
+const sourceNativeNeedsConfirm = computed(() =>
+  sourceNativeAction.value !== 'start'
+  && Boolean(sourceNativeAction.value)
+);
+
+async function sourceSubmitNative() {
+  if (sourceNativeBusy.value) return;
+
+  sourceNativeError.value = '';
+
+  const id = Number(props.fg.source_id);
+  const stage = stageKey.value;
+  const action = sourceNativeRevert.value
+    ? 'revert'
+    : sourceNativeAction.value;
+
+  if (!Number.isSafeInteger(id) || id <= 0 || !action) return;
+
+  const remark = String(sourceNativeRemark.value || '').trim();
+
+  if (action === 'revert' && !remark) {
+    sourceNativeError.value = 'Revert reason is required.';
+    return;
+  }
+
+  if (
+    action !== 'revert'
+    && sourceNativeNeedsConfirm.value
+    && !sourceNativeConfirmed.value
+  ) {
+    sourceNativeError.value = 'Confirm the actual department activity.';
+    return;
+  }
+
+  const raw = String(sourceNativeQty.value || '').trim();
+  const qty = Number(raw);
+  const planned = Number(props.fg.calculated_fg_qty);
+
+  if (
+    action !== 'revert'
+    && sourceNativeNeedsQty.value
+    && (
+      !/^[1-9]\d*$/.test(raw)
+      || !Number.isSafeInteger(qty)
+      || qty !== planned
+    )
+  ) {
+    sourceNativeError.value =
+      'Enter the verified quantity of ' + planned + ' Nos.';
+    return;
+  }
+
+  let url = '';
+  let payload = { stage, action, remark };
+
+  if (
+    stage === 'assembly'
+    || (
+      action === 'revert'
+      && ['ppc', 'quality'].includes(stage)
+    )
+  ) {
+    url = '/api/dispatch-planning/source-fg-action/' + id;
+
+  } else if (['ppc', 'quality'].includes(stage)) {
+    url = '/api/dispatch-planning/source-fg-stage/' + id;
+    payload = { stage, qty, confirmed: true, remark };
+
+  } else {
+    url = '/api/dispatch-planning/source-fg-tail/' + id;
+  }
+
+  if (action !== 'revert' && sourceNativeNeedsQty.value) {
+    payload.qty = qty;
+  }
+
+  if (action !== 'revert' && sourceNativeNeedsConfirm.value) {
+    payload.confirmed = true;
+  }
+
+  sourceNativeBusy.value = true;
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok || !data.success) {
+      throw new Error(
+        data.error || 'Unable to save department action'
+      );
+    }
+
+    stageModalOpen.value = false;
+    emit('source-saved');
+
+  } catch (error) {
+    sourceNativeError.value =
+      error.message || 'Unable to save department action.';
+
+  } finally {
+    sourceNativeBusy.value = false;
+  }
+}
+
+
 const stageLabel = computed(() => {
   const found = visibleDepartmentDefinitions.value.find(
     d => d.key === stageKey.value
   );
-  return found ? found.title : '';
+  return found?.title || departmentDefinitions.find(d => d.key === stageKey.value)?.title || '';
 });
 
 const stageData = computed(() =>
   props.journey.departments?.[stageKey.value] || {}
-);
-
-const stageStoreSkipped = computed(() =>
-  stageKey.value === 'store' && ['Direct Dispatch', 'Wooden Packing'].includes(fgRoute.value)
 );
 
 const stageIsDone = computed(() => {
@@ -1780,7 +1847,6 @@ const stageIsDone = computed(() => {
     return String(data.operation_status || '') === 'Completed';
   }
   if (key === 'store') {
-    if (stageStoreSkipped.value) return true;
     return Boolean(fgMovementInfo.value.store_received_at);
   }
   if (key === 'sales') {
@@ -1796,7 +1862,7 @@ const stageIsDone = computed(() => {
 
 const stageCanAct = computed(() => {
   const key = STAGE_PERMISSION_KEY[stageKey.value];
-  return Boolean(key && fgActionAccess.value[key] === true);
+  return Boolean(stageKey.value !== 'sales' && key && fgActionAccess.value[key] === true);
 });
 
 // NMTG_FGPQ06_ASSEMBLY_UI_V1
@@ -1806,6 +1872,10 @@ const fgPartial = computed(() =>
 const fgPartialActive = computed(() =>
   fgPartial.value.active === true
 );
+const trackedWoodenPacking = computed(() =>
+  stageKey.value === 'wooden_packing' && fgPartialActive.value
+);
+const woodenPackingAvailable = computed(() => fgPendingRouteQty('Wooden Packing'));
 const assemblyAvailable = computed(() => {
   const row = (fgPartial.value.stages || []).find(
     r => r.department === 'Assembly'
@@ -1816,7 +1886,188 @@ const assemblyPartialMode = computed(() =>
   stageKey.value === 'assembly' && fgPartialActive.value
 );
 
-const stageNeedsRoute = computed(() => stageKey.value === 'packaging' || (stageKey.value === 'assembly' && !isClutchFg.value));
+const assembly = computed(() => props.journey.departments?.assembly || {});
+const packing = computed(() => props.journey.departments?.packaging || {});
+const assemblyComplete = computed(() => assembly.value.operation_status === 'Completed');
+const combinedPackingStage = computed(() => stageKey.value === 'assembly' && !isClutchFg.value);
+const packingStage = computed(() => combinedPackingStage.value || stageKey.value === 'packaging');
+const completeAndAdvance = computed(() => props.localTraceability && combinedPackingStage.value);
+const packingLedger = computed(() => (fgPartial.value.stages || []).find(row => row.department === 'Packaging'));
+const packedQty = computed(() =>
+  (sourceRef.value || fgPackagingComplete.value || completeAndAdvance.value) && packing.value.operation_qty != null
+    ? Number(packing.value.operation_qty) : null
+);
+const transferredPackingQty = computed(() => Number(packingLedger.value?.moved_out || 0));
+const packingAvailable = computed(() => sourceRef.value ? (sourceOptions.value.packed || 0) : packingLedger.value
+  ? Number(packingLedger.value.available || 0)
+  : fgPartialActive.value || fgStoreReceived.value || fgAlreadyDispatched.value ||
+    props.journey.legacy_route_selected ? 0 : packedQty.value || 0);
+const packingTotal = computed(() => packingAvailable.value + transferredPackingQty.value);
+const productionApproved = computed(() =>
+  ['ppc', 'quality'].every(key => props.journey.departments?.[key]?.approval_status === 'Approved')
+);
+const productionCanAdvance = computed(() => ['ppc', 'quality'].every(key =>
+  ['Approved', 'Pending'].includes(props.journey.departments?.[key]?.approval_status)));
+const combinedCompletionAllowed = computed(() => combinedPackingStage.value && productionCanAdvance.value);
+const assemblyUpstreamReady = computed(() =>
+  combinedPackingStage.value || props.localTraceability ? productionCanAdvance.value : productionApproved.value
+);
+const packingQc2Cleared = computed(() => {
+  if (!isClutchFg.value) return true;
+  const qc2 = props.journey.departments?.assembly_qc;
+  return qc2?.operation_status === 'Approved' && Number(qc2.operation_qty) > 0 &&
+    Number(qc2.operation_qty) === Number(assembly.value.operation_qty);
+});
+const packingNeedsReview = computed(() =>
+  ['On Hold', 'Rejected'].includes(packing.value.approval_status) ||
+  ['Approved', 'On Hold', 'Rejected'].includes(packing.value.operation_status)
+);
+const upstreamPackingClear = computed(() => (fgPartial.value.stages || [])
+  .filter(row => ['Assembly', 'Assembly QC2', 'Packaging'].includes(row.department))
+  .every(row => !Number(row.hold) && !Number(row.rejected) &&
+    (row.department === 'Packaging' || !Number(row.available)))
+);
+const restoreCombinedPacking = computed(() => combinedCompletionAllowed.value && fgPartialActive.value &&
+  assembly.value.operation_status === 'Not Started' && assemblyAvailable.value == null &&
+  packingAvailable.value > 0 && transferredPackingQty.value === 0);
+const packingOnly = computed(() => packingStage.value && assemblyComplete.value);
+const canCompletePacking = computed(() =>
+  (packingOnly.value || restoreCombinedPacking.value) && !fgPackagingComplete.value && fgActionAccess.value.Packaging &&
+  (!combinedPackingStage.value || combinedCompletionAllowed.value) &&
+  (fgPartialActive.value
+    ? assemblyUpstreamReady.value && packingTotal.value > 0 && upstreamPackingClear.value
+    : !fgPartial.value.movement_count) &&
+  !fgStoreReceived.value && !packingNeedsReview.value && packingQc2Cleared.value
+);
+
+const movementBusy = ref(false);
+const movementQty = ref('');
+const movementRemark = ref('');
+const movementRoute = ref('');
+const movementError = ref('');
+const movementBlockReason = computed(() => {
+  if (fgAccessLoading.value || props.loading) return 'Checking transfer eligibility...';
+  if (!fgActionAccess.value.Packaging) return 'Box Packing permission is required to transfer FG.';
+  if (sourceRef.value) return packingAvailable.value > 0 ? '' : 'No Box Packing quantity is available to transfer.';
+  if (fgAlreadyDispatched.value) return 'FG has already been physically dispatched.';
+  if (fgStoreReceived.value) return 'Store receipt is finalized.';
+  if (combinedPackingStage.value) {
+    if (!combinedCompletionAllowed.value) return 'The SFG Production or QC1 decision requires review.';
+  } else if (props.localTraceability ? !productionCanAdvance.value : !productionApproved.value) {
+    return 'The SFG Production or QC1 decision requires review before transfer.';
+  }
+  if (packingNeedsReview.value || !packingQc2Cleared.value) return 'Box Packing or QC2 requires reconciliation.';
+  if (props.journey.departments?.sales?.billing_status === 'Done') return 'Billing is already complete.';
+  if (props.journey.legacy_route_selected && !fgPartialActive.value) return 'The existing route requires stock reconciliation.';
+  if (packingAvailable.value <= 0) return 'No Box Packing quantity is available to transfer.';
+  const verifiedStock = fgPartialActive.value
+    ? fgPartial.value.movement_count > 0 && !Number(packingLedger.value?.hold) &&
+      !Number(packingLedger.value?.rejected) && packedQty.value === packingTotal.value
+    : !fgPartial.value.movement_count && props.journey.movement_route === 'Undecided' &&
+      assemblyComplete.value && packedQty.value === Number(assembly.value.operation_qty) &&
+      (combinedPackingStage.value || props.localTraceability ? props.journey.packing_destination_approvals_ready
+        : assembly.value.approval_status === 'Approved' && packing.value.approval_status === 'Approved');
+  if (!verifiedStock) return 'Box Packing completion, approvals or balances require reconciliation.';
+  if (!routeChoices.value.length) return 'No transfer destination is available for this product.';
+  return '';
+});
+const canMoveFg = computed(() =>
+  !props.fg.source_only && (sourceRef.value || fgPackagingComplete.value) && !movementBlockReason.value
+);
+const canEnterPartialMovement = computed(() => props.localTraceability || combinedPackingStage.value || fgPartialActive.value);
+const selectedPackingRoute = computed(() => {
+  const routes = props.journey.packing_destination_routes || [];
+  return !props.localTraceability && combinedPackingStage.value && routes.length === 1 ? routes[0] : '';
+});
+
+const woodenHandoffBusy = ref(false);
+const woodenHandoffError = ref('');
+const canHandOffWoodenPacking = computed(() =>
+  stageKey.value === 'wooden_packing' && stageIsDone.value && stageCanAct.value &&
+  (!sourceRef.value || props.journey.wooden_dispatch_handoff_eligible) &&
+  !fgAlreadyDispatched.value && !props.journey.wooden_dispatch_handoff
+);
+
+async function advanceWoodenPackingToDispatch() {
+  const itemId = props.fg.item_id;
+  const importedRef = sourceRef.value;
+  const sameRecord = () => props.fg.item_id === itemId && sourceRef.value === importedRef;
+  if (!canHandOffWoodenPacking.value || woodenHandoffBusy.value) return;
+  woodenHandoffBusy.value = true;
+  woodenHandoffError.value = '';
+  try {
+    await saveFgAction('/api/dispatch-fg-stage/wooden-dispatch-handoff', { item_id: itemId });
+    if (!sameRecord()) return;
+    await refreshSavedFg();
+    if (sameRecord()) selectFgDepartment('dispatch');
+  } catch (err) {
+    if (sameRecord()) woodenHandoffError.value = err.message;
+  } finally {
+    woodenHandoffBusy.value = false;
+  }
+}
+watch([() => props.fg.item_id, stageKey, stageModalOpen], () => {
+  woodenHandoffError.value = '';
+});
+
+watch([() => props.fg.item_id, stageKey, stageModalOpen, packingAvailable], () => {
+  movementQty.value = !canEnterPartialMovement.value && stageKey.value === 'packaging'
+    ? packingAvailable.value : '';
+  movementRemark.value = '';
+  movementRoute.value = '';
+  movementError.value = '';
+});
+
+async function submitMovement() {
+  if (!canMoveFg.value || movementBusy.value) return;
+  const itemId = Number(props.fg.item_id);
+  const qty = Number(movementQty.value);
+  const destination = routeChoices.value.find(choice => choice.value === movementRoute.value);
+  if (!destination) {
+    movementError.value = 'Select the actual transfer destination.';
+    return;
+  }
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > packingAvailable.value ||
+      (!canEnterPartialMovement.value && qty !== packingAvailable.value)) {
+    movementError.value = canEnterPartialMovement.value
+      ? 'Enter a whole quantity within the available Box Packing balance.'
+      : 'Enter the full completed Box Packing quantity.';
+    return;
+  }
+  if (!window.confirm('Confirm physical transfer of ' + qty + ' Nos. to ' + destination.label + '?')) return;
+
+  movementBusy.value = true;
+  movementError.value = '';
+  const requestId = crypto.randomUUID();
+  try {
+    const endpoint = combinedPackingStage.value ? 'packing-destination-transfer' : 'partial-packaging-transfer';
+    await saveFgAction('/api/dispatch-fg-stage/' + endpoint, {
+      item_id: itemId,
+      route: destination.value,
+      qty,
+      single_destination: false,
+      remark: movementRemark.value.trim(),
+      request_id: requestId
+    }, () => readFgMovementReceipt(itemId, requestId));
+    if (!sourceRef.value && Number(props.fg.item_id) !== itemId) return;
+    await refreshSavedFg();
+    if (!sourceRef.value && Number(props.fg.item_id) !== itemId) return;
+    movementQty.value = '';
+    movementRemark.value = '';
+    movementRoute.value = '';
+    window.ERP.toast('Moved ' + qty + ' Nos. to ' + destination.label + '.', 'success');
+    selectFgDepartment(destination.value === 'Store' ? 'store' : 'wooden_packing');
+  } catch (err) {
+    if (!sourceRef.value && Number(props.fg.item_id) !== itemId) return;
+    if (err.outcomeUnknown) await refreshSavedFg();
+    if ((sourceRef.value || Number(props.fg.item_id) === itemId)) {
+      movementError.value = err.message || 'Unable to confirm FG movement.';
+    }
+  } finally {
+    movementBusy.value = false;
+  }
+}
+
 const stageNeedsQty = computed(() =>
   ['assembly', 'assembly_qc', 'packaging', 'wooden_packing'].includes(stageKey.value)
 );
@@ -1829,56 +2080,222 @@ const stageIsDerived = computed(() =>
 const stageNextLabel = computed(() => ({
   ppc: 'Quality',
   quality: 'Assembly',
-  assembly: isClutchFg.value ? 'Quality Check 2' : 'Wooden Box Pack / Store',
-  assembly_qc: 'Box Packing',
-  packaging: isClutchFg.value
-    ? 'Wooden Packing / Store'
-    : 'Wooden Box Pack / Store',
-  store: 'Sales',
-  sales: 'Actual Dispatch'
+  assembly: isClutchFg.value ? 'Quality Check 2' : '',
+  assembly_qc: 'Box Packing'
 }[stageKey.value] || ''));
 
 const stageIsTerminal = computed(() => stageKey.value === 'dispatch');
-
-// NMTG_DEV09K1_WOODEN_PACKING_UI_V1
-const stageCanNext = computed(() =>
-  stageKey.value !== 'store' &&
-  !fgAlreadyDispatched.value &&
-  !fgAccessLoading.value &&
-  !stageIsDerived.value &&
-  !stageIsTerminal.value &&
-  !stageStoreSkipped.value &&
-  stageCanAct.value &&
-  !stageIsDone.value
+const assemblyReady = computed(() =>
+  assemblyUpstreamReady.value && (fgPartialActive.value
+    ? assemblyAvailable.value > 0
+    : props.fg.fg_qty_status === 'OK' && Number(props.fg.calculated_fg_qty) > 0)
 );
+const canCompleteWoodenPacking = computed(() => {
+  if (!fgPackagingComplete.value || !storeQc2Cleared.value) return false;
+  if (!trackedWoodenPacking.value) {
+    return packedQty.value > 0 && (props.journey.movement_route === 'Wooden Packing' ||
+      fgStoreReceived.value || (props.journey.movement_route !== 'Store' &&
+        (isClutchFg.value || stageData.value.operation_status === 'In Progress')));
+  }
+  const wooden = fgPartial.value.stages?.find(row => row.department === 'Wooden Packing');
+  return (props.localTraceability ? productionCanAdvance.value : productionApproved.value) &&
+    woodenPackingAvailable.value > 0 &&
+    !Number(wooden?.hold) && !Number(wooden?.rejected) && !Number(wooden?.moved_out) &&
+    packingLedger.value && !Number(packingLedger.value.hold) && !Number(packingLedger.value.rejected) &&
+    packingAvailable.value === 0 && packedQty.value === transferredPackingQty.value;
+});
 
-const stageCanRevert = computed(() =>
-  !fgAlreadyDispatched.value &&
-  !fgAccessLoading.value &&
-  !stageIsDerived.value &&
-  !stageIsTerminal.value &&
-  !stageStoreSkipped.value &&
-  stageCanAct.value &&
-  stageIsDone.value
-);
+const importedStageLimit = computed(() => {
+  const options = sourceOptions.value;
+  if (stageKey.value === 'assembly') {
+    if (combinedPackingStage.value && options.packaging) return options.packaging;
+    return props.fg.calculated_fg_qty == null ? 1000000 : options.assembly || 0;
+  }
+  return ({ assembly_qc: options.inspection, packaging: options.packaging, wooden_packing: options.wooden })[stageKey.value] || 0;
+});
+const combinedQtyLimit = computed(() => {
+  if (sourceRef.value) {
+    const options = sourceOptions.value;
+    return (options.packed || 0) + (options.packaging || options.assembly ||
+      (props.fg.calculated_fg_qty == null ? 1000000 : 0));
+  }
+  const balance = fgPartial.value.stages?.find(row => row.department === 'Assembly');
+  const quantity = balance ? Number(balance.available || 0)
+    : assemblyComplete.value
+      ? (!fgPartialActive.value && !fgPackagingComplete.value ? Number(assembly.value.operation_qty || 0) : 0)
+      : Number(props.fg.calculated_fg_qty || 0);
+  return Math.max(0, quantity) + packingAvailable.value;
+});
+const combinedDestination = computed(() => {
+  const destinations = props.journey.packing_destination_routes || [];
+  return destinations.length === 1 ? destinations[0] : '';
+});
+const stageCanNext = computed(() => {
+  if (completeAndAdvance.value) {
+    return !fgAccessLoading.value && Boolean(fgActionAccess.value.Packaging) &&
+      !fgAlreadyDispatched.value && !packingNeedsReview.value && combinedQtyLimit.value > 0 &&
+      (sourceRef.value || (productionCanAdvance.value && assembly.value.state !== 'blocked'
+        && props.journey.departments?.sales?.billing_status !== 'Done' && !fgStoreReceived.value));
+  }
+  if (sourceRef.value) {
+    const allowed = combinedPackingStage.value && sourceOptions.value.packaging
+      ? fgActionAccess.value.Packaging
+      : stageCanAct.value || (combinedPackingStage.value && fgActionAccess.value.Packaging);
+    return !fgAccessLoading.value && Boolean(allowed) && importedStageLimit.value > 0;
+  }
+  if (fgAlreadyDispatched.value || fgAccessLoading.value || stageIsDerived.value ||
+      stageIsTerminal.value || stageKey.value === 'store') return false;
+  if (packingOnly.value || restoreCombinedPacking.value) return canCompletePacking.value;
+  if (stageIsDone.value) return false;
+  if (stageKey.value === 'assembly') {
+    const combinedAccess = combinedPackingStage.value && !fgPartialActive.value && fgActionAccess.value.Packaging;
+    return assemblyReady.value && assembly.value.state !== 'blocked' &&
+      (!combinedPackingStage.value || !packingNeedsReview.value) && (stageCanAct.value || combinedAccess);
+  }
+  if (!stageCanAct.value) return false;
+  if (stageKey.value === 'wooden_packing') return canCompleteWoodenPacking.value;
+  if (stageKey.value === 'packaging') return false;
+  return true;
+});
+
+const reversalOpen = ref(false);
+const reversalAvailability = ref({});
+watch([() => props.fg.item_id, stageKey, stageModalOpen], () => {
+  reversalOpen.value = false;
+  reversalAvailability.value = {};
+});
+const showReversal = computed(() => reversalStages.value.some(([key]) => reversalAvailability.value[key]));
+const hasCompletedReversal = computed(() => reversalStages.value.some(
+  ([key, , allowStage]) => allowStage && reversalAvailability.value[key]
+));
+
+const reversalStages = computed(() => {
+  if (nativeAssemblyMissing.value) return [];
+  if (sourceRef.value) {
+    if (!fgPartialActive.value && !assembly.value.operation_qty && !packing.value.operation_qty) return [];
+    if (combinedPackingStage.value) return [['assembly_pack', 'Assembly + Box Packing', false],
+      ['packaging', 'Box Packing', false]];
+    const label = ({ assembly: 'Assembly', assembly_qc: 'Quality Check 2', packaging: 'Box Packing',
+      wooden_packing: 'Wooden Packing', store: 'Store' })[stageKey.value];
+    return label ? [[stageKey.value, label, false]] : [];
+  }
+  if (combinedPackingStage.value) {
+    const packingReverted = (props.journey.events || []).some(event =>
+      event.department === 'Packaging' && event.old_value === 'Completed' && event.new_value === 'Not Started');
+    const stages = [];
+    if (fgPackagingComplete.value || (completeAndAdvance.value && fgPartial.value.movement_count)) {
+      stages.push(['packaging', 'Box Packing', fgPackagingComplete.value]);
+    }
+    if (assemblyComplete.value && (fgPackagingComplete.value || packingReverted)) {
+      stages.push(['assembly', 'Assembly', true]);
+    } else if (completeAndAdvance.value && fgPartial.value.movement_count) {
+      stages.push(['assembly', 'Assembly', false]);
+    }
+    return stages;
+  }
+
+  const hasMovements = Number(fgPartial.value.movement_count) > 0;
+  const details = {
+    assembly: ['Assembly', assemblyComplete.value, hasMovements],
+    assembly_qc: ['Quality Check 2', stageIsDone.value, hasMovements],
+    packaging: ['Box Packing', fgPackagingComplete.value, hasMovements],
+    wooden_packing: ['Wooden Packing', stageIsDone.value, woodenPackingAvailable.value > 0],
+    store: ['Store', fgStoreReceived.value, fgPendingRouteQty('Store Pending') > 0 || storeReceivedQty.value > 0]
+  }[stageKey.value];
+  return details && (details[1] || details[2]) ? [[stageKey.value, details[0], details[1]]] : [];
+});
 
 function resetStageAction() {
-  stageBusy.value = false;
   stageError.value = '';
   stageNotice.value = '';
   stageRemark.value = '';
-  stageRouteChoice.value = '';
   stageQty.value = '';
   qc2Decision.value = '';
-  stageRevertMode.value = false;
+  pqStoreQty.value = '';
+  pqStoreRemark.value = '';
+  pqStoreError.value = '';
 }
 
 watch(
-  [() => props.fg.item_id, selectedDepartment],
+  [() => props.fg.item_id, selectedDepartment, stageModalOpen],
   resetStageAction
 );
 
+async function submitImportedStage() {
+  if (stageBusy.value || !stageCanNext.value) return;
+  const raw = String(stageQty.value ?? '').trim();
+  const qty = Number(raw);
+  if (!/^[1-9]\d*$/.test(raw) || qty > importedStageLimit.value) {
+    stageError.value = 'Enter a whole quantity within the available balance.';
+    return;
+  }
+  const stage = combinedPackingStage.value ? 'assembly_pack' : stageKey.value;
+  const remark = stageRemark.value.trim();
+  if (stage === 'assembly_qc' && (!qc2Decision.value || (qc2Decision.value !== 'Approved' && !remark))) {
+    stageError.value = 'Record the inspection decision and provide a reason for a hold or rejection.';
+    return;
+  }
+  if (!window.confirm('Record ' + qty + ' Nos. at ' + stageLabel.value + '?')) return;
+  stageBusy.value = true;
+  stageError.value = '';
+  try {
+    const requestId = crypto.randomUUID();
+    await saveFgAction('/api/dispatch-fg-stage/next', {
+      stage, qty, remark, decision: qc2Decision.value, request_id: requestId
+    }, () => readFgMovementReceipt(null, requestId));
+    window.ERP.toast(stageLabel.value + ' saved.', 'success');
+    stageQty.value = '';
+    stageRemark.value = '';
+    qc2Decision.value = '';
+    await refreshSavedFg();
+  } catch (error) {
+    if (error.outcomeUnknown) await refreshSavedFg();
+    stageError.value = error.message || 'Unable to save stage action.';
+  } finally {
+    stageBusy.value = false;
+  }
+}
+
+async function submitCompleteAndAdvance() {
+  if (stageBusy.value || !stageCanNext.value) return;
+  const raw = String(stageQty.value ?? '').trim();
+  const qty = Number(raw);
+  if (!/^[1-9]\d*$/.test(raw) || qty > Math.min(combinedQtyLimit.value, 1000000)) {
+    stageError.value = 'Enter a whole quantity within the available balance.';
+    return;
+  }
+  const destination = routeChoices.value.find(choice => choice.value === movementRoute.value);
+  if (!destination) {
+    stageError.value = 'Select the next department.';
+    return;
+  }
+  if (!window.confirm('Complete and advance ' + qty + ' Nos. to ' + destination.label + '?')) return;
+
+  stageBusy.value = true;
+  stageError.value = '';
+  const itemId = props.fg.item_id;
+  const requestId = crypto.randomUUID();
+  try {
+    await saveFgAction('/api/dispatch-fg-stage/complete-advance', {
+      item_id: itemId, qty, route: destination.value, remark: stageRemark.value.trim(),
+      confirmed_initial_qty: props.fg.calculated_fg_qty, request_id: requestId
+    }, () => readFgMovementReceipt(itemId, requestId));
+    // Unmount the stage previews before refreshing the affected journey.
+    stageModalOpen.value = false;
+    selectedDepartment.value = destination.value === 'Store' ? 'store' : 'wooden_packing';
+    if (props.refreshJourney) await props.refreshJourney();
+    else emit('refresh');
+    window.ERP.toast('Advanced ' + qty + ' Nos. to ' + destination.label + '.', 'success');
+  } catch (error) {
+    stageError.value = error.message || 'Unable to complete and advance.';
+  } finally {
+    stageBusy.value = false;
+  }
+}
+
 async function submitStageAction(mode) {
+  if (completeAndAdvance.value) return submitCompleteAndAdvance();
+  if (sourceRef.value) return submitImportedStage();
   const itemId = Number(props.fg.item_id);
   const stage = stageKey.value;
 
@@ -1892,18 +2309,7 @@ async function submitStageAction(mode) {
 
   const remark = String(stageRemark.value || '').trim();
 
-  if (mode === 'revert' && !remark) {
-    stageError.value = 'A remark is required to revert a stage.';
-    return;
-  }
-
-  if (mode === 'next' && stageNeedsRoute.value &&
-      !routeChoices.value.some(choice => choice.value === stageRouteChoice.value)) {
-    stageError.value = isClutchFg.value
-      ? 'Select Wooden Packing or Store before completing Box Packing.'
-      : 'Select Wooden Box Pack or Store before completing Assembly + Box Pack.';
-    return;
-  }
+  if (mode === 'next' && !stageCanNext.value) return;
 
   if (mode === 'next' && stageNeedsQty.value) {
     const rawQty = String(stageQty.value ?? '').trim();
@@ -1936,9 +2342,14 @@ async function submitStageAction(mode) {
   // FGPQ06: route Assembly partial movement to separate API.
   const plannedFgQty = Number(props.fg.calculated_fg_qty);
   const enteredQty = Number(stageQty.value);
+  if (mode === 'next' && trackedWoodenPacking.value &&
+      enteredQty !== woodenPackingAvailable.value) {
+    stageError.value = 'Enter the full available Wooden Packing quantity.';
+    return;
+  }
   const useAssemblyPartial =
     mode === 'next' &&
-    stage === 'assembly' &&
+    stage === 'assembly' && !packingOnly.value && !restoreCombinedPacking.value &&
     (
       fgPartialActive.value ||
       (
@@ -1949,11 +2360,17 @@ async function submitStageAction(mode) {
       )
     );
 
-  // NMTG_FGPQ09_PACKING_UI_V1
-  const usePackingPartial =
-    mode === 'next' &&
-    stage === 'packaging' &&
-    fgPartialActive.value;
+  if (useAssemblyPartial && !stageCanAct.value) {
+    stageError.value = 'Assembly department access is required to advance a partial Assembly quantity.';
+    return;
+  }
+
+  if (useAssemblyPartial && !assemblyUpstreamReady.value) {
+    stageError.value = combinedPackingStage.value
+      ? 'The SFG Production or QC1 decision requires review.'
+      : 'Production SFG and QC1 must be Approved before transferring a partial Assembly quantity.';
+    return;
+  }
 
   // NMTG_FGPQ13_QC2_PARTIAL_UI
   const useQc2Partial =
@@ -1980,27 +2397,13 @@ async function submitStageAction(mode) {
     }
   }
 
-  if (usePackingPartial) {
-    const packingRow = (fgPartial.value.stages || []).find(
-      r => r.department === 'Packaging'
-    );
-    const available = Number(packingRow?.available);
-    const entered = Number(stageQty.value);
-
-    if (
-      !Number.isSafeInteger(available) ||
-      available <= 0 ||
-      !Number.isSafeInteger(entered) ||
-      entered <= 0 ||
-      entered > available
-    ) {
-      stageError.value =
-        'Enter a quantity within the available Box Packing balance.';
-      return;
-    }
+  if (mode === 'next' && (packingOnly.value || restoreCombinedPacking.value) &&
+      fgPartialActive.value && enteredQty !== packingTotal.value) {
+    stageError.value = 'Enter the total Box Packing quantity, including previously transferred stock.';
+    return;
   }
 
-  if (mode === 'next' && stage === 'assembly') {
+  if (mode === 'next' && stage === 'assembly' && !packingOnly.value && !restoreCombinedPacking.value) {
     if (fgPartialActive.value) {
       if (
         !Number.isSafeInteger(assemblyAvailable.value) ||
@@ -2025,25 +2428,23 @@ async function submitStageAction(mode) {
   if (
     mode === 'next' &&
     fgPartialActive.value &&
-    !['assembly', 'packaging', 'assembly_qc'].includes(stage)
+    !['assembly', 'packaging', 'assembly_qc', 'wooden_packing'].includes(stage)
   ) {
     stageError.value =
       'Partial quantities are active. This department requires the quantity-aware workflow.';
     return;
   }
 
-  const verb = mode === 'next' ? 'Advance' : 'Revert';
-  const confirmed = window.confirm(
-    verb + ' ' + stageLabel.value + ' for FG ' + itemId + '?'
-  );
-  if (!confirmed) return;
+  const verb = useAssemblyPartial ? 'Advance' : packingStage.value ? 'Complete' : 'Advance';
+  const actionLabel = mode === 'next' && packingOnly.value ? 'Box Packing' : stageLabel.value;
+  if (!window.confirm(verb + ' ' + actionLabel + ' for FG ' + itemId + '?')) return;
 
   stageBusy.value = true;
   stageError.value = '';
   stageNotice.value = '';
 
   try {
-    const sentStage = (stage === 'assembly' && !isClutchFg.value) ? 'assembly_pack' : stage;
+    const sentStage = combinedPackingStage.value ? 'assembly_pack' : stage;
     const body = { item_id: itemId, stage: sentStage, remark: remark };
 
     if (mode === 'next' && stageNeedsQty.value) {
@@ -2051,9 +2452,6 @@ async function submitStageAction(mode) {
     }
     if (mode === 'next' && stage === 'assembly_qc') {
       body.decision = qc2Decision.value;
-    }
-    if (mode === 'next' && stageNeedsRoute.value) {
-      body.route = stageRouteChoice.value;
     }
 
     if (useAssemblyPartial) {
@@ -2063,44 +2461,22 @@ async function submitStageAction(mode) {
       body.request_id = crypto.randomUUID();
     }
 
-    if (usePackingPartial) {
-      body.request_id = crypto.randomUUID();
-    }
-
     if (useQc2Partial) {
       body.request_id = crypto.randomUUID();
     }
 
-    const response = await fetch(
-      useAssemblyPartial
-        ? '/api/dispatch-fg-stage/partial-assembly-transfer'
-        : usePackingPartial
-          ? '/api/dispatch-fg-stage/partial-packaging-transfer'
-          : useQc2Partial
-            ? '/api/dispatch-fg-stage/partial-qc2-transfer'
-            : '/api/dispatch-fg-stage/' + mode,
-      {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(result.error || 'Action could not be saved.');
-    }
+    const url = useAssemblyPartial
+      ? '/api/dispatch-fg-stage/partial-assembly-transfer'
+      : useQc2Partial
+        ? '/api/dispatch-fg-stage/partial-qc2-transfer'
+        : '/api/dispatch-fg-stage/' + mode;
+    const result = await saveFgAction(url, body,
+      body.request_id ? () => readFgMovementReceipt(itemId, body.request_id) : undefined);
 
     if (Number(props.fg.item_id) !== itemId) return;
 
-    stageNotice.value = usePackingPartial
-      ? (
-          'Moved ' + result.moved_qty + ' Nos. to ' +
-          result.route + '. Box Packing remaining: ' +
-          result.source_remaining + ' Nos.'
-        )
+    stageNotice.value = result.recovered
+      ? 'Recorded movement verified.'
       : useAssemblyPartial
       ? (
           'Moved ' + result.moved_qty + ' Nos. to ' +
@@ -2112,17 +2488,17 @@ async function submitStageAction(mode) {
           ': ' + String(result.status || 'Updated')
         );
 
+    window.ERP.toast(stageNotice.value, 'success');
     stageRemark.value = '';
-    stageRouteChoice.value = '';
     stageQty.value = '';
     qc2Decision.value = '';
-    stageRevertMode.value = false;
 
-    emit('refresh');
-    // NMTG_RELOAD_AFTER_ACTION_V1
-    loadFgActionAccess();
+    await refreshSavedFg();
 
   } catch (err) {
+    if (err.outcomeUnknown && Number(props.fg.item_id) === itemId) {
+      await refreshSavedFg();
+    }
     if (Number(props.fg.item_id) === itemId) {
       stageError.value =
         err.message || 'Unable to save stage action.';
@@ -2133,6 +2509,11 @@ async function submitStageAction(mode) {
 }
 const events = computed(() =>
   Array.isArray(props.journey.events) ? props.journey.events : []
+);
+// NMTG_FG_LAST_SFG_MOVEMENT_V1
+const movementHistory = computed(() =>
+  Array.isArray(props.journey.movement_history)
+    ? props.journey.movement_history : []
 );
 
 function statusIcon(state) {
@@ -2148,19 +2529,675 @@ function valueOrDash(value) {
   return value === null || value === undefined || value === ''
     ? '-' : String(value);
 }
+
+// NMTG_SOURCE_FG_NATIVE_TIMELINE_V2
+// Read-only uploaded-source preview. Never save using a JMS FG ID.
+const pilotSourceJourney = ref(null);
+const pilotSourceLoading = ref(false);
+const pilotSourceError = ref('');
+
+
+// NMTG_SOURCE_FG_STAGE_UI_V1
+// Only the uploaded pilot uses these controls.
+// Other JMS Save APIs remain completely unchanged.
+const pilotSourceReload = ref(0);
+
+const pilotSourceDrawerOpen = ref(false);
+const pilotSelectedStage = ref('ppc');
+const pilotSourceRevertMode = ref(false);
+
+
+function openPilotSourcePill(stage) {
+  pilotSelectedStage.value = String(stage || '');
+  pilotSourceRevertMode.value = false;
+
+  pilotStageQty.value = String(
+    pilotSourceJourney.value?.fg?.calculated_fg_qty || 1
+  );
+  pilotStageRemark.value = '';
+  pilotStageConfirmed.value = false;
+  pilotStageError.value = '';
+  pilotStageNotice.value = '';
+  pilotSourceDrawerOpen.value = true;
+}
+
+const pilotStageQty = ref('1');
+const pilotStageRemark = ref('');
+const pilotStageConfirmed = ref(false);
+const pilotStageBusy = ref(false);
+const pilotStageError = ref('');
+const pilotStageNotice = ref('');
+
+const pilotNextStage = computed(() => {
+  const stages = pilotSourceJourney.value?.journey?.departments;
+  if (!stages) return '';
+
+  if (stages.ppc?.state !== 'completed') return 'ppc';
+  if (stages.quality?.state !== 'completed') return 'quality';
+  return '';
+});
+
+const pilotNextStageLabel = computed(() =>
+  pilotNextStage.value === 'ppc'
+    ? 'SFG Production'
+    : pilotNextStage.value === 'quality'
+      ? 'Quality Check 1'
+      : ''
+);
+
+
+// NMTG_SOURCE_REVERT_ASSEMBLY_UI_V1
+function pilotStageDone(key) {
+  return pilotSourceJourney.value?.journey
+    ?.departments?.[key]?.state === 'completed';
+}
+
+function pilotCanRevertStage(key) {
+  if (!pilotStageDone(key)) return false;
+
+  if (key === 'assembly') return true;
+
+  if (key === 'quality') {
+    return !pilotStageDone('assembly');
+  }
+
+  if (key === 'ppc') {
+    return !pilotStageDone('quality')
+      && !pilotStageDone('assembly');
+  }
+
+  return false;
+}
+
+const pilotAssemblyReady = computed(() =>
+  pilotStageDone('ppc')
+  && pilotStageDone('quality')
+  && !pilotStageDone('assembly')
+);
+
+
+// NMTG_SOURCE_FG_TAIL_UI_V1
+const pilotTailStatus = computed(() => {
+  const stage = pilotSelectedStage.value;
+  const record = pilotSourceJourney.value?.journey
+    ?.departments?.[stage] || {};
+
+  if (stage === 'wooden_packing') {
+    if (record.state === 'completed') return 'Completed';
+    if (record.state === 'progress') return 'In Progress';
+    return 'Pending';
+  }
+
+  if (stage === 'store') {
+    if (record.state === 'completed') return 'Approved';
+    if (record.state === 'progress') return 'Received';
+    return 'Pending';
+  }
+
+  return 'Pending';
+});
+
+const pilotTailAction = computed(() => {
+  const stage = pilotSelectedStage.value;
+  const status = pilotTailStatus.value;
+
+  if (stage === 'wooden_packing') {
+    if (status === 'Pending') return 'start';
+    if (status === 'In Progress') return 'complete';
+  }
+
+  if (stage === 'store') {
+    if (status === 'Pending') return 'receive';
+    if (status === 'Received') return 'approve';
+  }
+
+  return '';
+});
+
+const pilotTailCanRevert = computed(() =>
+  ['In Progress', 'Completed', 'Received', 'Approved']
+    .includes(pilotTailStatus.value)
+);
+
+async function savePilotSourceTail(action) {
+  if (pilotStageBusy.value) return;
+
+  const stage = pilotSelectedStage.value;
+
+  if (!['wooden_packing', 'store'].includes(stage)) return;
+
+  pilotStageError.value = '';
+
+  if (action === 'revert') {
+    if (!pilotTailCanRevert.value) {
+      pilotStageError.value = 'This stage cannot be reverted.';
+      return;
+    }
+
+    if (!String(pilotStageRemark.value || '').trim()) {
+      pilotStageError.value = 'Revert reason is required.';
+      return;
+    }
+  } else if (action !== pilotTailAction.value) {
+    pilotStageError.value = 'Stage status changed. Reload the WO.';
+    return;
+  }
+
+  const payload = {
+    stage,
+    action,
+    remark: String(pilotStageRemark.value || '').trim()
+  };
+
+  if (['complete', 'receive'].includes(action)) {
+    const raw = String(pilotStageQty.value || '').trim();
+    const planned = Number(
+      pilotSourceJourney.value?.fg?.calculated_fg_qty
+    );
+
+    if (
+      !/^[1-9]\d*$/.test(raw)
+      || Number(raw) !== planned
+    ) {
+      pilotStageError.value =
+        'Enter the verified quantity of ' + planned + ' Nos.';
+      return;
+    }
+
+    payload.qty = Number(raw);
+  }
+
+  if (['complete', 'receive', 'approve'].includes(action)) {
+    if (!pilotStageConfirmed.value) {
+      pilotStageError.value =
+        'Confirm the actual department activity.';
+      return;
+    }
+
+    payload.confirmed = true;
+  }
+
+  pilotStageBusy.value = true;
+
+  try {
+    const response = await fetch(
+      '/api/dispatch-planning/source-fg-tail/4452',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }
+    );
+
+    const result = await response.json().catch(() => ({}));
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.error || 'Department action could not be saved'
+      );
+    }
+
+    pilotSourceDrawerOpen.value = false;
+    pilotSourceRevertMode.value = false;
+    pilotStageRemark.value = '';
+    pilotStageConfirmed.value = false;
+    pilotSourceReload.value += 1;
+
+  } catch (error) {
+    pilotStageError.value =
+      error.message || 'Unable to save department action.';
+  } finally {
+    pilotStageBusy.value = false;
+  }
+}
+
+async function savePilotSourceExtra(action) {
+  if (pilotStageBusy.value) return;
+
+  pilotStageError.value = '';
+  pilotStageNotice.value = '';
+
+  const stage = action === 'complete'
+    ? 'assembly'
+    : pilotSelectedStage.value;
+
+  const remark = String(pilotStageRemark.value || '').trim();
+
+  const payload = {
+    action,
+    stage,
+    remark
+  };
+
+  if (action === 'revert') {
+    if (!pilotCanRevertStage(stage)) {
+      pilotStageError.value =
+        'Revert completed downstream stages first.';
+      return;
+    }
+
+    if (!remark) {
+      pilotStageError.value = 'Revert reason is required.';
+      return;
+    }
+  } else {
+    const raw = String(pilotStageQty.value || '').trim();
+    const qty = Number(raw);
+    const planned = Number(
+      pilotSourceJourney.value?.fg?.calculated_fg_qty
+    );
+
+    if (!pilotAssemblyReady.value) {
+      pilotStageError.value =
+        'Complete Production SFG and QC1 first.';
+      return;
+    }
+
+    if (
+      !/^[1-9]\d*$/.test(raw)
+      || !Number.isSafeInteger(qty)
+      || qty !== planned
+    ) {
+      pilotStageError.value =
+        'Enter the verified planned quantity of '
+        + planned + ' Nos.';
+      return;
+    }
+
+    if (!pilotStageConfirmed.value) {
+      pilotStageError.value =
+        'Confirm actual Assembly completion.';
+      return;
+    }
+
+    payload.qty = qty;
+    payload.confirmed = true;
+  }
+
+  pilotStageBusy.value = true;
+
+  try {
+    const response = await fetch(
+      '/api/dispatch-planning/source-fg-action/4452',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      }
+    );
+
+    const result = await response.json().catch(() => ({}));
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.error || 'Unable to save department action'
+      );
+    }
+
+    pilotSourceDrawerOpen.value = false;
+    pilotSourceRevertMode.value = false;
+    pilotStageRemark.value = '';
+    pilotStageConfirmed.value = false;
+
+    // Reload authoritative saved states and audit history.
+    pilotSourceReload.value += 1;
+
+  } catch (error) {
+    pilotStageError.value =
+      error.message || 'Unable to save department action.';
+  } finally {
+    pilotStageBusy.value = false;
+  }
+}
+
+async function savePilotSourceStage() {
+  const stage = pilotNextStage.value;
+
+  if (pilotStageBusy.value || !stage) return;
+
+  pilotStageError.value = '';
+  pilotStageNotice.value = '';
+
+  const qtyText = String(pilotStageQty.value || '').trim();
+  const qty = Number(qtyText);
+  const planned = Number(
+    pilotSourceJourney.value?.fg?.calculated_fg_qty
+  );
+
+  if (
+    !/^[1-9]\d*$/.test(qtyText) ||
+    !Number.isSafeInteger(qty) ||
+    qty !== planned
+  ) {
+    pilotStageError.value =
+      'Enter the full pilot quantity: ' + planned + ' Nos.';
+    return;
+  }
+
+  if (!pilotStageConfirmed.value) {
+    pilotStageError.value =
+      'Confirm the actual department activity before saving.';
+    return;
+  }
+
+  pilotStageBusy.value = true;
+
+  try {
+    const response = await fetch(
+      '/api/dispatch-planning/source-fg-stage/4452',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stage,
+          qty,
+          confirmed: true,
+          remark: String(pilotStageRemark.value || '').trim()
+        })
+      }
+    );
+
+    const result = await response.json().catch(() => ({}));
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Unable to save stage');
+    }
+
+    pilotStageNotice.value =
+      pilotNextStageLabel.value + ' saved successfully.';
+
+    pilotStageConfirmed.value = false;
+    pilotStageRemark.value = '';
+
+    // Reload saved statuses and audit history from the API.
+    pilotSourceReload.value += 1;
+    pilotSourceDrawerOpen.value = false;
+
+  } catch (error) {
+    pilotStageError.value =
+      error.message || 'Department entry could not be saved.';
+  } finally {
+    pilotStageBusy.value = false;
+  }
+}
+
+let pilotSourceRequest = 0;
+
+watch(
+  () => [props.sourceOnly, props.sourceRecord?.source_id, pilotSourceReload.value],
+  async ([sourceOnly, sourceId]) => {
+    const requestId = ++pilotSourceRequest;
+
+    pilotSourceJourney.value = null;
+    pilotSourceError.value = '';
+
+    if (!sourceOnly || Number(sourceId) !== 4452) {
+      pilotSourceLoading.value = false;
+      return;
+    }
+
+    pilotSourceLoading.value = true;
+
+    try {
+      const response = await fetch(
+        '/api/dispatch-planning/source-fg-journey/4452',
+        {
+          credentials: 'same-origin',
+          cache: 'no-store'
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || 'Source journey unavailable');
+      }
+
+      if (requestId !== pilotSourceRequest) return;
+
+      if (!result.fg || !result.journey) {
+        throw new Error('Incomplete source journey response');
+      }
+
+      pilotSourceJourney.value = result;
+    } catch (error) {
+      if (requestId === pilotSourceRequest) {
+        pilotSourceError.value =
+          error.message || 'Unable to load uploaded WO journey';
+      }
+    } finally {
+      if (requestId === pilotSourceRequest) {
+        pilotSourceLoading.value = false;
+      }
+    }
+  },
+  { immediate: true }
+);
+
 </script>
 
 <template>
   <div class="nmtg-fgj">
     <!-- Main page owns the Traceability header -->
 
-    <div v-if="loading" class="nmtg-fgj-panel">
+
+    <!-- NMTG_SHARED_SOURCE_JOURNEY_V1 -->
+    <!-- This branch uses the real Journey component styling.
+         No JMS item ID or write actions are supplied. -->
+    
+    <!-- NMTG_SOURCE_FG_NATIVE_TIMELINE_V2 -->
+    <template v-if="sourceOnly && Number(sourceRecord.source_id) === 4452">
+      <section v-if="pilotSourceLoading" class="nmtg-fgj-panel">
+        Loading uploaded WO journey...
+      </section>
+
+      <section v-else-if="pilotSourceError" class="nmtg-fgj-panel">
+        {{ pilotSourceError }}
+      </section>
+
+      <template v-else-if="pilotSourceJourney">
+        
+
+<!-- NMTG_SOURCE_SHARED_NATIVE_DRAWER_V1: native drawer reused -->
+
+
+<div class="nmtg-fgj-source-shared">
+          <FGDepartmentJourney
+            :fg="pilotSourceJourney.fg"
+            :journey="pilotSourceJourney.journey"
+            :loading="false"
+            :source-only="false"
+            :source-components="pilotSourceJourney.sfg_components"
+            @source-saved="pilotSourceReload += 1"
+          />
+        </div>
+      </template>
+    </template>
+
+    <template v-else-if="sourceOnly">
+
+      <section class="nmtg-fgj-current-banner">
+        <div class="nmtg-fgj-current-banner-icon">
+          <i class="pi pi-info-circle"></i>
+        </div>
+        <div class="nmtg-fgj-current-banner-info">
+          <span>CURRENT FG STAGE</span>
+          <strong>Not verified in JMS</strong>
+          <small>
+            The uploaded report does not establish production progress.
+          </small>
+        </div>
+        <span class="nmtg-fgj-current-phase">
+          Source only
+        </span>
+      </section>
+
+      <section class="nmtg-fgj-panel">
+        <div class="nmtg-fgj-section-head">
+          <div>
+            <span class="nmtg-fgj-eyebrow">
+              SELECTED FINISHED GOODS
+            </span>
+            <h2>{{ sourceRecord.item_description || '-' }}</h2>
+          </div>
+
+          <div class="nmtg-fgj-inline-qty">
+            <div class="nmtg-fgj-inline-qty-heading">
+              <i class="pi pi-box"></i>
+              <span>UPLOADED QUANTITY</span>
+            </div>
+            <strong class="nmtg-fgj-inline-qty-value">
+              {{ sourceRecord.wo_qty || sourceRecord.due_qty || '-' }}
+              Nos.
+            </strong>
+          </div>
+        </div>
+
+        <div class="nmtg-fgj-info-grid">
+          <div>
+            <span>Sales Order</span>
+            <strong>{{ sourceRecord.so_no || '-' }}</strong>
+          </div>
+          <div>
+            <span>Work Order</span>
+            <strong>{{ sourceRecord.work_order_no || '-' }}</strong>
+          </div>
+          <div>
+            <span>Customer</span>
+            <strong>
+              {{ ['PEND W.O QTY', 'PARTY NAME'].includes(
+                   String(sourceRecord.customer_name || '')
+                     .trim().toUpperCase()
+                 ) ? '-' : (sourceRecord.customer_name || '-') }}
+            </strong>
+          </div>
+          <div>
+            <span>Parent Code</span>
+            <strong>{{ sourceRecord.item_code || '-' }}</strong>
+          </div>
+          <div>
+            <span>Delivery Date</span>
+            <strong>{{ sourceRecord.delivery_date || '-' }}</strong>
+          </div>
+          <div>
+            <span>SO Date</span>
+            <strong>{{ sourceRecord.so_date || '-' }}</strong>
+          </div>
+          <div>
+            <span>WO Date</span>
+            <strong>{{ sourceRecord.wo_date || '-' }}</strong>
+          </div>
+          <div>
+            <span>Size</span>
+            <strong>{{ sourceRecord.size || '-' }}</strong>
+          </div>
+          <div>
+            <span>SO Quantity</span>
+            <strong>
+              {{ sourceRecord.so_qty || sourceRecord.due_qty || '-' }}
+            </strong>
+          </div>
+          <div>
+            <span>WO Quantity</span>
+            <strong>{{ sourceRecord.wo_qty || '-' }}</strong>
+          </div>
+          <div>
+            <span>Pending WO Quantity</span>
+            <strong>{{ sourceRecord.pending_wo_qty || '-' }}</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="nmtg-fgj-panel">
+        <div class="nmtg-fgj-section-head">
+          <div>
+            <span class="nmtg-fgj-eyebrow">DEPARTMENT ROUTE</span>
+            <h2>FG Department Timeline</h2>
+            <p>
+              Department status cannot be verified without a JMS FG record.
+            </p>
+          </div>
+          <div class="nmtg-fgj-progress-summary">
+            <strong>Not available</strong>
+          </div>
+        </div>
+
+        <div class="nmtg-fgj-route-scroll">
+          <div class="nmtg-fgj-route">
+            <template
+              v-for="(stage, index) in [
+                'Production SFG Status',
+                'Quality Check 1',
+                'Assembly + Box Pack',
+                'Wooden Box Pack',
+                'Store',
+                'Sales',
+                'Dispatch'
+              ]"
+              :key="stage"
+            >
+              <div class="nmtg-fgj-stage-shell">
+                <div
+                  class="nmtg-fgj-stage state-skipped"
+                  style="cursor:default"
+                >
+                  <div class="nmtg-fgj-stage-top">
+                    <span>D{{ index + 1 }}</span>
+                    <i class="pi pi-minus-circle"></i>
+                  </div>
+                  <strong>{{ stage }}</strong>
+                  <span class="nmtg-fgj-chip">
+                    Not verified
+                  </span>
+                  <span class="nmtg-fgj-stage-status">
+                    No JMS status available
+                  </span>
+                </div>
+              </div>
+
+              <span
+                v-if="index < 6"
+                class="nmtg-fgj-connector"
+              >
+                <i class="pi pi-angle-right"></i>
+              </span>
+            </template>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="nmtg-fgj-panel nmtg-fgj-sfg-entry-panel"
+      >
+        <div class="nmtg-fgj-section-head">
+          <div>
+            <span class="nmtg-fgj-eyebrow">
+              PRODUCTION SFG
+            </span>
+            <h2>SFG Job Card Entry</h2>
+          </div>
+        </div>
+
+        <p style="color:#64748b;font-size:13px">
+          SFG Job Card Entry is unavailable because this
+          uploaded record has no verified JMS FG identity.
+          No Job Card or production movement will be created.
+        </p>
+      </section>
+    </template>
+
+    <div v-else-if="loading" class="nmtg-fgj-panel">
       Loading FG journey...
     </div>
 
     <template v-else>
       
-        <section class="nmtg-fgj-current-banner"
+        <section v-if="!unlinkedImportedSo" class="nmtg-fgj-current-banner"
                  aria-label="Current finished goods stage">
           <div class="nmtg-fgj-current-banner-icon">
             <i class="pi pi-map-marker"></i>
@@ -2189,25 +3226,28 @@ function valueOrDash(value) {
         </section>
 
         <!-- FG PRODUCT INFORMATION -->
-      <section class="nmtg-fgj-panel">
+      <section class="nmtg-fgj-panel" aria-label="Selected Finished Goods">
         <div class="nmtg-fgj-section-head">
           <div>
             <span class="nmtg-fgj-eyebrow">SELECTED FINISHED GOODS</span>
-            <h2>{{ valueOrDash(fg.assembly_name) }}</h2>
+            <h2>{{ valueOrDash(fg.assembly_name || importedSo?.item_description || importedSo?.item_code) }}</h2>
+            <p v-if="importedSo?.size">{{ importedSo.size }}</p>
+            <p v-if="unlinkedImportedSo">A verified JMS FG link is required before stage actions can be saved.</p>
+            <p v-if="nativeAssemblyMissing">The linked JMS FG needs an assembly name before stage actions can be saved.</p>
           </div>
           
         
 <!-- NMTG_FG_QTY_INSIDE_PRODUCT_CARD_V1 -->
-        <div class="nmtg-fgj-inline-qty">
+        <div v-if="!unlinkedImportedSo" class="nmtg-fgj-inline-qty">
           <div class="nmtg-fgj-inline-qty-heading">
             <i class="pi pi-box" aria-hidden="true"></i>
-            <span>PLANNED FG QTY</span>
+            <span>{{ fg.source_only ? 'UPLOADED WO QTY' : 'PLANNED FG QTY' }}</span>
           </div>
 
           <strong
             v-if="fg.calculated_fg_qty !== null
               && fg.calculated_fg_qty !== undefined
-              && fg.fg_qty_status === 'OK'"
+              && ['OK', 'UPLOADED_SOURCE'].includes(fg.fg_qty_status)"
             class="nmtg-fgj-inline-qty-value"
           >
             {{ fg.calculated_fg_qty }} Nos.
@@ -2243,29 +3283,66 @@ function valueOrDash(value) {
 
           <div>
             <span>Sales Order</span>
-            <strong>{{ valueOrDash(fg.so_no) }}</strong>
+            <strong>{{ valueOrDash(unlinkedImportedSo ? importedSo.so_no : fg.so_no) }}</strong>
           </div>
-          <div>
+          <div v-if="!unlinkedImportedSo || importedSo.work_order_no">
             <span>Work Order</span>
-            <strong>{{ valueOrDash(fg.work_order_no) }}</strong>
+            <strong>{{ valueOrDash(fg.work_order_no || importedSo?.work_order_no) }}</strong>
           </div>
           <div>
             <span>Customer</span>
-            <strong>{{ valueOrDash(fg.customer_name) }}</strong>
+            <strong>{{ valueOrDash(unlinkedImportedSo ? importedSo.customer_name : fg.customer_name) }}</strong>
           </div>
-          <div>
-            <span>Parent Code</span>
-            <strong>{{ valueOrDash(fg.parent_code) }}</strong>
+          <div v-if="!unlinkedImportedSo || importedSo.item_code">
+            <span>{{ unlinkedImportedSo ? 'Item Code' : 'Parent Code' }}</span>
+            <strong>{{ valueOrDash(unlinkedImportedSo ? importedSo.item_code : fg.parent_code) }}</strong>
           </div>
           <div>
             <span>Delivery Date</span>
-            <strong>{{ valueOrDash(fg.delivery_date) }}</strong>
+            <strong>{{ valueOrDash(unlinkedImportedSo ? importedSo.delivery_date : fg.delivery_date) }}</strong>
           </div>
-          <div>
-            <span>Movement Route</span>
-            <strong>{{ route }}</strong>
+          <div v-if="importedSo && !unlinkedImportedSo && importedSo.so_no !== fg.so_no">
+            <span>Imported Sales Order</span>
+            <strong>{{ valueOrDash(importedSo.so_no) }}</strong>
+          </div>
+          <div v-if="importedSo?.customer_name && !unlinkedImportedSo && importedSo.customer_name !== fg.customer_name">
+            <span>Imported Customer</span>
+            <strong>{{ valueOrDash(importedSo.customer_name) }}</strong>
+          </div>
+          <div v-if="importedSo?.work_order_no && fg.work_order_no && importedSo.work_order_no !== fg.work_order_no">
+            <span>Imported Work Order</span>
+            <strong>{{ importedSo.work_order_no }}</strong>
+          </div>
+          <div v-if="importedSo?.delivery_date && !unlinkedImportedSo && importedSo.delivery_date !== fg.delivery_date">
+            <span>Imported Delivery Date</span>
+            <strong>{{ valueOrDash(importedSo.delivery_date) }}</strong>
+          </div>
+          <div v-for="[label, value] in [
+            ['SO Date', importedSo?.so_date],
+            ['WO Date', importedSo?.wo_date],
+            ['Uploaded WO Quantity', importedSo?.wo_qty],
+            ['Pending WO Quantity', importedSo?.pending_wo_qty],
+            ['Pending SO Quantity', importedSo?.pending_so_qty],
+            ['SO Quantity', importedSo?.so_qty],
+            ['Due Quantity', importedSo?.due_qty]
+          ].filter(([, value]) => value != null && value !== '')" :key="label">
+            <span>{{ label }}</span>
+            <strong>{{ value }}</strong>
+          </div>
+          <div v-if="showImportedRate && importedSo?.unit_rate != null">
+            <span>Rate</span>
+            <strong>{{ valueOrDash(importedSo.unit_rate) }}</strong>
+          </div>
+          <div v-if="!fg.source_only && journey.movement_route && journey.movement_route !== 'Undecided'">
+            <span>Actual Movement</span>
+            <strong>{{ journey.movement_route }}</strong>
           </div>
         </div>
+        <p v-if="importedSo" class="nmtg-fgj-import-source">
+          {{ importedSo.source_filename || importedSo.source }}
+          {{ importedSo.batch_id ? ' · Batch ' + importedSo.batch_id : '' }} ·
+          {{ importedSo.source_sheet ? importedSo.source_sheet + ' · ' : '' }}Row {{ importedSo.source_row }}
+        </p>
       </section>
 
       <!-- DEPARTMENT JOURNEY -->
@@ -2274,19 +3351,20 @@ function valueOrDash(value) {
           <div>
             <span class="nmtg-fgj-eyebrow">DEPARTMENT ROUTE</span>
             <h2>FG Department Timeline</h2>
+            <p v-if="unlinkedImportedSo">No verified department progress is available for this record.</p>
             
           </div>
-          <div class="nmtg-fgj-progress-summary">
+          <div v-if="!unlinkedImportedSo" class="nmtg-fgj-progress-summary">
             <strong>{{ progressPercent }}%</strong>
-            <span>{{ completedCount }} of {{ applicableCount }} completed</span>
+            <span>{{ completedCount }} of {{ applicableCount }} visible stages completed</span>
           </div>
         </div>
 
-        <div class="nmtg-fgj-progress">
+        <div v-if="!unlinkedImportedSo" class="nmtg-fgj-progress">
           <span :style="{ width: progressPercent + '%' }"></span>
         </div>
 
-        <div class="nmtg-fgj-legend">
+        <div v-if="!unlinkedImportedSo" class="nmtg-fgj-legend">
                   <span><i class="completed"></i> Done</span>
                   <span><i class="progress"></i> In Progress</span>
                   <span><i class="pending"></i> Pending</span>
@@ -2297,7 +3375,7 @@ function valueOrDash(value) {
 
         <div class="nmtg-fgj-route-scroll">
           <div class="nmtg-fgj-route">
-            <template v-for="(department, index) in departments"
+            <template v-for="(department, index) in timelineDepartments"
                       :key="department.key">
                             <div
                 class="nmtg-fgj-stage-shell"
@@ -2310,6 +3388,7 @@ function valueOrDash(value) {
                   'state-' + department.state,
                   {
                      selected: selectedDepartment === department.key,
+                     'is-dispatch': department.key === 'dispatch',
                      'is-current': (
                          journey.partial_quantity?.active
                            ? department.state === 'progress'
@@ -2319,6 +3398,7 @@ function valueOrDash(value) {
                        && department.state !== 'completed'
                    }
                 ]"
+                :disabled="unlinkedImportedSo"
                 @click="selectFgDepartment(department.key)"
               >
                 <div class="nmtg-fgj-stage-top">
@@ -2328,13 +3408,13 @@ function valueOrDash(value) {
                 <strong>{{ department.title }}</strong>
                 <small>{{ department.subtitle }}</small>
                   <span class="nmtg-fgj-chip" :class="'chip-' + department.state">
-                    {{ stateChip(department.state) }}
+                    {{ unlinkedImportedSo ? 'Unavailable' : stateChip(department.state) }}
                   </span>
-                <span class="nmtg-fgj-stage-status">
+                <span v-if="!unlinkedImportedSo" class="nmtg-fgj-stage-status">
                   {{ department.label }}
                 </span>
                 <span
-                  v-if="['assembly', 'assembly_qc', 'packaging', 'wooden_packing'].includes(department.key)"
+                  v-if="!unlinkedImportedSo && ['assembly', 'assembly_qc', 'packaging', 'wooden_packing'].includes(department.key)"
                   class="nmtg-fgj-recorded-qty"
                   :style="journey.partial_quantity?.active
                     ? {
@@ -2373,9 +3453,58 @@ function valueOrDash(value) {
         </div>
       </section>
 
+
+      <!-- NMTG_FG_LAST_SFG_MOVEMENT_V1 -->
+      <section class="nmtg-fgj-panel" aria-label="FG Movement History">
+        <div class="nmtg-fgj-section-head">
+          <div>
+            <span class="nmtg-fgj-eyebrow">TRACEABILITY</span>
+            <h2>FG Movement History</h2>
+            <p>Latest genuine stage for each SFG JC; recorded FG movements and actions.</p>
+          </div>
+          <strong>{{ movementHistory.length }} entries</strong>
+        </div>
+
+        <div v-if="!movementHistory.length" style="color:#64748b;padding:12px 0">
+          No verified movement history recorded.
+        </div>
+
+        <div
+          v-for="entry in movementHistory"
+          :key="entry.key"
+          style="padding:12px 0;border-bottom:1px solid #e2e8f0;display:grid;gap:5px"
+        >
+          <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+            <span style="font-size:11px;font-weight:800;color:#2563eb">
+              {{ entry.kind }}
+            </span>
+            <strong style="color:#0f172a">{{ entry.title }}</strong>
+          </div>
+
+          <div style="display:flex;gap:15px;flex-wrap:wrap;font-size:12px;color:#475569">
+            <span><strong>{{ entry.reference }}</strong></span>
+            <span v-if="entry.item_code">SFG: {{ entry.item_code }}</span>
+            <span v-if="entry.qty !== null && entry.qty !== undefined">
+              Qty: <strong>{{ entry.qty }} Nos.</strong>
+            </span>
+            <span v-if="entry.detail">{{ entry.detail }}</span>
+          </div>
+
+          <div style="font-size:12px;color:#475569">
+            <i class="pi pi-user"></i>
+            {{ entry.person || 'Not recorded' }}
+            <span style="margin-left:12px">
+              <i class="pi pi-clock"></i>
+              {{ entry.at || 'Not recorded' }}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <template v-if="!unlinkedImportedSo">
       <!-- NMTG_SFG_FULLWIDTH_LAYOUT_DEV_V1 -->
       <section
-        v-if="departments.some(d => d.key === 'ppc')"
+        v-if="!hasImportWorkflow && departments.some(d => d.key === 'ppc')"
         class="nmtg-fgj-panel nmtg-fgj-sfg-entry-panel"
         aria-label="SFG Job Card Entry"
       >
@@ -2386,11 +3515,32 @@ function valueOrDash(value) {
             <p>Enter Job Cards against the actual SFG components of this FG.</p>
           </div>
           <span class="nmtg-fgj-sfg-entry-count">
-            {{ ppcBomComponents.length }} SFG Components
+            {{ fg.source_only ? sourceComponents.length : ppcBomComponents.length }} SFG Components
           </span>
         </div>
 
-<form
+
+<!-- NMTG_SOURCE_FG_DISPLAY_CLEANUP_V2 -->
+<div v-if="fg.source_only" class="nmtg-fgj-jc-bom">
+  <div
+    v-for="component in sourceComponents"
+    :key="component.child_code"
+    class="nmtg-fgj-jc-bom-item"
+  >
+    <div>
+      <strong>{{ component.item_name || component.child_code }}</strong>
+      <span>
+        {{ component.child_code }}
+        | BOM Qty: {{ component.bom_quantity }}
+      </span>
+    </div>
+  </div>
+  <small v-if="!sourceComponents.length">
+    No production SFG components found in BOM.
+  </small>
+</div>
+
+<form v-else
   class="nmtg-fgj-jc-inline-v6 nmtg-fgj-jc-bom nmtg-fgj-sfg-entry-form"
   @submit.prevent.stop="savePpcJcLink"
   @click.stop
@@ -2438,152 +3588,19 @@ function valueOrDash(value) {
 </form>
       </section>
 
-      <!-- FGPQ13 quantity-aware Store receipt drawer -->
-      <Teleport to="body">
-        <div
-          v-if="pqStoreOpen"
-          class="nmtg-ppc-modal-overlay nmtg-fgj-right-drawer-overlay"
-          @click.self="closePqStore"
-        >
-          <section
-            class="nmtg-ppc-modal nmtg-fgj-stage-modal nmtg-fgj-right-stage-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Store Partial Receipt"
-          >
-            <div class="nmtg-ppc-modal-header">
-              <div>
-                <h2>Store Receipt</h2>
-                <span class="nmtg-fgj-right-status">
-                  Quantity-wise FG Receipt
-                </span>
-              </div>
-              <button
-                type="button"
-                class="nmtg-ppc-modal-close"
-                :disabled="pqStoreBusy"
-                @click="closePqStore"
-                aria-label="Close Store receipt"
-              >
-                <i class="pi pi-times"></i>
-              </button>
-            </div>
-
-            <div class="nmtg-fgj-right-meta">
-              <div>
-                <span>Sales Order</span>
-                <strong>{{ valueOrDash(fg.so_no) }}</strong>
-              </div>
-              <div>
-                <span>Work Order</span>
-                <strong>{{ valueOrDash(fg.work_order_no) }}</strong>
-              </div>
-            </div>
-
-            <div
-              class="nmtg-fgj-stage-modal-body"
-              style="padding:20px;display:grid;gap:15px"
-            >
-              <div
-                style="padding:16px;border:1px solid #bfdbfe;border-radius:12px;background:#eff6ff"
-              >
-                <div style="font-size:12px;font-weight:700;color:#475569">
-                  PENDING STORE RECEIPT
-                </div>
-                <strong style="font-size:27px;font-weight:800;color:#1d4ed8">
-                  {{ fgPendingRouteQty('Store Pending') }} Nos.
-                </strong>
-                <div
-                  v-if="fgPendingRouteQty('Store Received') > 0"
-                  style="margin-top:6px;font-size:13px;color:#15803d"
-                >
-                  Already Received:
-                  {{ fgPendingRouteQty('Store Received') }} Nos.
-                </div>
-              </div>
-
-              <template v-if="fgPendingRouteQty('Store Pending') > 0">
-                <label
-                  for="fgpq-store-qty"
-                  style="font-weight:700;font-size:13px"
-                >
-                  Actual Received Qty
-                </label>
-                <input
-                  id="fgpq-store-qty"
-                  v-model="pqStoreQty"
-                  type="number"
-                  min="1"
-                  :max="fgPendingRouteQty('Store Pending')"
-                  step="1"
-                  inputmode="numeric"
-                  placeholder="Enter received quantity"
-                  :disabled="pqStoreBusy"
-                  style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px"
-                />
-
-                <label for="fgpq-store-remark" style="font-size:13px;font-weight:700">
-                  Remarks (optional)
-                </label>
-                <textarea
-                  id="fgpq-store-remark"
-                  v-model="pqStoreRemark"
-                  rows="2"
-                  maxlength="1000"
-                  placeholder="Store receipt remark"
-                  :disabled="pqStoreBusy"
-                  style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px"
-                ></textarea>
-              </template>
-
-              <p v-else>
-                No quantity is pending for Store receipt.
-              </p>
-
-              <p
-                v-if="pqStoreError"
-                role="alert"
-                style="color:#b91c1c;font-size:13px"
-              >
-                {{ pqStoreError }}
-              </p>
-
-              <div class="nmtg-fgj-modal-actions">
-                <button
-                  type="button"
-                  class="nmtg-fgj-modal-cancel"
-                  :disabled="pqStoreBusy"
-                  @click="closePqStore"
-                >
-                  Cancel
-                </button>
-                <button
-                  v-if="fgPendingRouteQty('Store Pending') > 0"
-                  type="button"
-                  class="nmtg-fgj-operation-button"
-                  :disabled="pqStoreBusy || !fgActionAccess.store"
-                  @click="submitPqStoreReceipt"
-                >
-                  <i class="pi pi-check"></i>
-                  {{ pqStoreBusy ? 'Saving...' : 'Confirm Store Receipt' }}
-                </button>
-              </div>
-            </div>
-          </section>
-        </div>
-      </Teleport>
-
       <!-- NMTG_FG_PILL_MODAL_V1 -->
 <Teleport to="body">
   <div
     v-if="stageModalOpen"
     class="nmtg-ppc-modal-overlay nmtg-fgj-right-drawer-overlay"
+    :class="{ 'nmtg-fgj-combined-advance-overlay': completeAndAdvance }"
     @click.self="closeStageModal"
   >
     <section
       class="nmtg-ppc-modal nmtg-fgj-stage-modal nmtg-fgj-right-stage-drawer"
       role="dialog"
       aria-modal="true"
+      :class="{ 'nmtg-fgj-verified-drawer': !fg.source_only }"
       :aria-label="selectedStage.title + ' Stage Control'"
     >
       <div class="nmtg-ppc-modal-header">
@@ -2591,7 +3608,7 @@ function valueOrDash(value) {
           <h2>{{ selectedStage.title }}</h2>
           <span class="nmtg-fgj-right-status" :class="'state-' + selectedStage.state"><i :class="statusIcon(selectedStage.state)" aria-hidden="true"></i>{{ selectedStage.label }}</span>
           <p
-            v-if="['assembly', 'assembly_qc', 'packaging', 'wooden_packing'].includes(stageKey) && stageIsDone"
+            v-if="!packingStage && ['assembly', 'assembly_qc', 'wooden_packing'].includes(stageKey) && stageIsDone"
             class="nmtg-fgj-modal-recorded-qty"
           >
             {{ stageQuantityText(selectedStage) }}
@@ -2612,8 +3629,262 @@ function valueOrDash(value) {
         <div><span>Work Order</span><strong>{{ valueOrDash(fg.work_order_no) }}</strong></div>
       </div>
       <div class="nmtg-fgj-stage-modal-body" :class="{ 'nmtg-fgj-stage-is-assembly': stageKey === 'assembly' && stageIsDone }">
+
+        <!-- NMTG_SOURCE_SHARED_NATIVE_DRAWER_V1 -->
+        <template v-if="fg.source_only">
+
+          <div class="nmtg-fgj-transition">
+            <div>
+              <span>Current Department</span>
+              <strong>{{ stageLabel }}</strong>
+            </div>
+
+            <i class="pi pi-arrow-right" aria-hidden="true"></i>
+
+            <div>
+              <span>Next Department</span>
+              <strong>{{ sourceNativeNext }}</strong>
+            </div>
+          </div>
+
+          <div class="nmtg-fgj-operation-panel nmtg-fgj-stage-panel">
+
+            <template v-if="sourceNativeRevert || sourceNativeAction">
+
+              <form @submit.prevent="sourceSubmitNative">
+
+                <div
+                  v-if="!sourceNativeRevert"
+                  class="nmtg-fgj-modal-qty-grid"
+                >
+                  <div class="nmtg-fgj-modal-qty-cell">
+                    <span>Planned FG Qty</span>
+                    <strong>{{ fg.calculated_fg_qty }} Nos.</strong>
+                  </div>
+
+                  <div class="nmtg-fgj-modal-qty-cell">
+                    <template v-if="sourceNativeNeedsQty">
+                      <label>Actual Qty (required)</label>
+                      <input
+                        v-model="sourceNativeQty"
+                        type="number"
+                        min="1"
+                        step="1"
+                        :max="fg.calculated_fg_qty"
+                        :disabled="sourceNativeBusy"
+                        required
+                        style="width:100%;min-height:44px;box-sizing:border-box;padding:9px;border:1px solid #cbd5e1;border-radius:8px"
+                      />
+                    </template>
+
+                    <template v-else>
+                      <span>Current Status</span>
+                      <strong>{{ selectedStage.label }}</strong>
+                    </template>
+                  </div>
+                </div>
+
+                <label>
+                  {{
+                    sourceNativeRevert
+                      ? 'Revert Reason (required)'
+                      : 'Remarks (optional)'
+                  }}
+                </label>
+
+                <textarea
+                  v-model="sourceNativeRemark"
+                  rows="2"
+                  maxlength="1000"
+                  :required="sourceNativeRevert"
+                  :disabled="sourceNativeBusy"
+                  :placeholder="
+                    sourceNativeRevert
+                      ? 'Enter reason for reverting'
+                      : 'Optional remark for this stage'
+                  "
+                ></textarea>
+
+                <label
+                  v-if="!sourceNativeRevert && sourceNativeNeedsConfirm"
+                  style="display:flex;align-items:flex-start;gap:10px;text-transform:none;letter-spacing:normal;font-size:13px"
+                >
+                  <input
+                    v-model="sourceNativeConfirmed"
+                    type="checkbox"
+                    :disabled="sourceNativeBusy"
+                    style="flex:0 0 18px;width:18px;max-width:18px;height:18px;margin:2px 0 0"
+                  />
+                  <span>
+                    I confirm the actual department activity
+                    for this quantity.
+                  </span>
+                </label>
+
+                <div
+                  v-if="sourceNativeError"
+                  role="alert"
+                  class="nmtg-fgj-operation-error"
+                >
+                  {{ sourceNativeError }}
+                </div>
+
+                <div class="nmtg-fgj-modal-actions">
+                  <button
+                    type="button"
+                    class="nmtg-fgj-modal-cancel"
+                    :disabled="sourceNativeBusy"
+                    @click="
+                      sourceNativeRevert
+                        ? (sourceNativeRevert = false)
+                        : (stageModalOpen = false)
+                    "
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="submit"
+                    class="nmtg-fgj-operation-button"
+                    :disabled="
+                      sourceNativeBusy
+                      || (
+                        !sourceNativeRevert
+                        && sourceNativeNeedsConfirm
+                        && !sourceNativeConfirmed
+                      )
+                    "
+                  >
+                    <i
+                      :class="
+                        sourceNativeRevert
+                          ? 'pi pi-undo'
+                          : 'pi pi-arrow-right'
+                      "
+                    ></i>
+
+                    {{
+                      sourceNativeBusy ? 'Saving...' :
+                      sourceNativeRevert ? 'Confirm Revert' :
+                      sourceNativeAction === 'start'
+                        ? 'Start Wooden Box Pack' :
+                      sourceNativeAction === 'receive'
+                        ? 'Confirm Store Receipt' :
+                      sourceNativeAction === 'approve'
+                        ? 'Approve ' + stageLabel :
+                      sourceNativeAction === 'complete'
+                        ? 'Complete Assembly' :
+                        'Save'
+                    }}
+                  </button>
+                </div>
+              </form>
+            </template>
+
+            <div
+              v-else
+              class="nmtg-fgj-operation-hint"
+            >
+              No further action is available at this stage.
+            </div>
+
+            <button
+              v-if="sourceNativeCanRevert && !sourceNativeRevert"
+              type="button"
+              class="nmtg-fgj-operation-button nmtg-fgj-revert-button"
+              style="margin-top:14px"
+              @click="
+                sourceNativeRevert = true;
+                sourceNativeRemark = '';
+                sourceNativeError = '';
+              "
+            >
+              <i class="pi pi-undo"></i>
+              Revert This Stage
+            </button>
+          </div>
+
+        </template>
+        <template v-else>
+
           <!-- NMTG_FG_PAGE3_STAGE_MODAL_V2 -->
-          <div class="nmtg-fgj-transition" v-if="stageNextLabel">
+          <div v-if="packingStage" class="nmtg-fgj-modal-qty-grid" aria-label="Box Packing quantities">
+            <div class="nmtg-fgj-modal-qty-cell">
+              <span>Planned FG Qty</span>
+              <strong>{{ fg.fg_qty_status === 'OK' && fg.calculated_fg_qty != null
+                ? fg.calculated_fg_qty + ' Nos.' : 'Verification Required' }}</strong>
+            </div>
+            <div class="nmtg-fgj-modal-qty-cell">
+              <span>Actual Packed Qty</span>
+              <strong>{{ packedQty == null ? 'Not yet recorded' : packedQty + ' Nos.' }}</strong>
+            </div>
+            <template v-if="packingLedger || fgPackagingComplete">
+              <div class="nmtg-fgj-modal-qty-cell">
+                <span>Transferred from Box Packing</span>
+                <strong>{{ transferredPackingQty }} Nos.</strong>
+              </div>
+              <div class="nmtg-fgj-modal-qty-cell">
+                <span>Remaining at Box Packing</span>
+                <strong>{{ packingAvailable }} Nos.</strong>
+              </div>
+            </template>
+          </div>
+          <section v-if="!completeAndAdvance && (combinedPackingStage || (packingStage && (fgPackagingComplete || (hasImportWorkflow && packedQty))))"
+                   class="nmtg-fgj-operation-panel"
+                   aria-labelledby="fg-next-department">
+            <h3 id="fg-next-department">Select Next Department</h3>
+              <p v-if="importedSo && !canMoveFg" class="nmtg-fgj-operation-hint" role="status">
+                {{ fgAccessLoading || !fgActionAccess.Packaging || fgPackagingComplete || packedQty || packingNeedsReview
+                  ? movementBlockReason
+                  : 'Enter the actual quantity and complete Box Packing to enable Store or Wooden Box Pack.' }}
+              </p>
+              <p v-else-if="!fgPackagingComplete && !canMoveFg" class="nmtg-fgj-operation-hint">
+                Complete Assembly and Box Packing to confirm the destination.
+              </p>
+              <form v-if="canMoveFg || (!importedSo && !fgPackagingComplete)"
+                    id="fg-destination-form" class="nmtg-fgj-destination-form"
+                    @submit.prevent="submitMovement">
+                <label for="fg-movement-qty">Actual Transfer Qty</label>
+                <input id="fg-movement-qty" v-model="movementQty" type="number" min="1"
+                       :max="packingAvailable" step="1" required
+                       :readonly="!canEnterPartialMovement" :disabled="movementBusy || !canMoveFg" />
+                <div class="nmtg-fgj-destinations" role="radiogroup" aria-label="Select Next Department">
+                  <label v-for="choice in routeChoices" :key="choice.value"
+                         class="nmtg-fgj-destination-card" :class="{ 'is-selected': movementRoute === choice.value }">
+                    <input v-model="movementRoute" type="radio" name="fg-movement-route" :value="choice.value"
+                           class="nmtg-fgj-destination-input"
+                           :disabled="movementBusy || !canMoveFg"
+                           required />
+                    <span class="nmtg-fgj-destination-mark" aria-hidden="true"></span>
+                    <i :class="choice.icon" class="nmtg-fgj-destination-icon" aria-hidden="true"></i>
+                    <span class="nmtg-fgj-destination-copy">
+                      <strong>{{ choice.label }}</strong>
+                      <small>{{ choice.description }}</small>
+                    </span>
+                  </label>
+                </div>
+                <label for="fg-movement-remark">Movement Remarks (optional)</label>
+                <textarea id="fg-movement-remark" v-model="movementRemark" rows="2" maxlength="1000"
+                          :disabled="movementBusy || !canMoveFg"></textarea>
+                <Teleport v-if="stageFooter && canMoveFg" :to="stageFooter">
+                  <button type="submit" form="fg-destination-form" class="nmtg-fgj-operation-button"
+                          :disabled="movementBusy || !movementRoute || !Number.isSafeInteger(Number(movementQty)) ||
+                            Number(movementQty) < 1 || Number(movementQty) > packingAvailable">
+                    {{ movementBusy ? 'Saving...' : (combinedPackingStage ? 'Confirm Advancement' : 'Confirm Transfer') }}
+                  </button>
+                </Teleport>
+              </form>
+            <p v-else-if="!importedSo" class="nmtg-fgj-operation-hint">{{ movementBlockReason }}</p>
+            <p v-if="movementError" class="nmtg-fgj-operation-error" role="alert">{{ movementError }}</p>
+          </section>
+          <div v-if="canHandOffWoodenPacking" class="nmtg-fgj-operation-panel">
+            <button type="button" class="nmtg-fgj-operation-button"
+                    :disabled="woodenHandoffBusy || stageBusy" @click="advanceWoodenPackingToDispatch">
+              {{ woodenHandoffBusy ? 'Saving...' : 'Advance to Dispatch' }}
+            </button>
+            <p v-if="woodenHandoffError" class="nmtg-fgj-operation-error" role="alert">{{ woodenHandoffError }}</p>
+          </div>
+          <div class="nmtg-fgj-transition" v-if="stageNextLabel && !(combinedPackingStage && fgPackagingComplete)">
             <div>
               <span>Current Department</span>
               <strong>{{ stageLabel }}</strong>
@@ -2625,17 +3896,13 @@ function valueOrDash(value) {
             </div>
           </div>
 
-      <details v-if="stageKey === 'assembly' && stageIsDone" open class="nmtg-fgj-activity-details">
-  <summary>Previous activity</summary>
-  <div class="nmtg-fgj-activity-content">
-    <div><span>Updated By</span><strong>{{ valueOrDash(selectedStage.updated_by) }}</strong></div>
-    <div><span>Updated At</span><strong>{{ valueOrDash(selectedStage.updated_at) }}</strong></div>
-    <div><span>Previous Remarks</span><strong>{{ valueOrDash(selectedStage.note) }}</strong></div>
-  </div>
-</details>
 <!-- NMTG_FG_STAGE_FLOW_UI_V1 -->
-          <div class="nmtg-fgj-operation-panel nmtg-fgj-stage-panel">
-            <div v-if="stageIsDerived" class="nmtg-fgj-operation-hint">
+          <div v-if="!stageIsTerminal && stageKey !== 'store' && (completeAndAdvance || !(packingStage && fgPackagingComplete))"
+               class="nmtg-fgj-operation-panel nmtg-fgj-stage-panel">
+            <div v-if="stageKey === 'sales'" class="nmtg-fgj-operation-hint">
+              Record billing quantities from the Billing column in Dispatch Planning Records.
+            </div>
+            <div v-else-if="stageIsDerived" class="nmtg-fgj-operation-hint">
               This status is derived automatically from SFG Job Card progress.
               Manual advance and revert are not available.
             </div>
@@ -2644,22 +3911,7 @@ function valueOrDash(value) {
               Checking department access...
             </div>
 
-            <div v-else-if="stageIsTerminal" class="nmtg-fgj-operation-hint">
-              Actual Dispatch is recorded from the Dispatch action.
-              It is physical and final, and cannot be reverted.
-            </div>
-
-            <div v-else-if="stageStoreSkipped" class="nmtg-fgj-operation-hint">
-              Store is skipped on the Direct Dispatch route.
-            </div>
-
-              <div v-else-if="stageKey === 'store' && !fgStoreReceived" class="nmtg-fgj-operation-hint">
-                {{ fgStoreReceived
-                  ? 'Material received at Store. Nothing further is required on this route.'
-                  : 'Record the store receipt below.' }}
-              </div>
-
-            <div v-else-if="!stageCanAct" class="nmtg-fgj-operation-hint">
+            <div v-else-if="!stageCanAct && !stageCanNext" class="nmtg-fgj-operation-hint">
               <template v-if="stageKey === 'wooden_packing'">
                 Wooden Packing action is not yet enabled.
               </template>
@@ -2671,8 +3923,12 @@ function valueOrDash(value) {
             <template v-else>
               <template v-if="stageCanNext">
                 <template v-if="stageNeedsQty">
-                  <div class="nmtg-fgj-modal-qty-grid">
-                    <div class="nmtg-fgj-modal-qty-cell">
+                  <div class="nmtg-fgj-modal-qty-grid" :class="{ 'nmtg-fgj-single-qty': packingStage }">
+                    <div v-if="trackedWoodenPacking" class="nmtg-fgj-modal-qty-cell">
+                      <span>Available Wooden Packing Qty</span>
+                      <strong>{{ woodenPackingAvailable }} Nos.</strong>
+                    </div>
+                    <div v-else-if="!packingStage" class="nmtg-fgj-modal-qty-cell">
                       <span>Planned FG Qty</span>
                       <strong>
                         {{ fg.fg_qty_status === 'OK'
@@ -2683,16 +3939,17 @@ function valueOrDash(value) {
                     </div>
                     <div class="nmtg-fgj-modal-qty-cell">
                       <label for="fg-stage-actual-qty">
-                        Actual Qty (required)
+                        {{ completeAndAdvance || (importedSo && combinedPackingStage && !packingOnly && !sourceOptions.packaging)
+                          ? 'Actual Assembly + Box Packing Qty (required)'
+                          : packingOnly ? 'Actual Box Packing Qty (required)' : 'Actual Qty (required)' }}
                       </label>
                       <input
                         id="fg-stage-actual-qty"
                         v-model="stageQty"
                         type="number"
                         min="1"
-                        :max="stageKey === 'assembly' && fgPartialActive
-                          ? (assemblyAvailable ?? 0)
-                          : 1000000"
+                        :max="completeAndAdvance ? combinedQtyLimit : hasImportWorkflow ? importedStageLimit : packingOnly && fgPartialActive ? packingTotal
+                          : assemblyPartialMode ? (assemblyAvailable ?? 0) : 1000000"
                         step="1"
                         inputmode="numeric"
                         placeholder="Enter quantity"
@@ -2700,8 +3957,11 @@ function valueOrDash(value) {
                       />
                     </div>
                   </div>
+                  <p v-if="!completeAndAdvance && !hasImportWorkflow && (packingOnly || restoreCombinedPacking) && fgPartialActive" class="nmtg-fgj-operation-hint">
+                    Record {{ packingTotal }} Nos. including any quantity already transferred.
+                  </p>
                   <div
-                    v-if="stageKey === 'assembly' && fgPartialActive"
+                    v-if="!completeAndAdvance && !hasImportWorkflow && assemblyPartialMode && !packingOnly && !restoreCombinedPacking"
                     class="nmtg-fgj-operation-hint"
                     style="margin-bottom:12px;padding:14px 16px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;color:#1e3a8a"
                   >
@@ -2714,23 +3974,6 @@ function valueOrDash(value) {
                     </div>
                   </div>
                 </template>
-                <!-- NMTG_FGPQ08_PACKING_BALANCE_UI -->
-                <div
-                  v-if="stageKey === 'packaging' && journey.partial_quantity?.active"
-                  style="padding:14px 16px;margin:0 0 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px"
-                >
-                  <div style="font-size:12px;font-weight:700;color:#64748b;margin-bottom:5px">
-                    AVAILABLE AT BOX PACKING
-                  </div>
-                  <strong style="display:block;font-size:26px;font-weight:800;line-height:1.3;color:#1d4ed8">
-                    {{ journey.partial_quantity.stages.find(
-                      row => row.department === 'Packaging'
-                    )?.available ?? 0 }} Nos.
-                  </strong>
-                  <div style="font-size:12px;color:#475569;margin-top:5px">
-                    Live quantity received from Assembly.
-                  </div>
-                </div>
                 <template v-if="stageKey === 'assembly_qc'">
                   <div class="nmtg-fgj-qc2-label">
                     QC2 Inspection Decision (required)
@@ -2757,37 +4000,23 @@ function valueOrDash(value) {
                     </label>
                   </div>
                 </template>
-                <template v-if="stageNeedsRoute">
-                  <label for="fg-stage-route">Move FG To</label>
-                  <div class="nmtg-fgj-destinations"
-     role="radiogroup"
-     aria-label="Move FG To">
-  <label
-    v-for="choice in routeChoices"
-    :key="choice.value"
-    class="nmtg-fgj-destination-card"
-    :class="{ 'is-selected': stageRouteChoice === choice.value }"
-  >
-    <input
-      type="radio"
-      name="fg-stage-route"
-      :value="choice.value"
-      v-model="stageRouteChoice"
-      class="nmtg-fgj-destination-input"
-    />
-    <span class="nmtg-fgj-destination-mark"
-          aria-hidden="true"></span>
-    <i :class="choice.icon"
-       class="nmtg-fgj-destination-icon"
-       aria-hidden="true"></i>
-    <span class="nmtg-fgj-destination-copy">
-      <strong>{{ choice.label }}</strong>
-      <small>{{ choice.description }}</small>
-    </span>
-  </label>
-</div>
+                <template v-if="completeAndAdvance">
+                  <h3 id="fg-complete-destination">Select Next Department</h3>
+                  <div class="nmtg-fgj-destinations" role="radiogroup" aria-labelledby="fg-complete-destination">
+                    <label v-for="choice in routeChoices" :key="choice.value"
+                           class="nmtg-fgj-destination-card" :class="{ 'is-selected': movementRoute === choice.value }">
+                      <input v-model="movementRoute" type="radio" name="fg-movement-route" :value="choice.value"
+                             class="nmtg-fgj-destination-input"
+                             :disabled="stageBusy" />
+                      <span class="nmtg-fgj-destination-mark" aria-hidden="true"></span>
+                      <i :class="choice.icon" class="nmtg-fgj-destination-icon" aria-hidden="true"></i>
+                      <span class="nmtg-fgj-destination-copy">
+                        <strong>{{ choice.label }}</strong>
+                        <small>{{ choice.description }}</small>
+                      </span>
+                    </label>
+                  </div>
                 </template>
-
                 <label for="fg-stage-remark">
                   {{ stageKey === 'assembly_qc'
                     ? (qc2Decision === 'Approved'
@@ -2803,74 +4032,39 @@ function valueOrDash(value) {
                   :placeholder="stageKey === 'assembly_qc' && qc2Decision !== 'Approved' ? 'Enter inspection reason' : 'Optional remark for this stage'"
                 ></textarea>
 
-                <div class="nmtg-fgj-modal-actions">
-                  <button type="button" class="nmtg-fgj-modal-cancel"
-                          :disabled="stageBusy" @click="closeStageModal">
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    class="nmtg-fgj-operation-button"
-                    :disabled="stageBusy"
-                    @click="submitStageAction('next')"
-                  >
-                    <i class="pi pi-arrow-right"></i>
-                    {{ stageBusy
-                      ? 'Saving...'
-                      : (stageKey === 'assembly_qc'
-                          ? 'Record QC2 Decision'
-                          : 'Advance to ' + stageNextLabel) }}
-                  </button>
-                </div>
-              </template>
-
-              <template v-if="stageCanRevert">
-                <button
-                  v-if="!stageRevertMode"
-                  type="button"
-                  class="nmtg-fgj-operation-button nmtg-fgj-revert-button"
-                  :disabled="stageBusy"
-                  @click="stageRevertMode = true"
-                >
-                  <i class="pi pi-undo"></i>
-                  Revert This Stage
-                </button>
-
-                <template v-else>
-                  <label for="fg-revert-remark">
-                    Revert Reason (required)
-                  </label>
-                  <textarea
-                    id="fg-revert-remark"
-                    v-model="stageRemark"
-                    rows="2"
-                    maxlength="1000"
-                    placeholder="State why this stage is being reverted"
-                  ></textarea>
-
-                  <div class="nmtg-fgj-stage-actions">
-                    <button
-                      type="button"
-                      class="nmtg-fgj-operation-button nmtg-fgj-revert-button"
-                      :disabled="stageBusy || !stageRemark.trim()"
-                      @click="submitStageAction('revert')"
-                    >
-                      {{ stageBusy ? 'Saving...' : 'Confirm Revert' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="nmtg-fgj-operation-button nmtg-fgj-cancel-button"
-                      :disabled="stageBusy"
-                      @click="stageRevertMode = false; stageRemark = ''"
-                    >
+                <Teleport v-if="stageFooter" :to="stageFooter" :disabled="!combinedPackingStage">
+                  <div class="nmtg-fgj-modal-actions">
+                    <button type="button" class="nmtg-fgj-modal-cancel"
+                            :disabled="stageBusy" @click="closeStageModal">
                       Cancel
                     </button>
+                    <button
+                      type="button"
+                      class="nmtg-fgj-operation-button"
+                      :disabled="stageBusy || (completeAndAdvance && !movementRoute)"
+                      @click="submitStageAction('next')"
+                    >
+                      <i class="pi pi-arrow-right" aria-hidden="true"></i>
+                      {{ stageBusy
+                        ? 'Saving...'
+                        : completeAndAdvance ? 'Complete & Advance'
+                        : (stageKey === 'assembly_qc'
+                            ? 'Record QC2 Decision'
+                            : hasImportWorkflow && combinedPackingStage ? (sourceOptions.packaging ? 'Complete Box Packing' : 'Complete Assembly + Box Packing')
+                            : packingOnly ? 'Complete Box Packing'
+                            : stageKey === 'assembly' && !restoreCombinedPacking && (fgPartialActive ||
+                              (Number(stageQty) > 0 && Number(stageQty) < Number(fg.calculated_fg_qty)))
+                              ? (hasImportWorkflow ? 'Complete Assembly' : 'Advance Assembly Quantity')
+                            : combinedPackingStage ? 'Complete Assembly + Box Packing'
+                            : stageKey === 'wooden_packing' ? 'Complete Wooden Packing'
+                            : 'Advance to ' + stageNextLabel) }}
+                    </button>
                   </div>
-                </template>
+                </Teleport>
               </template>
 
               <div
-                v-if="!stageCanNext && !stageCanRevert"
+                v-if="!stageCanNext"
                 class="nmtg-fgj-operation-hint"
               >
                 No stage action is available at present.
@@ -2951,174 +4145,39 @@ function valueOrDash(value) {
             </div>
           </div>
 
-          <div
-            v-if="selectedDepartment === 'packaging'"
-            class="nmtg-fgj-flow-panel"
-          >
-            <h3>FG Movement</h3>
-            <div class="nmtg-fgj-flow-info">
-              Current Route: <strong>{{ fgRoute }}</strong>
+          <section v-if="stageKey === 'store'" class="nmtg-fgj-stage-panel nmtg-fgj-receipt-panel"
+                   aria-labelledby="fg-store-receipt-heading">
+            <h3 id="fg-store-receipt-heading">Store Receipt</h3>
+            <div class="nmtg-fgj-modal-qty-grid">
+              <div class="nmtg-fgj-modal-qty-cell">
+                <span>Pending Qty</span><strong>{{ storeReceiptPending }} Nos.</strong>
+              </div>
+              <div class="nmtg-fgj-modal-qty-cell">
+                <span>Actual Received Qty</span><strong>{{ storeReceivedQty }} Nos.</strong>
+              </div>
             </div>
-
-            <template v-if="fgCanSelectMovement">
-              <label for="fg-route-choice">Move FG To</label>
-              <div class="nmtg-fgj-destinations"
-     role="radiogroup"
-     aria-label="Move FG To">
-  <label
-    v-for="choice in routeChoices"
-    :key="choice.value"
-    class="nmtg-fgj-destination-card"
-    :class="{ 'is-selected': fgRouteChoice === choice.value }"
-  >
-    <input
-      type="radio"
-      name="fg-route-choice"
-      :value="choice.value"
-      v-model="fgRouteChoice"
-      class="nmtg-fgj-destination-input"
-    />
-    <span class="nmtg-fgj-destination-mark"
-          aria-hidden="true"></span>
-    <i :class="choice.icon"
-       class="nmtg-fgj-destination-icon"
-       aria-hidden="true"></i>
-    <span class="nmtg-fgj-destination-copy">
-      <strong>{{ choice.label }}</strong>
-      <small>{{ choice.description }}</small>
-    </span>
-  </label>
-</div>
-
-              <label for="fg-route-remark">Movement Remarks</label>
-              <textarea
-                id="fg-route-remark"
-                v-model="fgMovementRemark"
-                rows="2"
-                maxlength="1000"
-                placeholder="Enter movement remarks"
-              ></textarea>
-
-              <button
-                type="button"
-                class="nmtg-fgj-operation-button"
-                :disabled="fgMovementBusy || !fgRouteChoice ||
-                  fgActionBusy || fgStoreBusy"
-                @click="submitFgRouteInline"
-              >
-                {{ fgMovementBusy ? 'Saving...' : 'Confirm Movement' }}
-              </button>
-            </template>
-
-            <p v-else class="nmtg-fgj-operation-hint">
-              Movement is available after Packaging completion,
-              subject to department permission and Store receipt.
-            </p>
-          </div>
-
-          <div
-            v-if="selectedDepartment === 'store' && !fgStoreReceived"
-            class="nmtg-fgj-flow-panel"
-          >
-            <h3>FG Store Receipt</h3>
-
-            <div class="nmtg-fgj-flow-info">
-              Movement Route: <strong>{{ fgRoute }}</strong>
-            </div>
-
-            <!-- NMTG_STORE_PARTIAL_INLINE_V1 -->
             <template v-if="!fgStoreReceived">
-              <div class="nmtg-fgj-modal-qty-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:4px 0 12px">
-                <div class="nmtg-fgj-modal-qty-cell" style="padding:14px 16px;border:1px solid #dbe3ec;border-radius:12px;background:#f8fafc;display:grid;gap:7px;align-content:start">
-                  <span>Pending Store Receipt</span>
-                  <strong style="font-size:23px;font-weight:800;color:#1d4ed8">{{ storeReceiptPending }} Nos.</strong>
-                </div>
-                <div class="nmtg-fgj-modal-qty-cell" style="padding:14px 16px;border:1px solid #dbe3ec;border-radius:12px;background:#f8fafc;display:grid;gap:7px;align-content:start">
-                  <label for="fg-store-partial-qty">
-                    Actual Received Qty (required)
-                  </label>
-                  <input
-                    id="fg-store-partial-qty"
-                    v-model="pqStoreQty"
-                    type="number"
-                    min="1"
-                    :max="storeReceiptPending"
-                    step="1"
-                    inputmode="numeric"
-                    placeholder="Enter quantity"
-                    style="width:100%;padding:11px 12px;border:1px solid #cbd5e1;border-radius:9px;font-size:15px;box-sizing:border-box"
-                    :disabled="pqStoreBusy || storeReceiptPending < 1"
-                  />
-                </div>
-              </div>
-
-              <div
-                v-if="fgPendingRouteQty('Store Received') > 0"
-                class="nmtg-fgj-flow-info"
-              >
-                Already Received:
-                <strong>{{ fgPendingRouteQty('Store Received') }} Nos.</strong>
-              </div>
-
-              <label for="fg-store-partial-remark">Receipt Remarks</label>
-              <textarea
-                id="fg-store-partial-remark"
-                v-model="pqStoreRemark"
-                rows="2"
-                maxlength="1000"
-                placeholder="Enter receipt remarks"
-                :disabled="pqStoreBusy"
-              ></textarea>
-
-              <p
-                v-if="pqStoreError"
-                class="nmtg-fgj-operation-error"
-                role="alert"
-              >{{ pqStoreError }}</p>
-
-              <p
-                v-if="!fgCanReceiveStore"
-                class="nmtg-fgj-operation-hint"
-              >
-                Receipt is disabled: the Store route, completed
-                Box Packing and Store department access are
-                required.
+              <label for="fg-store-partial-qty">Actual Received Qty (required)</label>
+              <input id="fg-store-partial-qty" v-model="pqStoreQty" type="number" min="1"
+                     :max="storeReceiptPending" step="1" inputmode="numeric" placeholder="Enter quantity"
+                     :disabled="pqStoreBusy || storeReceiptPending < 1" />
+              <label for="fg-store-partial-remark">Receipt Remarks (optional)</label>
+              <textarea id="fg-store-partial-remark" v-model="pqStoreRemark" rows="2"
+                        maxlength="1000" :disabled="pqStoreBusy"></textarea>
+            </template>
+            <Teleport v-if="stageFooter" :to="stageFooter">
+              <p v-if="storeReceiptMessage" id="fg-store-receipt-reason"
+                 :class="{ 'nmtg-fgj-footer-error': pqStoreError }" aria-live="polite">
+                {{ storeReceiptMessage }}
               </p>
-
-              <button
-                type="button"
-                class="nmtg-fgj-operation-button"
-                :disabled="pqStoreBusy || !fgCanReceiveStore ||
-                  storeReceiptPending < 1"
-                @click="submitPqStoreReceipt"
-              >
+              <button type="button" class="nmtg-fgj-operation-button"
+                      :disabled="pqStoreBusy || !!storeReceiptUnavailable || !!storeQtyError"
+                      :aria-describedby="storeReceiptMessage ? 'fg-store-receipt-reason' : undefined"
+                      @click="submitPqStoreReceipt">
                 {{ pqStoreBusy ? 'Saving...' : 'Confirm Store Receipt' }}
               </button>
-            </template>
-
-            <p v-else class="nmtg-fgj-operation-hint">
-              Material received at Store.
-              Nothing further is required here.
-            </p>
-          </div>
-
-          <div
-            v-if="(selectedDepartment === 'packaging' ||
-              selectedDepartment === 'store') && fgFlowError"
-            class="nmtg-fgj-operation-error"
-            role="alert"
-          >
-            {{ fgFlowError }}
-          </div>
-
-          <div
-            v-if="(selectedDepartment === 'packaging' ||
-              selectedDepartment === 'store') && fgFlowNotice"
-            class="nmtg-fgj-operation-success"
-            role="status"
-          >
-            {{ fgFlowNotice }}
-          </div>
+            </Teleport>
+          </section>
 
           <div
             v-if="selectedDepartment === 'dispatch'"
@@ -3185,10 +4244,9 @@ function valueOrDash(value) {
               v-if="!fgCanEditDispatch && !fgAlreadyDispatched"
               class="nmtg-fgj-operation-hint"
             >
-              {{ fgAccessLoading
-                ? 'Checking Dispatch authorization...'
-                : (fgActionError ||
-                   'View only. Dispatch authorization required.') }}
+              {{ fgDispatchAccess.loading
+                ? 'Checking Actual Dispatch eligibility...'
+                : fgDispatchAccess.error || 'Actual Dispatch is not available.' }}
             </p>
           </div>
 
@@ -3209,7 +4267,37 @@ function valueOrDash(value) {
           </div>
 
 
-      <details v-if="!(stageKey === 'assembly' && stageIsDone)" class="nmtg-fgj-activity-details">
+          <section v-if="reversalStages.length" v-show="completeAndAdvance || showReversal" class="nmtg-fgj-reversal-section"
+                   aria-labelledby="fg-reversal-heading">
+            <div class="nmtg-fgj-reversal-heading">
+              <h3 id="fg-reversal-heading">{{ hasCompletedReversal ? 'Reversal' : 'Stock Returns' }}</h3>
+              <button type="button" class="nmtg-fgj-modal-cancel"
+                      :aria-expanded="reversalOpen" aria-controls="fg-stage-reversals"
+                      @click="reversalOpen = !reversalOpen">
+                <i class="pi pi-undo" aria-hidden="true"></i>
+                {{ hasCompletedReversal ? (reversalOpen ? 'Hide Revert' : 'Revert')
+                  : (reversalOpen ? 'Hide Stock Returns' : 'Return Stock') }}
+              </button>
+            </div>
+            <div v-if="!completeAndAdvance || reversalOpen" id="fg-stage-reversals" v-show="reversalOpen">
+              <FGStageRevert
+                v-for="[key, label, allowStage] in reversalStages"
+                :key="(fg.item_id || sourceRef) + ':' + key"
+                :item-id="fg.item_id || sourceRef"
+                :preview-url="sourceApi ? sourceApi + '/revert-preview' : ''"
+                :stage="key"
+                :label="label"
+                :allow-stage="allowStage"
+                :show-unavailable="completeAndAdvance"
+                :revision="journey"
+                :save-action="saveFgAction"
+                :refresh="refreshRevertedFg"
+                @availability="reversalAvailability[key] = $event"
+              />
+            </div>
+          </section>
+
+      <details class="nmtg-fgj-activity-details">
   <summary>Previous activity</summary>
   <div class="nmtg-fgj-activity-content">
     <div><span>Updated By</span><strong>{{ valueOrDash(selectedStage.updated_by) }}</strong></div>
@@ -3217,7 +4305,9 @@ function valueOrDash(value) {
     <div><span>Previous Remarks</span><strong>{{ valueOrDash(selectedStage.note) }}</strong></div>
   </div>
 </details>
+        </template>
       </div>
+      <footer ref="stageFooter" class="nmtg-fgj-drawer-footer"></footer>
     </section>
   </div>
 </Teleport><!-- NMTG_PPC_SIDE_DRAWER_V2 -->
@@ -3499,6 +4589,7 @@ function valueOrDash(value) {
 
 
     </template>
+    </template>
   </div>
 
   
@@ -3552,6 +4643,11 @@ function valueOrDash(value) {
   display: grid;
   grid-template-columns: repeat(3,minmax(0,1fr));
   gap: 15px;
+}
+.nmtg-fgj-import-source {
+  margin: 0.75rem 0 0;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
 }
 .nmtg-fgj-info-grid span, .nmtg-fgj-detail span {
   display: block;
@@ -4028,6 +5124,7 @@ function valueOrDash(value) {
   background: #effaf3;
   color: #15734b;
 }
+
 
 
 /* FG movement and Store receipt panel */
@@ -5258,7 +6355,11 @@ function valueOrDash(value) {
 .nmtg-fgj-stage.is-current > strong,
 .nmtg-fgj-stage.is-current > small,
 .nmtg-fgj-stage.is-current .nmtg-fgj-stage-top,
-.nmtg-fgj-stage.is-current .nmtg-fgj-stage-status {
+.nmtg-fgj-stage.is-current .nmtg-fgj-stage-status,
+.nmtg-fgj-stage.is-dispatch.state-pending > strong,
+.nmtg-fgj-stage.is-dispatch.state-pending > small,
+.nmtg-fgj-stage.is-dispatch.state-pending .nmtg-fgj-stage-top,
+.nmtg-fgj-stage.is-dispatch.state-pending .nmtg-fgj-stage-status {
   color: #fff !important;
 }
 
@@ -5338,7 +6439,8 @@ function valueOrDash(value) {
 .nmtg-fgj-route .nmtg-fgj-stage.state-completed.selected {
   outline-color: #16a34a !important;
 }
-.nmtg-fgj-route .nmtg-fgj-stage.is-current:not(.state-blocked) {
+.nmtg-fgj-route .nmtg-fgj-stage.is-current:not(.state-blocked),
+.nmtg-fgj-route .nmtg-fgj-stage.is-dispatch.state-pending {
   background: #1d4ed8 !important;
   border-color: #1d4ed8 !important;
 }
@@ -5463,6 +6565,10 @@ function valueOrDash(value) {
   justify-content: flex-end;
   align-items: stretch;
   padding: 0;
+}
+/* Keep rapid repeat advances clickable while the previous success toast is visible. */
+.nmtg-ppc-modal-overlay.nmtg-fgj-combined-advance-overlay {
+  z-index: 100001;
 }
 .nmtg-fgj-right-stage-drawer,
 .nmtg-fgj-right-ppc-drawer {
@@ -6965,5 +8071,692 @@ function valueOrDash(value) {
         justify-self: stretch;
         width: 100%;
     }
+}
+</style>
+
+<style>
+
+/* NMTG_SOURCE_DRAWER_ALIGN_FIX_V2 */
+
+.nmtg-source-pilot-drawer .nmtg-fgj-stage-modal-body {
+    display: block;
+    padding: 24px;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-fgj-panel[aria-label="Department Entry"] {
+    width: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-fgj-panel[aria-label="Department Entry"]
+> .nmtg-fgj-section-head {
+    display: none;
+}
+
+.nmtg-source-pilot-drawer form {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr);
+    max-width: none !important;
+    width: 100%;
+    gap: 18px !important;
+}
+
+.nmtg-source-pilot-drawer form > label {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    width: 100%;
+    font-size: 14px;
+    font-weight: 650;
+    text-align: left;
+}
+
+.nmtg-source-pilot-drawer form input[type="number"],
+.nmtg-source-pilot-drawer form textarea {
+    width: 100% !important;
+    box-sizing: border-box;
+    font-size: 14px;
+    padding: 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+}
+
+.nmtg-source-pilot-drawer form input[type="number"] {
+    min-height: 46px;
+}
+
+.nmtg-source-pilot-drawer form textarea {
+    min-height: 90px;
+    resize: vertical;
+}
+
+.nmtg-source-pilot-drawer
+form > label.nmtg-source-pilot-confirm {
+    display: flex !important;
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    align-items: flex-start !important;
+    gap: 12px !important;
+    width: 100%;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.5;
+    text-align: left;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-pilot-confirm input[type="checkbox"] {
+    flex: 0 0 18px !important;
+    display: block;
+    width: 18px !important;
+    min-width: 18px !important;
+    max-width: 18px !important;
+    height: 18px !important;
+    margin: 2px 0 0 !important;
+    padding: 0 !important;
+    accent-color: #0879e8;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-pilot-confirm span {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+}
+
+.nmtg-source-pilot-drawer
+form .nmtg-fgj-jc-bom-save {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 9px;
+    width: 100% !important;
+    min-height: 46px;
+    padding: 12px 18px;
+    border-radius: 9px;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+</style>
+
+<style>
+
+/* NMTG_SOURCE_REVERT_ASSEMBLY_UI_V1 */
+.nmtg-source-pilot-drawer .nmtg-source-extra-form,
+.nmtg-source-pilot-drawer .nmtg-source-extra-action {
+    display: grid;
+    gap: 18px;
+    width: 100%;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-extra-form > label {
+    display: grid;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-extra-form
+input[type="number"],
+.nmtg-source-pilot-drawer .nmtg-source-extra-form textarea {
+    width: 100%;
+    min-height: 46px;
+    padding: 12px;
+    box-sizing: border-box;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    font: inherit;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-extra-status {
+    background: #f1f5f9;
+    border-radius: 9px;
+    padding: 14px;
+    font-size: 14px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-route-choices {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-route-choices legend {
+    padding: 0 5px;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-route-choices label {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-route-choices input[type="radio"],
+.nmtg-source-pilot-drawer
+.nmtg-source-pilot-confirm input[type="checkbox"] {
+    display: inline-block;
+    flex: 0 0 18px;
+    width: 18px !important;
+    min-width: 18px !important;
+    max-width: 18px !important;
+    height: 18px !important;
+    margin: 0 !important;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-extra-buttons {
+    display: flex;
+    gap: 12px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-extra-buttons button {
+    flex: 1;
+    min-height: 44px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-revert-button {
+    border: 1px solid #b4232a;
+    background: #fff5f5;
+    color: #b4232a;
+    border-radius: 9px;
+    padding: 12px 16px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-extra-form
+.nmtg-fgj-jc-bom-save {
+    width: 100%;
+    min-height: 46px;
+    font-size: 14px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-error {
+    color: #b42318;
+    font-size: 13px;
+}
+
+</style>
+
+<style>
+
+/* NMTG_SOURCE_ASSEMBLY_NATIVE_LAYOUT_V1 */
+
+.nmtg-source-pilot-drawer .nmtg-source-assembly-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 7px 12px;
+  border: 1px solid #d9e4f0;
+  border-radius: 24px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #54708f;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-native-assembly {
+  width: 100%;
+  max-width: none !important;
+  display: grid !important;
+  gap: 18px !important;
+  margin: 0;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-transition {
+  margin: 0 !important;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-assembly-content {
+  display: grid;
+  gap: 18px;
+  padding: 18px;
+  background: #fff;
+  border: 1px solid #dce5f0;
+  border-radius: 13px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-qty-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-qty-card {
+  display: flex !important;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 13px;
+  border: 1px solid #dce5f0;
+  border-radius: 11px;
+  background: #f8fafc;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-qty-card > span,
+.nmtg-source-pilot-drawer .nmtg-source-remarks > span {
+  font-size: 12px;
+  font-weight: 750;
+  color: #536c8a;
+  text-transform: uppercase;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-qty-card > strong {
+  color: #2454d4;
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-qty-actual input {
+  width: 100%;
+  height: 46px;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-route-cards {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-route-cards legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 750;
+  color: #536c8a;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-route-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-destination-card {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 10px;
+  margin: 0;
+  padding: 13px;
+  min-width: 0;
+  min-height: 82px;
+  border: 1px solid #cbdced;
+  border-radius: 11px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-destination-card.is-selected {
+  border: 2px solid #2563eb;
+  background: #eff6ff;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-destination-card input[type="radio"] {
+  position: static !important;
+  display: block;
+  flex: 0 0 18px;
+  width: 18px !important;
+  min-width: 18px !important;
+  max-width: 18px !important;
+  height: 18px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  accent-color: #2563eb;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-destination-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: #51789d;
+  background: #f0f5fa;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-destination-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-destination-text strong {
+  font-size: 13px;
+  color: #1b3554;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-destination-text small {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #64748b;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-remarks {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-remarks textarea {
+  min-height: 54px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-assembly-footer {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 3px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-assembly-footer button {
+  min-height: 46px;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-assembly-footer .nmtg-fgj-operation-button {
+  width: auto !important;
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .nmtg-source-pilot-drawer .nmtg-source-qty-grid,
+  .nmtg-source-pilot-drawer .nmtg-source-route-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .nmtg-source-pilot-drawer .nmtg-source-assembly-content {
+    padding: 12px;
+  }
+}
+
+</style>
+
+<style>
+
+/* NMTG_SOURCE_FG_TAIL_UI_V1 */
+.nmtg-source-pilot-drawer .nmtg-source-tail {
+  display: grid;
+  gap: 18px;
+  width: 100%;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-tail-qty-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-tail-qty-grid .nmtg-fgj-modal-qty-cell {
+  min-width: 0;
+  padding: 15px;
+  background: #f8fafc;
+  border: 1px solid #dce5f0;
+  border-radius: 11px;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-tail-qty-grid strong {
+  display: block;
+  margin-top: 10px;
+  font-size: 19px;
+  font-weight: 800;
+  color: #2454d4;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-tail-form {
+  display: grid;
+  gap: 17px;
+  width: 100%;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-tail-form > label {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-tail-form input[type="number"],
+.nmtg-source-pilot-drawer
+.nmtg-source-tail-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  font: inherit;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-tail-form input[type="number"] {
+  min-height: 46px;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-tail-actions {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-tail-actions button {
+  min-height: 46px;
+}
+
+.nmtg-source-pilot-drawer
+.nmtg-source-tail-actions .nmtg-fgj-operation-button {
+  width: auto;
+  flex: 1;
+}
+
+.nmtg-source-pilot-drawer .nmtg-source-tail-completed {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid #bbdfca;
+  border-radius: 9px;
+  background: #f0fdf4;
+  color: #166534;
+  font-weight: 700;
+}
+
+@media (max-width: 600px) {
+  .nmtg-source-pilot-drawer .nmtg-source-tail-qty-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+.nmtg-fgj-verified-drawer {
+  font-family: "IBM Plex Sans", Arial, sans-serif;
+}
+.nmtg-fgj-verified-drawer input[type="number"] {
+  min-height: 44px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #173452;
+  font: inherit;
+  font-size: 15px;
+}
+.nmtg-fgj-verified-drawer button,
+.nmtg-fgj-verified-drawer textarea {
+  font-family: inherit;
+}
+.nmtg-fgj-verified-drawer .nmtg-ppc-modal-close {
+  flex: 0 0 44px;
+  width: 44px !important;
+  min-height: 44px;
+}
+.nmtg-fgj-verified-drawer .nmtg-fgj-single-qty {
+  grid-template-columns: minmax(0, 1fr);
+}
+.nmtg-fgj-verified-drawer .nmtg-fgj-stage-modal-body {
+  gap: 14px;
+}
+.nmtg-fgj-verified-drawer .nmtg-fgj-activity-details,
+.nmtg-fgj-verified-drawer .nmtg-fgj-modal-qty-grid {
+  margin-bottom: 0;
+}
+.nmtg-fgj-verified-drawer .nmtg-fgj-stage-is-assembly > .nmtg-fgj-stage-panel {
+  margin-top: 0 !important;
+}
+.nmtg-fgj-verified-drawer .nmtg-fgj-stage-panel {
+  margin-bottom: 0 !important;
+}
+.nmtg-fgj-destination-form,
+.nmtg-fgj-receipt-panel {
+  display: grid;
+  gap: 10px;
+}
+.nmtg-fgj-verified-drawer .nmtg-fgj-operation-panel:has(> .nmtg-fgj-destination-form) {
+  margin: 0;
+  padding: 16px;
+}
+.nmtg-fgj-verified-drawer .nmtg-fgj-destinations {
+  margin: 0;
+}
+.nmtg-fgj-verified-drawer .nmtg-fgj-destinations > .nmtg-fgj-destination-card {
+  box-sizing: border-box;
+  min-height: 72px;
+}
+.nmtg-fgj-verified-drawer .nmtg-fgj-destination-form textarea,
+.nmtg-fgj-verified-drawer .nmtg-fgj-receipt-panel textarea {
+  min-height: 58px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  resize: vertical;
+}
+.nmtg-fgj-drawer-footer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 12px 26px;
+  background: #fff;
+  border-top: 1px solid #dce5f0;
+}
+.nmtg-fgj-drawer-footer:empty {
+  display: none;
+}
+.nmtg-fgj-drawer-footer .nmtg-fgj-modal-actions {
+  flex: 1 1 auto;
+  margin: 0 !important;
+}
+.nmtg-fgj-drawer-footer .nmtg-fgj-operation-button,
+.nmtg-fgj-drawer-footer .nmtg-fgj-modal-cancel {
+  min-height: 44px !important;
+  white-space: normal;
+}
+.nmtg-fgj-drawer-footer > .nmtg-fgj-operation-button {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 176px;
+}
+.nmtg-fgj-drawer-footer > p {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #475569;
+}
+.nmtg-fgj-drawer-footer .nmtg-fgj-footer-error {
+  color: #b42318;
+}
+.nmtg-fgj-reversal-section {
+  flex: 0 0 auto;
+  padding: 14px 16px;
+  border: 1px solid #e4d9d9;
+  border-radius: 12px;
+  background: #fff;
+}
+.nmtg-fgj-reversal-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.nmtg-fgj-reversal-heading h3,
+.nmtg-fgj-receipt-panel h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.nmtg-fgj-reversal-section .nmtg-fgj-modal-cancel,
+.nmtg-fgj-reversal-section button {
+  min-height: 44px !important;
+}
+.nmtg-fgj-reversal-section .nmtg-fgj-stage-panel {
+  margin-top: 12px !important;
+}
+.nmtg-fgj-reversal-section .nmtg-fgj-revert-button:not(:disabled) {
+  color: #b42318;
+  border: 1px solid #e8b2b2;
+  background: #fff5f5;
+}
+@media (max-width: 600px) {
+  .nmtg-fgj-drawer-footer {
+    flex-wrap: wrap;
+    padding: 10px 17px;
+  }
+  .nmtg-fgj-drawer-footer > p,
+  .nmtg-fgj-drawer-footer > .nmtg-fgj-operation-button {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+  .nmtg-fgj-drawer-footer .nmtg-fgj-modal-actions {
+    flex-direction: row;
+  }
+  .nmtg-fgj-drawer-footer .nmtg-fgj-modal-actions .nmtg-fgj-modal-cancel,
+  .nmtg-fgj-reversal-heading button {
+    width: auto !important;
+  }
+  .nmtg-fgj-drawer-footer .nmtg-fgj-modal-actions .nmtg-fgj-operation-button {
+    width: auto !important;
+    min-width: 0;
+  }
 }
 </style>

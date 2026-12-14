@@ -2,6 +2,7 @@
 // NMTG_TWO_FILE_SO_IMPORT_V1 -- advance-plan reservation import, 5-WO pilot.
 import { ref, computed } from 'vue';
 import FileUpload from 'primevue/fileupload';
+import NMTGStandardTable from '../shared/NMTGStandardTable.vue';
 // NMTG_SO_IMPORT_PRIMEVUE_V2
 
 const emit = defineEmits(['applied']);
@@ -14,6 +15,13 @@ const salesFile = ref(null);
 const uploadKeys = ref({ wo: 0, sales: 0 });
 const results = ref(null);
 const showUnmatched = ref(false);
+const selectedLines = ref({});
+const canUploadWo = document.getElementById('app')?.dataset.salesWoUpload === '1';
+const selectedReservations = computed(() => Object.entries(selectedLines.value)
+  .filter(([, option]) => Number.isInteger(option))
+  .map(([id, option]) => ({ id, option })));
+const canConfirm = computed(() => results.value?.can_confirm && selectedReservations.value.length > 0
+  && selectedReservations.value.length <= results.value.pilot_limit && !busy.value);
 
 const canPreview = computed(() => !!woFile.value && !!salesFile.value && !busy.value);
 const allRows = computed(() => {
@@ -26,8 +34,7 @@ const allRows = computed(() => {
     return index < 0 ? 999 : index;
   };
   const sorted = [...rows].sort((a, b) => rank(a) - rank(b));
-  return showUnmatched.value ? sorted.slice(0, 120)
-    : sorted.filter(row => row.status !== 'wo_not_found').slice(0, 120);
+  return showUnmatched.value ? sorted : sorted.filter(row => row.status !== 'wo_not_found');
 });
 const statusText = {
   ready: 'Ready', choose_so_line: 'Choose Excel line', already_has_so: 'SO already in JMS',
@@ -36,6 +43,29 @@ const statusText = {
   so_not_in_excel: 'No complete SO details', invalid_qty: 'Invalid quantity',
   missing_so: 'Missing SO', too_many_so_lines: 'Too many SO delivery lines'
 };
+// NMTG_SO_IMPORT_SALES_KPI_V2
+const otherStatuses = computed(() => {
+  const counts = results.value?.counts || {};
+  const primary = new Set([
+    'ready', 'choose_so_line', 'already_has_so', 'wo_not_found'
+  ]);
+  return Object.entries(counts)
+    .filter(([key, qty]) => !primary.has(key) && Number(qty) > 0)
+    .map(([key, qty]) => ({
+      label: statusText[key] || key,
+      count: Number(qty)
+    }));
+});
+
+const otherCount = computed(() =>
+  otherStatuses.value.reduce((total, row) => total + row.count, 0)
+);
+
+const countedTotal = computed(() =>
+  Object.values(results.value?.counts || {})
+    .reduce((sum, count) => sum + Number(count || 0), 0)
+);
+
 function fileChanged(event, kind) {
   const file = event?.files?.[0] || event?.target?.files?.[0] || null;
   if (kind === 'wo') woFile.value = file;
@@ -68,6 +98,7 @@ async function jsonResult(response) {
   if (!response.ok || !json.success) throw new Error(json.error || `HTTP ${response.status}`);
   return json;
 }
+// NMTG_SO_CSV_PREVIEW_UI_V1
 async function inspect() {
   if (!canPreview.value) return;
   busy.value = true;
@@ -81,24 +112,28 @@ async function inspect() {
       method: 'POST', credentials: 'same-origin', body: data
     });
     results.value = await jsonResult(response);
+    selectedLines.value = {};
         message.value = `Preview checked ${results.value.total_csv} WO entries and ` +
       `${results.value.total_excel} Sales Order lines. Nothing has been saved.`;
   } catch (e) { failure.value = e.message || 'Preview failed'; }
   finally { busy.value = false; }
 }
 async function importSoSource() {
-  if (!salesFile.value || busy.value) return;
+  // NMTG_SO_NUMBER_DATE_MATCH_V1
+  if (!salesFile.value || !woFile.value || busy.value) return;
   busy.value = true;
   failure.value = '';
   message.value = '';
   try {
     const body = new FormData();
     body.append('file', salesFile.value);
+    body.append('wo_file', woFile.value);
+
     const response = await fetch('/api/dispatch-planning/so-source/upload', {
       method: 'POST', credentials: 'same-origin', body
     });
     const result = await jsonResult(response);
-    message.value = `${result.count} SO lines imported from your Excel; ${result.matchable} eligible for exact model/size matching. ` +
+    message.value = `${result.count} SO lines imported from your file; ${result.matchable} eligible for exact model/size matching. ` +
       'No WO/SO allocation was created. Open Advance Plan → + Assign SO to choose a matching line.';
     emit('applied');
   } catch (e) {
@@ -107,10 +142,114 @@ async function importSoSource() {
     busy.value = false;
   }
 }
-function optionLabel(option) {
-  return `${option.delivery_date} | ${option.customer} | ₹${option.rate}` +
-    (option.description ? ` | ${option.description}` : '');
+async function confirmReservations() {
+  if (!canConfirm.value || !window.confirm('Save the selected WO/SO reservations?')) return;
+  busy.value = true;
+  failure.value = '';
+  try {
+    const response = await fetch('/api/dispatch-planning/so-import/confirm', {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ token:results.value.token, selected:selectedReservations.value })
+    });
+    const result = await jsonResult(response);
+    results.value = null;
+    selectedLines.value = {};
+    message.value = `Saved ${result.count} WO/SO planning reservations.`;
+    emit('applied');
+  } catch (err) { failure.value = err.message; }
+  finally { busy.value = false; }
 }
+
+async function uploadWoEvidence() {
+  if (!woFile.value || busy.value) return;
+  busy.value = true;
+  failure.value = '';
+  try {
+    const data = new FormData();
+    data.append('wo_file',woFile.value);
+    const result = await jsonResult(await fetch('/api/dispatch-planning/so-source/upload-wo', {
+      method:'POST', credentials:'same-origin', body:data
+    }));
+    message.value = result.message || 'WO evidence uploaded.';
+    emit('applied');
+  } catch (err) { failure.value = err.message; }
+  finally { busy.value = false; }
+}
+// NMTG_SO_IMPORT_STANDARD_V1
+
+const previewColumns = [
+    { key: "wo", label: "WO No.", width: 140 },
+    { key: "so", label: "SO No.", width: 125 },
+    { key: "so_qty", label: "SO Qty", width: 100 },
+    // NMTG_SO_PREVIEW_TWO_DATES_V1
+    { key: "so_date", label: "SO Date", width: 140 },
+    { key: "preview_delivery_date", label: "Delivery Date", width: 150 },
+    { key: "preview_status", label: "Match Status", width: 250 },
+    { key: "source_description", label: "Sales Item Description", width: 230 },
+    { key: "source_due_qty", label: "Sales Due Qty", width: 125 },
+    { key: "preview_amount", label: "Reported Sales Amount", width: 150 },
+    { key: "source_pending_value", label: "Pending Sales Value", width: 150 },
+    { key: "preview_detail", label: "Uploaded SO Customer / Rate", width: 340 },
+    { key: "jms_customer", label: "JMS Customer", width: 270 }
+].map(column => ({ ...column, sortable: true, filterable: true }));
+
+function uploadedDetails(row) {
+    if (!row.so) return 'SO number missing from WO report';
+    const source = salesFile.value?.name.toLowerCase().endsWith('.csv') ? 'CSV' : 'Excel';
+    const status = row.excel_source_status ?? row.excel_status;
+    const detail = row.excel_source_detail ?? row.excel_detail;
+    if (row.enrichment_status === 'jms_so_not_in_excel') return `Existing JMS SO absent from uploaded ${source}`;
+    if (row.enrichment_status === 'wo_so_unverified') return 'WO/SO relationship unverified';
+    if (status === 'missing_so') return `No matching SO line in uploaded ${source}`;
+    if (!detail) return status === 'review' ? 'Review Required' : '-';
+
+    const values = [
+        status === 'review' ? 'Review Required' : null,
+        detail.customer,
+        detail.rate != null && detail.rate !== '' ? `Rate ${detail.rate}` : null,
+        detail.source_filename
+    ].filter(Boolean);
+    const rows = (detail.source_rows || []).filter(line => line.row)
+        .map(line => [line.sheet, `row ${line.row}`].filter(Boolean).join(' '));
+    if (rows.length) values.push(rows.join(', '));
+    if (detail.unclassified_amount != null && detail.original_amount == null) values.push('Amount scope unverified');
+    if (detail.original_amount_scope) values.push(detail.original_amount_scope);
+    if (detail.rate && detail.rate_billing_supported === false) values.push('Rate exceeds transaction precision');
+    if (detail.conflicts?.length) values.push('Conflicts: ' + detail.conflicts.join(', '));
+    if (row.missing_excel_fields?.length) values.push('Missing: ' + row.missing_excel_fields.join(', '));
+    if (status === 'incomplete') values.push('Incomplete uploaded SO details');
+    return values.join(' | ');
+}
+
+const previewRows = computed(() =>
+    allRows.value.map(row => {
+        const evidence = row.excel_source_detail ?? row.excel_detail;
+        return {
+            ...row,
+            preview_status: statusText[row.status] || row.status,
+            preview_delivery_date: evidence?.delivery_date || '-',
+            preview_amount: evidence?.amount ?? '-',
+            source_pending_value: evidence?.pending_line_value ?? '-',
+            source_description: evidence?.description || '-',
+            source_due_qty: evidence?.due_qty ?? '-',
+            preview_detail: uploadedDetails(row),
+            jms_customer: row.jms_customer || '-'
+        };
+    })
+);
+
+const importFont = computed(() => {
+    if (!open.value || typeof document === "undefined")
+        return '"IBM Plex Sans", sans-serif';
+
+    const reference =
+        document.querySelector(".dispatch-main .dvv-table td") ||
+        document.querySelector(".dispatch-main") ||
+        document.body;
+
+    return window.getComputedStyle(reference).fontFamily;
+});
+
 </script>
 
 <template>
@@ -118,8 +257,11 @@ function optionLabel(option) {
     <i class="pi pi-upload"></i> Import WO / SO
   </button>
 
-  <div v-if="open" class="so-import-backdrop" @click.self="hide">
-    <section class="so-import-dialog" role="dialog" aria-modal="true" aria-label="Import WO and SO">
+  <Teleport to="body">
+<div v-if="open" class="so-import-backdrop" @click.self="hide">
+    <section class="so-import-dialog"
+     :style="{ '--nmtg-import-font': importFont }"
+     role="dialog" aria-modal="true" aria-label="Import WO and SO">
       <header class="so-import-top">
         <div>
           <div class="so-import-overline">Dispatch Planning / Advance Plan</div>
@@ -128,6 +270,7 @@ function optionLabel(option) {
         </div>
         <button type="button" class="so-import-close" :disabled="busy" aria-label="Close" @click="hide">×</button>
       </header>
+<div class="so-import-body">
 
             <!-- NMTG_SO_IMPORT_COMPACT_V3 -->
       <div v-if="!results" class="so-import-files">
@@ -172,15 +315,15 @@ function optionLabel(option) {
               <strong>Sales Order Due with Rate</strong>
               <small>Customer, Delivery Date and Unit Rate</small>
             </div>
-            <span class="so-import-format">XLSX</span>
+            <span class="so-import-format">CSV / XLSX</span>
           </div>
           <div class="so-import-file-line">
             <FileUpload
               :key="uploadKeys.sales"
               mode="basic"
               name="sales_file"
-              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              chooseLabel="Select Excel"
+              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              chooseLabel="Select CSV / Excel"
               :customUpload="true"
               :auto="false"
               :multiple="false"
@@ -190,7 +333,7 @@ function optionLabel(option) {
               @select="fileChanged($event, 'sales')"
             />
             <span class="so-import-file-meta">
-              {{ salesFile ? salesFile.name : 'No Excel selected' }}
+              {{ salesFile ? salesFile.name : 'No CSV / Excel selected' }}
             </span>
             <button v-if="salesFile" type="button"
               class="so-import-remove"
@@ -208,12 +351,14 @@ function optionLabel(option) {
       </div>
 
       <div class="so-import-actions">
+        <button v-if="canUploadWo" type="button" class="so-import-preview"
+                :disabled="busy || !woFile" @click="uploadWoEvidence">Import WO evidence</button>
         <button type="button" class="so-import-preview" :disabled="!canPreview" @click="inspect">
           <i class="pi pi-search"></i> {{ busy ? 'Working…' : 'Preview WO Matches' }}
         </button>
         <!-- NMTG_SO_IMPORT_NO_REVIEW_V2 -->
-        <button type="button" class="so-import-confirm" :disabled="busy || !salesFile" @click="importSoSource">
-          <i class="pi pi-database"></i> {{ busy ? 'Working…' : 'Import SO Excel for Assign SO' }}
+        <button type="button" class="so-import-confirm" :disabled="busy || !salesFile || !woFile" @click="importSoSource">
+          <i class="pi pi-database"></i> {{ busy ? 'Working…' : 'Import SO File for Assign SO' }}
         </button>
         <span class="so-import-note">Import saves source lines only. No WO/SO is assigned here.</span>
       </div>
@@ -222,47 +367,83 @@ function optionLabel(option) {
 
 
       <template v-if="results">
-        <div class="so-import-stats">
-          <span><b>{{ results.total_csv }}</b> WO report lines</span>
-          <span><b>{{ results.counts.ready || 0 }}</b> ready</span>
-          <span><b>{{ results.counts.choose_so_line || 0 }}</b> needs line selection</span>
-          <span><b>{{ results.counts.already_has_so || 0 }}</b> already assigned</span>
-          <span><b>{{ results.counts.wo_not_found || 0 }}</b> WO absent</span>
-        </div>
         <div class="so-import-table-top">
+          <div v-if="results.can_confirm">
+            <label v-for="row in allRows.filter(row => ['ready','choose_so_line'].includes(row.status))"
+                   :key="row.id">
+              {{ row.wo }} / {{ row.so }}
+              <select v-model="selectedLines[row.id]" :aria-label="'SO line for ' + row.wo">
+                <option :value="null">Skip this WO</option>
+                <option v-for="line in row.options" :key="line.id" :value="line.id">
+                  {{ line.customer }} / {{ line.delivery_date }} / {{ line.due_qty }}
+                </option>
+              </select>
+            </label>
+            <button type="button" :disabled="!canConfirm" @click="confirmReservations">Save selected reservations</button>
+          </div>
           <b>WO matching preview</b>
           <label><input v-model="showUnmatched" type="checkbox" /> Include unmatched WOs</label>
-          <span>Showing first {{ allRows.length }} (prioritized)</span>
         </div>
         <div class="so-import-scroll">
-          <table class="so-import-table">
-            <thead><tr><th>WO No.</th><th>SO No.</th><th>SO Qty</th><th>Match status</th><th>Sales Order customer / DD / rate</th></tr></thead>
-            <tbody>
-              <tr v-for="row in allRows" :key="row.id">
-                <td><b>{{ row.wo }}</b></td>
-                <td>{{ row.so || '—' }}</td>
-                <td>{{ row.so_qty }}</td>
-                <td><span class="so-import-status" :class="row.status">{{ statusText[row.status] || row.status }}</span>
-                    <small class="so-import-reason">{{ row.message }}</small></td>
-                <td>
-                  <span v-if="row.options?.length > 1">{{ row.options.length }} matching Excel lines (choose later under + Assign SO)</span>
-                  <span v-else-if="row.options?.length === 1">{{ optionLabel(row.options[0]) }}</span>
-                  <span v-else class="so-import-muted">—</span>
-                </td>
-              </tr>
-              <tr v-if="!allRows.length"><td colspan="5">No matching/assignable WOs in these files.</td></tr>
-            </tbody>
-          </table>
+          
+<NMTGStandardTable
+    class="so-import-preview-table"
+    :columns="previewColumns"
+    :rows="previewRows"
+    row-key="id"
+    :total="previewRows.length"
+    :page-size="25"
+    :loading="busy"
+    :client-side="true"
+    preference-key="dispatch-so-import-preview-v1"
+>
+    <template #cell-default="{ row, column }">
+
+        <strong v-if="column.key === 'wo'">
+            {{ row.wo }}
+        </strong>
+
+        <template v-else-if="column.key === 'so_date' || column.key === 'preview_delivery_date'">
+            {{ row[column.key] || '-' }}
+        </template>
+
+        <template v-else-if="column.key === 'preview_status'">
+            <span class="so-import-status" :class="row.status">
+                {{ row.preview_status }}
+            </span>
+
+            <small class="so-import-reason">
+                {{ row.message }}
+            </small>
+        </template>
+
+        <span v-else-if="column.key === 'preview_detail'"
+              class="so-import-preview-detail">
+            {{ row.preview_detail }}
+        </span>
+
+        <template v-else>
+            {{ row[column.key] ?? '-' }}
+        </template>
+
+    </template>
+</NMTGStandardTable>
+
+<p v-if="!allRows.length" class="so-import-empty">
+    No matching/assignable WOs in these files.
+</p>
         </div>
         <footer class="so-import-footer">
           <span>Preview only. Import the SO Excel above to use it in + Assign SO. No WO is allocated from this screen.</span>
         </footer>
       </template>
       <div v-else class="so-import-instructions">
-        Choose an SO Excel file and click Import SO Excel to save real source lines. WO CSV is optional for the read-only preview. SO allocation happens separately under + Assign SO.
+        Choose an SO Excel file and click Import SO Excel to save real source lines. Both reports are required for the read-only preview. SO allocation happens separately under + Assign SO.
       </div>
+    </div>
     </section>
   </div>
+  </Teleport>
 </template>
 
 <style scoped>

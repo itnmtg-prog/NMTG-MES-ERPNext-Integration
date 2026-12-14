@@ -1031,6 +1031,187 @@ function onEditOperator() {
   edit.value.form.operator_name = o ? o.operator_name : "";
 }
 
+// OEE_EDIT_REVIEW_SUBMISSION_V1
+const reviewSubmit = ref({
+  open: false, entryId: null, reason: "", saving: false, error: ""
+});
+
+async function submitEditForReview() {
+  const current = edit.value;
+
+  if (!current.open || current.loading ||
+      current.saving || reviewSubmit.value.saving) return;
+
+  if (!reviewSubmit.value.open ||
+      reviewSubmit.value.entryId !== current.entryId) {
+    reviewSubmit.value = {
+      open: true,
+      entryId: current.entryId,
+      reason: "",
+      saving: false,
+      error: ""
+    };
+    return;
+  }
+
+  const reason = reviewSubmit.value.reason.trim();
+
+  if (reason.length < 8 || reason.length > 500) {
+    reviewSubmit.value.error =
+      "Enter a correction reason between 8 and 500 characters.";
+    return;
+  }
+
+  if (
+    String(bootstrap.role || "").toLowerCase() === "operator" &&
+    !String(current.form.editor_operator || "").trim()
+  ) {
+    reviewSubmit.value.error =
+      "Select your operator code before submitting for review.";
+    return;
+  }
+
+  reviewSubmit.value.saving = true;
+  reviewSubmit.value.error = "";
+
+  try {
+    const response = await fetch(
+      "/api/oee/entry/" + current.entryId,
+      { credentials: "same-origin", cache: "no-store" }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw Error(data.error || "Unable to load original entry.");
+    }
+
+    const previous = data.entry || {};
+    const form = current.form;
+
+    const text = (v) => String(v ?? "").trim();
+    const ident = (v) => text(v) === "0" ? "" : text(v);
+
+    const whole = (v, field) => {
+      const value = text(v);
+
+      if (!/^\d+$/.test(value)) {
+        throw Error(field + " must be a nonnegative whole number.");
+      }
+
+      return Number(value);
+    };
+
+    const cyc = hmsParts(form.cycle_hms);
+    const lu = hmsParts(form.lu_hms);
+
+    const comparisons = [
+      ["job_card_no", text(form.job_card_no), text(previous.job_card_no)],
+      ["process_name", text(form.process_name), text(previous.process_name)],
+      ["start_time", t3(form.start_time), t3(previous.start_time)],
+      ["end_time", t3(form.end_time), t3(previous.end_time)],
+      ["cycle_minutes", cyc.h * 60 + cyc.m, Number(previous.cycle_minutes || 0)],
+      ["cycle_seconds", cyc.s, Number(previous.cycle_seconds || 0)],
+      ["load_unload_minutes", lu.h * 60 + lu.m, Number(previous.load_unload_minutes || 0)],
+      ["load_unload_seconds", lu.s, Number(previous.load_unload_seconds || 0)],
+      ["ok_qty", whole(form.ok_qty, "OK Qty"), Number(previous.ok_qty || 0)],
+      ["rejected_qty", whole(form.rejected_qty, "Rejected Qty"), Number(previous.rejected_qty || 0)],
+      ["hold_qty", whole(form.hold_qty, "Rework Qty"), Number(previous.hold_qty || 0)],
+      ["remarks", text(form.remarks), text(previous.remarks)]
+    ];
+
+    const proposed = {};
+
+    comparisons.forEach(([field, wanted, existing]) => {
+      if (wanted !== existing) {
+        proposed[field] = wanted;
+      }
+    });
+
+    // Do not silently discard fields unsupported by the first review API.
+    const unsupported = [
+      ["Entry Date", text(form.entry_date), text(previous.entry_date).slice(0, 10)],
+      ["Shift", text(form.shift_name), text(previous.shift_name)],
+      ["Zone", text(form.zone), text(previous.zone)],
+      ["Machine", ident(form.machine_id), ident(previous.machine_id)],
+      ["Operator", ident(form.operator_master_id), ident(previous.operator_master_id)],
+      ["Item Name", text(form.item_name), text(previous.item_name)]
+    ]
+      .filter(([, wanted, existing]) => wanted !== existing)
+      .map(([field]) => field);
+
+    const lossSignature = (records) => JSON.stringify(
+      (records || [])
+        .filter(x => Number(x.loss_minutes || 0) > 0)
+        .map(x => [
+          text(x.loss_code).toUpperCase(),
+          Number(x.loss_minutes)
+        ])
+        .sort((a, b) => a[0].localeCompare(b[0]))
+    );
+
+    if (lossSignature(current.losses) !== lossSignature(data.losses)) {
+      unsupported.push("Losses");
+    }
+
+    if (unsupported.length) {
+      throw Error(
+        "Review submission is not yet supported for: " +
+        unsupported.join(", ") +
+        ". No request was submitted."
+      );
+    }
+
+    if (!Object.keys(proposed).length) {
+      throw Error("No changed fields to submit for review.");
+    }
+
+    const submitResponse = await fetch(
+      "/api/oee/correction-requests",
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entry_id: current.entryId,
+          proposed_data: proposed,
+          reason,
+          editor_operator: text(form.editor_operator)
+        })
+      }
+    );
+
+    const result = await submitResponse.json();
+
+    if (!submitResponse.ok || !result.success) {
+      throw Error(result.error || "Review submission failed.");
+    }
+
+    toast(
+      "Correction request #" + result.request_id +
+      " submitted for review. Production data unchanged.",
+      "success"
+    );
+
+    reviewSubmit.value = {
+      open: false,
+      entryId: null,
+      reason: "",
+      saving: false,
+      error: ""
+    };
+
+    closeEdit();
+
+  } catch (error) {
+    reviewSubmit.value.error = String(error.message || error);
+    edit.value.error = reviewSubmit.value.error;
+    toast(reviewSubmit.value.error, "warn");
+  } finally {
+    reviewSubmit.value.saving = false;
+  }
+}
+
 async function saveEdit() {
   const f = edit.value.form;
 
@@ -1096,7 +1277,6 @@ async function saveEdit() {
     });
     const d = await res.json();
     if (!d.success) throw new Error(d.error || "Update failed");
-
     toast("Entry updated. Metrics recomputed.", "success");
     closeEdit();
     await loadData();

@@ -9,6 +9,7 @@ import csv
 import io
 import json
 import os
+import posixpath
 import re
 import secrets
 import tempfile
@@ -84,132 +85,233 @@ def _read_file(part, expected):
 
 
 def _wo_report_records(raw):
-    """Repeated-heading ERP WO export, with CSV quoted multiline fields.
+    """NMTG_IMPORT_FIELDS_V1: layouts live in dispatch_import_fields."""
+    from routes.dispatch_import_fields import read_rows
 
-    Physical fields: 0 company, 1 report, 2..12 repeated column labels,
-    13 parent, 14 SO, 15 SO date, 16 SO quantity, 18 item description,
-    19 WO number, 20 WO date, 21 WO quantity.
-    """
-    text = raw.decode('utf-8-sig', errors='replace')
     rows = []
-    for index, f in enumerate(csv.reader(io.StringIO(text, newline='')), 1):
-        if len(f) < 22:
+    parsed, _report = read_rows(raw, "wo")
+
+    for row in parsed:
+        wo = row.get("wo", "")
+        wo_key = _wo_key(wo)
+
+        if not wo_key:
             continue
-        wo = str(f[19]).strip()
-        if not _wo_key(wo):
-            continue
+
         if len(rows) >= MAX_PREVIEW:
-            raise ValueError('WO report exceeds %s records' % MAX_PREVIEW)
+            raise ValueError(
+                'WO report exceeds %s records' % MAX_PREVIEW
+            )
+
+        so_date = row.get("so_date", "")
+        wo_date = row.get("wo_date", "")
+
         rows.append({
-            'line': index, 'wo': wo, 'wo_key': _wo_key(wo),
-            'so': str(f[14]).strip(), 'so_qty': str(f[16]).strip(),
-            'wo_qty': str(f[21]).strip(), 'parent': str(f[13]).strip(),
-            'description': str(f[18]).strip(),
+            'line': row["line"],
+            'wo': wo,
+            'wo_key': wo_key,
+            'so': row.get("so", ""),
+            'so_date': _excel_date(so_date) if so_date else '',
+            'so_qty': row.get("so_qty", ""),
+            'wo_qty': row.get("wo_qty", ""),
+            'parent': row.get("parent", ""),
+            'description': row.get("description", ""),
+            'size_description': row.get("size_description", ""),
+            'pending_so_qty': row.get("pending_so_qty", ""),
+            'wo_date': _excel_date(wo_date) if wo_date else '',
+            'pending_wo_qty': row.get("pending_wo_qty", ""),
+            'raw_so_date': so_date,
+            'raw_wo_date': wo_date,
         })
+
     if not rows:
-        raise ValueError('No valid WOs found. Expected the WO SO report format')
+        raise ValueError(
+            'No valid WOs found in either supported WO SO CSV format'
+        )
+
     return rows
 
 
-def _xlsx_rows(raw):
-    """Read the Sales Order Excel using stdlib only; no Excel driver needed."""
+
+
+def _xlsx_rows(raw, max_rows=MAX_PREVIEW, *, limit=None):
+    """Locate a single Sales Order table by its headers in the workbook."""
+    from routes.dispatch_so_source_fields import sales_line
+
+    if limit is not None:
+        max_rows = limit
+    aliases = {
+        'so': ('SO No', 'SO Number', 'Sales Order No', 'Sales Order Number'),
+        'customer': ('Customer Name', 'Customer', 'Party Name', 'Customer Name & Item Description'),
+        'due_qty': ('Due Qty', 'Due Quantity', 'Pending Qty', 'Pending Quantity', 'Pend SO Qty'),
+        'ordered_qty': ('SO Qty', 'SO Quantity', 'Order Qty', 'Order Quantity', 'Sales Order Quantity', 'Ordered Qty', 'Original SO Qty'),
+        'legacy_qty': ('Qty', 'Quantity'),
+        'rate': ('Rate', 'Unit Rate', 'Item Rate', 'Unit Price'),
+        'original_amount': ('Original SO Amount', 'SO Amount', 'Sales Order Amount', 'Order Amount',
+                            'Original Order Amount', 'Order Line Amount', 'SO Line Amount',
+                            'Original SO Line Amount', 'Total SO Amount', 'Original Order Total'),
+        'unclassified_amount': ('Amount', 'Amout', 'Amnt', 'Line Amount'),
+        'delivery_date': ('Delivery Date', 'Delivery Dt', 'DelDate', 'Del Date', 'Due Date', 'Scheduled Delivery Date'),
+        'so_date': ('SO Date', 'SO Dt', 'Sales Order Date', 'Order Date'),
+        'item_code': ('Item Code', 'FG Item Code', 'Product Code', 'Item No'),
+        'description': ('Item Description', 'Item Desc', 'Product Description', 'Model Description', 'Model'),
+        'size_description': ('Size', 'Item Size', 'Size Description', 'Item Details'),
+    }
+    def label(value):
+        return re.sub(r'[^a-z0-9]', '', value.lower())
+
+    by_label = {label(alias): key for key, values in aliases.items() for alias in values}
+    aliases_normalized_so = {label(alias) for alias in aliases['so']}
+    required = ('so', 'customer', 'rate', 'delivery_date')
+    alternatives = (('due_qty', 'ordered_qty', 'legacy_qty'), ('item_code', 'description'))
     try:
         book = zipfile.ZipFile(io.BytesIO(raw))
     except zipfile.BadZipFile as exc:
         raise ValueError('Sales Order file is not a valid .xlsx workbook') from exc
-    with book:
-        files = book.namelist()
-        if len(files) > 500 or sum(f.file_size for f in book.infolist()) > 80 * 1024 * 1024:
-            raise ValueError('Workbook exceeds safe parsing limits')
-        names = []
-        if 'xl/sharedStrings.xml' in files:
-            root = ET.fromstring(book.read('xl/sharedStrings.xml'))
-            for si in root.findall(EXCEL_NS + 'si'):
-                names.append(''.join(t.text or '' for t in si.iter(EXCEL_NS + 't')))
-        sheets = sorted(f for f in files if re.fullmatch(r'xl/worksheets/sheet\d+\.xml', f))
-        if not sheets:
-            raise ValueError('No worksheet found in Sales Order workbook')
-        records = []
-        header_found = False
-        for path in sheets:
-            sheet = ET.fromstring(book.read(path))
-            matrix = []
-            for row in sheet.iter(EXCEL_NS + 'row'):
-                d = {}
+    try:
+        with book:
+            files = book.namelist()
+            if len(files) > 500 or sum(f.file_size for f in book.infolist()) > 80 * 1024 * 1024:
+                raise ValueError('Workbook exceeds safe parsing limits')
+            shared = []
+            if 'xl/sharedStrings.xml' in files:
+                root = ET.fromstring(book.read('xl/sharedStrings.xml'))
+                shared = [''.join(t.text or '' for t in si.iter(EXCEL_NS + 't'))
+                          for si in root.findall(EXCEL_NS + 'si')]
+            book_xml = ET.fromstring(book.read('xl/workbook.xml'))
+            props = book_xml.find(EXCEL_NS + 'workbookPr')
+            date_1904 = props is not None and props.get('date1904') in ('1', 'true')
+            relationships = ET.fromstring(book.read('xl/_rels/workbook.xml.rels'))
+            worksheets = {
+                link.get('Id'): posixpath.normpath(
+                    target.lstrip('/') if target.startswith('/') else 'xl/' + target
+                )
+                for link in relationships
+                if link.get('Type', '').endswith('/worksheet')
+                and link.get('TargetMode') != 'External'
+                and (target := link.get('Target'))
+            }
+
+            def cells(row):
+                values = {}
                 for cell in row.findall(EXCEL_NS + 'c'):
-                    col = re.match(r'[A-Z]+', cell.get('r', ''))
-                    if not col:
+                    address = re.match(r'[A-Z]+', cell.get('r', ''))
+                    if not address:
                         continue
-                    colindex = 0
-                    for ch in col.group():
-                        colindex = colindex * 26 + ord(ch) - 64
-                    colindex -= 1
-                    kind = cell.get('t', '')
-                    v = cell.find(EXCEL_NS + 'v')
-                    inline = cell.find(EXCEL_NS + 'is')
-                    if kind == 'inlineStr' and inline is not None:
-                        value = ''.join(t.text or '' for t in inline.iter(EXCEL_NS + 't'))
-                    else:
-                        value = v.text if v is not None and v.text is not None else ''
-                        if kind == 's':
-                            try:
-                                value = names[int(value)]
-                            except (ValueError, IndexError):
-                                value = ''
-                    d[colindex] = value
-                if d:
-                    matrix.append(d)
-            if not matrix:
-                continue
-            def norm(value):
-                return re.sub(r'[^a-z0-9]', '', str(value or '').lower())
-            labels = {norm(value): col for col, value in matrix[0].items()}
-            required = ('sono', 'customername', 'deliverydate', 'rate')
-            if not all(k in labels for k in required):
-                continue
-            header_found = True
-            for record in matrix[1:]:
-                def get(name):
-                    return str(record.get(labels[name], '') or '').strip()
-                so = get('sono')
-                if not so:
+                    kind = cell.get('t')
+                    value = cell.findtext(EXCEL_NS + 'v', '')
+                    if kind == 'inlineStr':
+                        value = ''.join(t.text or '' for t in cell.iter(EXCEL_NS + 't'))
+                    elif kind == 's':
+                        value = shared[int(value)]
+                    elif kind == 'e':
+                        value = ''
+                    values[address.group()] = value.strip()
+                return values
+
+            missing_best = None
+            candidates = []
+            for sheet in book_xml.iter(EXCEL_NS + 'sheet'):
+                path = worksheets.get(sheet.get(REL_NS + 'id'))
+                if not path:
                     continue
-                dd = _excel_date(get('deliverydate'))
-                if not dd:
-                    # Keep the line visible but unassignable until a real DD exists.
-                    dd = ''
-                rate = get('rate')
-                try:
-                    parsed_rate = Decimal(rate.replace(',', ''))
-                    valid_rate = parsed_rate.is_finite() and parsed_rate >= 0
-                except (ValueError, InvalidOperation):
-                    valid_rate = False
-                records.append({
-                    'so': so, 'customer': get('customername'),
-                    'delivery_date': dd,
-                    'rate': format(parsed_rate, 'f') if valid_rate else '',
-                    'due_qty': get('dueqty') if 'dueqty' in labels else '',
-                    'description': get('itemdescription') if 'itemdescription' in labels else '',
-                })
-                if len(records) > MAX_PREVIEW:
-                    raise ValueError('Sales Order workbook exceeds %s lines' % MAX_PREVIEW)
-            break
-        if not header_found:
-            raise ValueError('Expected SO No, Customer Name, Delivery Date and Rate columns in Excel')
-        if not records:
-            raise ValueError('Sales Order workbook has no valid SO lines')
-        return records
+                name = sheet.get('name', path)
+                rows = ET.fromstring(book.read(path)).iter(EXCEL_NS + 'row')
+                for index, row in enumerate(rows, 1):
+                    heading = defaultdict(list)
+                    header = cells(row)
+                    for col, value in header.items():
+                        field = by_label.get(label(value))
+                        if field:
+                            heading[field].append(col)
+                    if 'so' not in heading:
+                        continue
+                    missing = [aliases[key][0] for key in required if key not in heading]
+                    missing.extend(' or '.join(aliases[key][0] for key in group)
+                                   for group in alternatives if not any(key in heading for key in group))
+                    location = '%s, row %s' % (name, row.get('r', index))
+                    if missing:
+                        if missing_best is None or len(missing) < len(missing_best[1]):
+                            missing_best = (location, missing)
+                        continue
+                    # The old export labels the adjacent model and size fields identically.
+                    # Only that established J/L layout has a known interpretation.
+                    if set(heading['description']) == {'J', 'L'} and not heading['size_description']:
+                        heading['description'], heading['size_description'] = ['J'], ['L']
+                    ambiguous = ['%s (%s)' % (aliases[key][0], ', '.join(cols))
+                                 for key, cols in heading.items() if len(cols) > 1
+                                 and key not in ('original_amount', 'unclassified_amount')]
+                    if ambiguous:
+                        raise ValueError('Ambiguous Sales Order columns in %s: %s' %
+                                         (location, ', '.join(ambiguous)))
+                    combined_customer = label(header[heading['customer'][0]]) == 'customernameitemdescription'
+                    amount_columns = heading.get('original_amount', [])
+                    amount_label = label(header[amount_columns[0]]) if len(amount_columns) == 1 else ''
+                    amount_scope = ('line' if 'lineamount' in amount_label else
+                                    'order total' if 'total' in amount_label else
+                                    'original amount, scope unspecified' if amount_label else None)
+                    candidates.append((location, index, dict(heading), rows, combined_customer, name, amount_scope))
+                    break
+            if len(candidates) > 1:
+                raise ValueError('Multiple Sales Order worksheets match: ' +
+                                 '; '.join(candidate[0] for candidate in candidates))
+            if not candidates:
+                if missing_best:
+                    location, missing = missing_best
+                    raise ValueError('Missing Sales Order columns in %s: %s' %
+                                     (location, ', '.join(missing)))
+                raise ValueError('No Sales Order header row found; expected an SO Number column')
+
+            location, header_index, heading, rows, combined_customer, sheet_name, amount_scope = candidates[0]
+            records = []
+            for index, row in enumerate(rows, header_index + 1):
+                values = cells(row)
+                fields = {key: values.get(cols[0], '') for key, cols in heading.items() if len(cols) == 1}
+                so = fields.get('so', '')
+                if not so or label(so) in aliases_normalized_so:
+                    continue
+                if len(records) >= max_rows:
+                    raise ValueError('Sales Order workbook exceeds %s lines' % max_rows)
+                customer = fields.get('customer', '')
+                description = fields.get('description', '')
+                # The combined legacy heading still contains a standalone customer
+                # in the supplied export. Strip only an exact description suffix.
+                if combined_customer and customer and description:
+                    customer = re.sub(r'\s+' + re.escape(description) + r'$', '', customer).strip()
+                raw_fields = fields.copy()
+                if 'due_qty' not in fields:
+                    fields['due_qty'] = fields.get('legacy_qty', fields.get('ordered_qty', ''))
+                fields['customer'] = customer
+                ambiguous = {key: {col: values.get(col, '') for col in cols}
+                             for key, cols in heading.items() if len(cols) > 1}
+                line = sales_line(fields, int(row.get('r', index)), sheet_name, ambiguous,
+                                  date_1904=date_1904)
+                line.update(raw=raw_fields, raw_candidates=ambiguous,
+                            original_amount_scope=amount_scope,
+                            so_qty=line['ordered_qty'] or '',
+                            amount=line['original_amount'] or line['unclassified_amount'] or '')
+                records.append(line)
+    except (ET.ParseError, KeyError, IndexError, zipfile.BadZipFile) as exc:
+        raise ValueError('Sales Order workbook contains unreadable Excel data') from exc
+    if not records:
+        raise ValueError('No Sales Order lines found after the header in ' + location)
+    return records
 
 
-def _excel_date(value):
+def _excel_date(value, date_1904=False):
     text = str(value or '').strip()
     if not text:
         return ''
     try:
         serial = Decimal(text)
         if serial.is_finite() and 20000 <= serial <= 90000:
-            return (date(1899, 12, 30) + timedelta(days=int(serial))).isoformat()
+            epoch = date(1904, 1, 1) if date_1904 else date(1899, 12, 30)
+            return (epoch + timedelta(days=int(serial))).isoformat()
     except (ValueError, InvalidOperation):
+        pass
+    try:
+        return datetime.fromisoformat(text).date().isoformat()
+    except ValueError:
         pass
     for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%d-%b-%y', '%d-%b-%Y'):
         try:
@@ -246,34 +348,173 @@ def _db_groups(cur):
     return by_wo
 
 
+def _excel_fg_lines(source, record, chosen):
+    from routes.so_source_lookup import _product
+
+    parent = record['parent'].strip().casefold()
+    jms_parent = str((chosen or {}).get('parent_code') or '').strip().casefold()
+    if parent and jms_parent and parent != jms_parent:
+        return []
+    fg_code = jms_parent or parent
+    exact = [line for line in source if fg_code and line['item_code'].casefold() == fg_code]
+    if exact:
+        return exact
+
+    description = record['description']
+    product = _product(description, record.get('size_description') or description)
+    if not all(product):
+        return []
+    return [line for line in source
+            if (not fg_code or not line['item_code'])
+            and _product(line['description'], line['size_description'] or line['description']) == product]
+
+
+def _excel_preview(source, lines):
+    if not source:
+        return 'missing_so', None
+    if not lines:
+        return 'review', None
+
+    from routes.dispatch_so_source_fields import preview_detail
+
+    status, detail = preview_detail(lines)
+    if not {'original_amount', 'unclassified_amount'}.intersection(detail['conflicts']):
+        amount = detail.get('original_amount') or detail.get('unclassified_amount')
+        if amount is not None:
+            detail['amount'] = amount
+    return status, detail
+
+
+def _existing_display_preview(status, detail):
+    """Keep the existing-SO summary independent of source quantity conflicts."""
+    if detail is None:
+        return status, None
+    fields = ('customer', 'delivery_date', 'rate')
+    if set(fields).intersection(detail['conflicts']):
+        return 'review', None
+    display = {field: detail[field] for field in fields}
+    return ('matched' if all(display.values()) else 'incomplete'), display
+
+
+def _existing_so_lines(source, groups, record):
+    """Find display details for an existing SO. Never use this for reservations."""
+    from routes.so_source_lookup import _product
+
+    report_parent = record['parent'].strip().casefold()
+    parent_codes = {str(group.get('parent_code') or '').strip().casefold() for group in groups}
+    if len(parent_codes) > 1:
+        if not report_parent or report_parent not in parent_codes:
+            return []
+        parent_codes = {report_parent}
+    parent = next(iter(parent_codes), '')
+    exact = [line for line in source if parent and line['item_code'].casefold() == parent]
+    if exact:
+        return exact
+    if parent and report_parent == parent:
+        matching_product = _excel_fg_lines(source, record, groups[0] if len(groups) == 1 else None)
+        if matching_product:
+            return matching_product
+        report_product = _product(record['description'], record.get('size_description') or record['description'])
+        if len(source) == 1 and all(report_product):
+            line = source[0]
+            sales_product = _product(line['description'], line['size_description'] or line['description'])
+            if all(sales_product) and sales_product != report_product:
+                return []
+    if len(source) == 1 and (not parent or not source[0]['item_code']):
+        return source
+    return []
+
+
 def _matching(rows, excel, by_wo, allocated=None):
+    from routes.dispatch_so_source_fields import operational_rate
+
     allocated = allocated or {}
     excel_by_so = defaultdict(list)
     for entry in excel:
         excel_by_so[entry['so'].strip().casefold()].append(entry)
+    jms_by_so = defaultdict(list)
+    for groups in by_wo.values():
+        for group in groups:
+            if so := str(group.get('so') or '').strip().casefold():
+                jms_by_so[so].append(group)
+    reported_by_wo = defaultdict(set)
+    for record in rows:
+        if record['so']:
+            reported_by_wo[record['wo_key']].add(record['so'].casefold())
     duplicates = Counter((r['wo_key'], r['so'].casefold()) for r in rows)
     preview = []
     staged = {}
     for ix, record in enumerate(rows):
         matches = by_wo.get(record['wo_key'], [])
         status, explanation = 'wo_not_found', 'WO is not in current JMS active Job Cards'
-        chosen = None
-        details = []
+        chosen = matches[0] if len(matches) == 1 else None
+        original_so = str((chosen or {}).get('so') or '').strip()
+        reported_so = record['so']
+        reported_key = reported_so.casefold()
         qty = _numeric(record['so_qty'])
-        if not record['so']:
-            status, explanation = 'missing_so', 'SO number is blank in the WO report'
-        elif len(matches) > 1:
-            # Prefer the truly SO-less FG; never invent a grouping when ambiguous.
-            blank = [x for x in matches if not str(x.get('so') or '').strip()]
+        if len(matches) > 1:
             status, explanation = 'multiple_groups', 'Multiple FG identities under this WO; review manually'
-        elif len(matches) == 1:
-            chosen = matches[0]
-        if chosen is not None:
-            original_so = str(chosen.get('so') or '').strip()
+        elif chosen is not None and not reported_so:
+            status, explanation = 'missing_so', 'SO number is blank in the WO report'
+
+        # Enrichment and reservation use separate identities. For an exact JMS WO
+        # the saved JMS SO wins even when the WO report lists a different SO.
+        existing_groups = [chosen] if original_so else jms_by_so.get(reported_key, []) if not matches else []
+        lookup_so = original_so or reported_so
+        source = excel_by_so.get(lookup_so.casefold(), [])
+        verified_report_pair = bool(
+            chosen and not original_so and reported_so
+            and len(reported_by_wo[record['wo_key']]) == 1
+        )
+        fg_lines = _excel_fg_lines(source, record, chosen) if verified_report_pair else []
+        if existing_groups:
+            excel_status, excel_detail = _excel_preview(
+                source, _existing_so_lines(source, existing_groups, record)
+            )
+            basis = 'jms_wo_so' if original_so else 'jms_so_other_wo'
+        elif verified_report_pair:
+            excel_status, excel_detail = _excel_preview(source, fg_lines)
+            basis = 'verified_wo_report'
+        elif not matches and len(reported_by_wo[record['wo_key']]) == 1 and record['parent'].strip():
+            # An exact item-coded match between the two source files establishes
+            # display evidence even when the WO does not exist in JMS.
+            parent = record['parent'].strip().casefold()
+            report_lines = [line for line in source if line['item_code'].strip().casefold() == parent]
+            if report_lines:
+                excel_status, excel_detail = _excel_preview(source, report_lines)
+                basis = 'source_files_only'
+            else:
+                excel_status, excel_detail = 'missing_so', None
+                basis = None
+        else:
+            excel_status, excel_detail = ('review' if len(matches) > 1 else 'missing_so'), None
+            basis = None
+
+        missing_fields = [field for field in ('so_date', 'amount', 'delivery_date', 'customer', 'rate')
+                          if excel_detail is not None and not excel_detail.get(field)]
+        if excel_status == 'review' and excel_detail is not None:
+            enrichment_status = 'ambiguous'
+        elif excel_detail is not None:
+            enrichment_status = 'missing_fields' if missing_fields or excel_status == 'incomplete' else 'enriched'
+        elif status == 'multiple_groups' or (excel_status == 'review' and source):
+            enrichment_status = 'ambiguous'
+        elif existing_groups:
+            enrichment_status = 'jms_so_not_in_excel'
+        elif verified_report_pair:
+            enrichment_status = 'so_not_in_excel'
+        else:
+            enrichment_status = 'wo_so_unverified'
+
+        details = []
+        if chosen is not None and reported_so:
             if original_so:
-                status = 'already_has_so' if original_so.casefold() == record['so'].casefold() else 'so_conflict'
-                explanation = ('SO already exists in JMS; do not assign twice' if status == 'already_has_so'
-                               else 'JMS SO differs from uploaded WO report')
+                status = 'already_has_so' if original_so.casefold() == reported_key else 'so_conflict'
+                explanation = ('SO already exists in JMS; no reservation will be created'
+                               if status == 'already_has_so'
+                               else 'JMS SO differs from the WO report; showing details for the existing JMS SO only')
+            elif not verified_report_pair:
+                status, explanation = 'so_conflict', 'WO report lists multiple SOs for this blank-SO JMS WO'
+                enrichment_status = 'ambiguous'
             elif record['so'].casefold() in allocated.get(int(chosen['item_id']), set()):
                 status, explanation = 'already_allocated', 'This SO already has a reservation on this WO'
             elif not qty:
@@ -281,12 +522,14 @@ def _matching(rows, excel, by_wo, allocated=None):
             elif duplicates[(record['wo_key'], record['so'].casefold())] > 1:
                 status, explanation = 'duplicate_csv', 'Same WO/SO appears more than once in report'
             else:
-                source = excel_by_so.get(record['so'].casefold(), [])
                 unique = {}
-                for entry in source:
+                for entry in fg_lines:
                     key = (entry['customer'].strip(), entry['delivery_date'], entry['rate'],
-                           entry['description'].strip(), entry['due_qty'])
-                    if all(key[:3]):
+                           entry['description'], entry['size_description'], entry['due_qty'],
+                           entry.get('so_qty'), entry.get('so_date'), entry.get('amount'))
+                    date_conflict = bool(record.get('so_date') and entry.get('so_date')
+                                         and record['so_date'] != entry['so_date'])
+                    if all(key[:3]) and operational_rate(entry['rate']) is not None and not date_conflict:
                         unique[key] = entry
                 details = list(unique.values())
                 if len(details) > 50:
@@ -298,15 +541,43 @@ def _matching(rows, excel, by_wo, allocated=None):
                     status, explanation = 'ready', 'Ready for capacity check and confirmation'
                 else:
                     status, explanation = 'choose_so_line', 'Select the correct Excel delivery line before confirmation'
+        if basis == 'jms_so_other_wo':
+            explanation = 'WO not found in JMS; SO lookup uses the existing JMS SO on another WO for display only'
+
+        if basis == 'source_files_only':
+            explanation = 'WO not found in JMS; the two uploaded reports match on SO and item for display only'
+
+        source_status, source_detail = excel_status, excel_detail
+        if existing_groups:
+            excel_status, excel_detail = _existing_display_preview(source_status,source_detail)
+        excel_date = (source_detail or {}).get('so_date')
+        wo_date = record.get('so_date')
         token = str(ix)
         record_out = {
             'id': token, 'wo': record['wo'], 'so': record['so'], 'so_qty': record['so_qty'],
             'parent': record['parent'], 'fg_item_id': int(chosen['item_id']) if chosen else None,
             'db_so': str(chosen.get('so') or '') if chosen else '',
+            'jms_customer': str(chosen.get('customer_name') or '').strip() if chosen else '',
+            'excel_status': excel_status,
+            'excel_detail': excel_detail,
+            'excel_source_status': source_status,
+            'excel_source_detail': source_detail,
+            'excel_so': lookup_so if basis else None,
+            'excel_match_basis': basis,
+            'enrichment_status': enrichment_status,
+            'missing_excel_fields': missing_fields,
+            'so_date': excel_date or None,
+            'wo_report_so_date': wo_date or None,
+            'so_date_conflict': bool(excel_date and wo_date and original_so.casefold() in ('', reported_key)
+                                     and excel_date != wo_date),
             'status': status, 'message': explanation,
             'options': [
                 {'id': j, 'customer': line['customer'], 'delivery_date': line['delivery_date'],
-                 'rate': line['rate'], 'due_qty': line['due_qty'], 'description': line['description'][:160]}
+                 'rate': line['rate'], 'due_qty': line['due_qty'], 'description': line['description'][:160],
+                 'source_row': line.get('source_row'), 'source_sheet': line.get('source_sheet'), 'so_date': line.get('so_date') or None,
+                 'so_qty': line.get('so_qty') or None, 'amount': line.get('amount') or None,
+                 'original_amount': line.get('original_amount'), 'original_amount_scope': line.get('original_amount_scope'),
+                 'unclassified_amount': line.get('unclassified_amount'), 'pending_line_value': line.get('pending_line_value')}
                 for j, line in enumerate(details[:50])
             ],
         }
@@ -318,16 +589,67 @@ def _matching(rows, excel, by_wo, allocated=None):
     return preview, staged
 
 
+
+# NMTG_SO_CSV_PREVIEW_V1
+def _sales_csv_rows(raw):
+    from routes.so_source_lookup import _read_sales_csv
+
+    return _read_sales_csv(raw, source_records=True)
+
+
+def _enrichment_counts(results, source):
+    fields = ('so_date', 'amount', 'delivery_date')
+    statuses = Counter(row['enrichment_status'] for row in results)
+    matched = statuses['enriched'] + statuses['missing_fields']
+    ambiguous = statuses['ambiguous']
+    return {
+        'matched': matched,
+        'unmatched': len(results) - matched - ambiguous,
+        'ambiguous': ambiguous,
+        'enriched': statuses['enriched'],
+        'missing_fields': statuses['missing_fields'],
+        'wo_so_mismatches': sum(row['status'] == 'so_conflict'
+                               or row['excel_match_basis'] == 'jms_so_other_wo' for row in results),
+        'jms_so_not_in_excel': statuses['jms_so_not_in_excel'],
+        'source_fields_present': {field: sum(bool(line.get(field)) for line in source) for field in fields},
+    }
+
+
+# NMTG_SO_IMPORT_SALES_KPI_V2
+def _sales_preview_permission():
+    if not session.get('user_id'):
+        return jsonify(success=False, error='Login required'), 401
+    if str(session.get('role') or '').strip().lower() not in ('admin', 'sales'):
+        return jsonify(success=False, error='Admin or Sales role required'), 403
+    return None
+
+
 @bp.post('/api/dispatch-planning/so-import/preview')
 def preview():
-    rejection = _reject_if_unauthorized()
+    rejection = _sales_preview_permission()
     if rejection:
         return rejection
     try:
         csv_raw = _read_file(request.files.get('wo_file'), '.csv')
-        excel_raw = _read_file(request.files.get('sales_file'), '.xlsx')
+
+        sales_part = request.files.get('sales_file')
+        if not sales_part or not sales_part.filename:
+            raise ValueError('Select the Sales Order file')
+
+        sales_extension = Path(sales_part.filename).suffix.lower()
+
+        if sales_extension not in ('.csv', '.xlsx'):
+            raise ValueError('Sales Order file must be CSV or XLSX')
+
+        sales_raw = _read_file(sales_part, sales_extension)
+
         rows = _wo_report_records(csv_raw)
-        excel = _xlsx_rows(excel_raw)
+
+        excel = (
+            _sales_csv_rows(sales_raw)
+            if sales_extension == '.csv'
+            else _xlsx_rows(sales_raw)
+        )
         conn = get_connection()
         try:
             cur = conn.cursor(dictionary=True)
@@ -343,6 +665,13 @@ def preview():
         finally:
             conn.close()
         results, staged = _matching(rows, excel, by_wo, allocated)
+        for result in results:
+            if result['excel_source_detail'] is not None:
+                result['excel_source_detail']['source_filename'] = sales_part.filename
+        for entry in staged.values():
+            for option in entry['options']:
+                option['source_filename'] = sales_part.filename
+        enrichment = _enrichment_counts(results, excel)
         count = dict(Counter(row['status'] for row in results))
         token = secrets.token_urlsafe(24)
         preview_only = any(
@@ -354,9 +683,10 @@ def preview():
                  'preview_only': preview_only}
         path = _stage_path(token)
         path.write_text(json.dumps(stage, ensure_ascii=False), encoding='utf-8')
-        return jsonify(success=True, token=token, counts=count,
+        return jsonify(success=True, token=token, counts=count, enrichment=enrichment,
                        total_csv=len(rows), total_excel=len(excel), rows=results,
-                       pilot_limit=MAX_CONFIRM, preview_only=preview_only)
+                       pilot_limit=MAX_CONFIRM, preview_only=preview_only,
+                       can_confirm=_authorized()[0] and not preview_only)
     except ValueError as exc:
         return jsonify(success=False, error=str(exc)), 400
     except Exception:
@@ -366,16 +696,16 @@ def preview():
 
 @bp.post('/api/dispatch-planning/so-import/confirm')
 def confirm():
-    # NMTG_SO_IMPORT_NO_REVIEW_V2: bulk review/confirm workflow retired.
-    return jsonify(success=False, error='Bulk SO allocation has been retired; import the Excel as SO lookup data and use + Assign SO'), 410
     rejection = _reject_if_unauthorized()
     if rejection:
         return rejection
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(success=False, error='Invalid confirmation payload'), 400
     token = str(payload.get('token') or '')
     selections = payload.get('selected')
     if not isinstance(selections, list) or not 1 <= len(selections) <= MAX_CONFIRM:
-        return jsonify(success=False, error='Select 1-%s WOs per pilot batch' % MAX_CONFIRM), 400
+        return jsonify(success=False, error='Select 1-%s WOs per batch' % MAX_CONFIRM), 400
     try:
         path = _stage_path(token)
         if not path.exists():
@@ -383,9 +713,13 @@ def confirm():
         stage = json.loads(path.read_text(encoding='utf-8'))
         if stage.get('user_id') != str(session.get('user_id')) or time.time() - stage.get('created', 0) > PREVIEW_TTL:
             raise ValueError('Preview expired or belongs to another user')
+        if stage.get('preview_only'):
+            raise ValueError('Sample data is preview only.')
         selected = []
         used = set()
         for selection in selections:
+            if not isinstance(selection, dict):
+                raise ValueError('Invalid preview selection')
             key = str(selection.get('id'))
             entry = stage['rows'].get(key)
             if not entry or key in used:
@@ -407,7 +741,15 @@ def confirm():
             raise ValueError('Multiple entries target one FG in the same batch; import separately')
         conn = get_connection()
         cur = conn.cursor(dictionary=True)
+        source_lock = False
         try:
+            from routes import dispatch_assigned_so
+            cur.execute('SELECT GET_LOCK(%s,8) AS acquired',(dispatch_assigned_so.UPLOAD_LOCK,))
+            if not (cur.fetchone() or {}).get('acquired'):
+                raise ValueError('SO planning is busy. Retry import.')
+            source_lock = True
+            for entry,_ in selected:
+                dispatch_assigned_so.require_unlinked_target(cur,entry['so'])
             from routes.dispatch_fg_traceability import _fg_identity, _write_event
             from routes.dispatch_planning import _advance_whole_fg_qty
             actor = str(session.get('full_name') or session.get('username')
@@ -442,19 +784,30 @@ def confirm():
                 capacity = _advance_whole_fg_qty(cur, group)
                 if entry['qty'] > capacity - reserved:
                     raise ValueError('Insufficient WO quantity for ' + str(group['work_order_no']))
-                rate = Decimal(str(detail['rate']))
-                if not rate.is_finite() or not Decimal(0) <= rate <= Decimal('99999999999999.9999'):
-                    raise ValueError('Rate outside supported range')
+                from routes.dispatch_so_source_fields import operational_rate
+                rate = operational_rate(detail['rate'])
+                if rate is None:
+                    raise ValueError('Source rate cannot be represented at transaction precision; preview again')
                 dd = date.fromisoformat(detail['delivery_date'])
                 cur.execute("""INSERT INTO dispatch_wo_so_allocations
                               (fg_item_id, so_no, customer_name, qty, delivery_date, unit_rate, assigned_by)
                               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
                             (fg_id, entry['so'], detail['customer'], entry['qty'], dd, rate, actor))
+                source_details = ', '.join(
+                    '%s: %s' % (label, detail[key])
+                    for key, label in (('source_filename', 'Sales file'), ('source_sheet', 'Worksheet'),
+                                       ('source_row', 'Excel row'), ('so_date', 'Excel SO Date'),
+                                       ('so_qty', 'Excel SO Quantity'), ('amount', 'Excel SO Amount'),
+                                       ('original_amount_scope', 'Amount scope'), ('pending_line_value', 'Pending line value'))
+                    if detail.get(key)
+                )
                 _write_event(cur, fg_id, group, 'WO/SO Import Allocated', 'PPC',
                              'Advance WO', 'SO %s / %s Nos. / DD %s / Rate %s' % (
-                                 entry['so'], entry['qty'], dd, rate), actor)
+                                 entry['so'], entry['qty'], dd, rate), actor, remark=source_details[:1000])
                 done.append({'wo': group['work_order_no'], 'so': entry['so'],
-                             'qty': entry['qty'], 'customer': detail['customer']})
+                             'qty': entry['qty'], 'customer': detail['customer'],
+                             'delivery_date': dd.isoformat(), 'rate': format(rate, 'f'),
+                             'so_date': detail.get('so_date'), 'amount': detail.get('amount')})
             conn.commit()
             try:
                 path.unlink(missing_ok=True)
@@ -465,6 +818,9 @@ def confirm():
             conn.rollback()
             raise
         finally:
+            if source_lock:
+                cur.execute('SELECT RELEASE_LOCK(%s)',(dispatch_assigned_so.UPLOAD_LOCK,))
+                cur.fetchone()
             cur.close()
             conn.close()
     except (ValueError, InvalidOperation) as exc:
@@ -472,3 +828,30 @@ def confirm():
     except Exception:
         current_app.logger.exception('WO/SO two-file import confirmation failed')
         return jsonify(success=False, error='Could not save import. No entries were committed'), 500
+
+# NMTG_DISPATCH_ONLY_RECENT_V1 - verify saved reservations without DEV Advance Plan UI.
+@bp.get('/api/dispatch-planning/so-import/recent')
+def recent_allocations():
+    rejection = _reject_if_unauthorized()
+    if rejection:
+        return rejection
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("""
+            SELECT a.id, jc.work_order_no, a.so_no, a.customer_name,
+                   a.qty, a.delivery_date, a.unit_rate,
+                   a.assigned_by, a.assigned_at
+            FROM dispatch_wo_so_allocations a
+            JOIN job_card_items ji ON ji.id = a.fg_item_id
+            JOIN job_cards jc ON jc.job_card_no = ji.job_card_no
+            ORDER BY a.id DESC LIMIT 50
+        """)
+        rows = cur.fetchall() or []
+        for row in rows:
+            for key in ('delivery_date', 'unit_rate', 'assigned_at'):
+                row[key] = str(row[key]) if row.get(key) is not None else ''
+        return jsonify(success=True, data=rows)
+    finally:
+        cur.close()
+        conn.close()

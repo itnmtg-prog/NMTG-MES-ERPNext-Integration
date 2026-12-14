@@ -8,6 +8,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+{% if records_standard_preview | default(false) %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/erp-grid.css') }}">
+{% endif %}
 <link rel="stylesheet" href="{{ vue_css }}">
 
 <style>
@@ -43,11 +46,14 @@
 {% endblock %}
 
 {% block content %}
-<div id="app"></div>
+<div id="app" data-source-pilot-enabled="{{ 1 if source_pilot_enabled else 0 }}" data-sales-wo-upload="{% if (session.get('role') or '')|lower|trim == 'sales' %}1{% else %}0{% endif %}"></div>
 {% endblock %}
 
 {% block extra_scripts %}
 {{ super() }}
+{% if traceability_snapshot | default(false) %}
+<script src="{{ url_for('dispatch_planning.traceability_assets', filename='read-apis.js') }}"></script>
+{% endif %}
 <script type="module" src="{{ vue_js }}"></script>
 {% if (session.get('role') or '')|lower|trim != 'admin' %}
 <!-- DISPATCH_SO_RATE_ADMIN_ONLY_V1 -->
