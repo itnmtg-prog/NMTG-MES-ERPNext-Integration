@@ -9622,7 +9622,13 @@ def machine_oee_start_run_v1():
         ).strip()
 
 
-        if active_database != "jms_demo2":
+        # NMTG_OEE_DB_GUARD_CONFIGURED_V1
+        # Compare against the configured database name instead of a
+        # hardcoded one, so the guard works on DEV, SERVER and cloud.
+        from db import DB_CONFIG
+        expected_database = str(DB_CONFIG.get("database") or "").strip()
+
+        if expected_database and active_database != expected_database:
 
             conn.rollback()
 
@@ -9630,7 +9636,7 @@ def machine_oee_start_run_v1():
                 "success": False,
                 "error": (
                     "OEE database mismatch. "
-                    f"Expected jms_demo2, connected to "
+                    f"Expected {expected_database}, connected to "
                     f"{active_database or 'NONE'}."
                 )
             }), 500
