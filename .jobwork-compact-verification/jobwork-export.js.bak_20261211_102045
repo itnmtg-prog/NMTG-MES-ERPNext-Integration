@@ -1,0 +1,138 @@
+﻿const escape = value => String(value ?? '').replace(/[&<>"']/g, char => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]
+));
+
+function sheet(data, rows = data.rows, showTotals = true) {
+  const cell = (tag, value) => '<' + tag + '>' + escape(value) + '</' + tag + '>';
+  const item = (label, value) => '<div class="summary-item"><div class="summary-label">'
+    + escape(label) + '</div><div class="summary-value">' + escape(value) + '</div></div>';
+  const widths = data.columnWidths.reduce((sum, width) => sum + width, 0);
+  const columns = data.columnWidths.map(width => '<col style="width:' + (100 * width / widths) + '%">').join('');
+  const metadata = [...data.metadata, ['Date', data.date]];
+  const totals = showTotals ? item('Total quantity', data.totalQty)
+    + (data.weightSummary?.value ? item(data.weightSummary.label, data.weightSummary.value + ' kg') : '') : '';
+  return '<article class="print-sheet">'
+    + '<header class="document-header"><div class="brand-section"><img class="nmtg-logo" alt="NMTG" src="'
+    + escape(data.logo) + '"><div class="company-copy"><div><div class="company-name">'
+    + escape(data.company.displayName) + '</div><div class="company-location">'
+    + escape(data.company.registeredAddress) + '</div><div class="company-location">GSTIN '
+    + escape(data.company.gstin) + '</div></div></div></div><div class="document-title"><h1>'
+    + escape(data.title) + '</h1></div></header>'
+    + '<div class="batch-summary">' + metadata.map(([label,value]) => item(label,value)).join('') + totals + '</div>'
+    + '<section class="table-section"><table class="cutting-plan-table"><colgroup>' + columns
+    + '</colgroup><thead><tr>' + data.headers.map(value => cell('th',value)).join('') + '</tr></thead><tbody>'
+    + rows.map(row => '<tr>' + row.map(value => cell('td',value)).join('') + '</tr>').join('')
+    + '</tbody></table></section>'
+    + (showTotals && data.remark ? '<p class="print-note"><strong>Remark</strong> ' + escape(data.remark) + '</p>' : '')
+    + (showTotals ? '<section class="signature-section">'
+      + ['Prepared by','Checked by','Authorized signatory'].map(label =>
+        '<div class="signature-box"><div class="signature-space"></div><div class="signature-line"></div><strong>'
+        + label + '</strong></div>').join('') + '</section>' : '')
+    + '</article>';
+}
+
+function documentHtml(data, controls) {
+  return '<!doctype html><html lang="en"><meta charset="utf-8"><title>'
+    + escape(data.filename.slice(0, -4)) + '</title><style>' + data.printStyles
+    + '.summary-value,.print-note{white-space:pre-wrap;overflow-wrap:anywhere}'
+    + '.cutting-plan-table{table-layout:fixed}.cutting-plan-table td{overflow-wrap:anywhere}'
+    + '.cutting-plan-table tr{break-inside:avoid}.cutting-plan-table thead{display:table-header-group}'
+    + '</style><body>' + (controls ? '<div class="screen-actions no-print">'
+      + '<button id="jobwork-print" type="button" class="screen-btn primary">Print Challan</button></div>' : '')
+    + '<main id="jobwork-document">' + (controls ? sheet(data) : '') + '</main></body></html>';
+}
+
+async function waitForArtwork(doc) {
+  await Promise.all([...doc.images].map(img => img.decode().catch(() => {})));
+  await doc.fonts?.ready;
+}
+
+export function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+export async function printChallan(data) {
+  const popup = window.open('', '_blank');
+  if (!popup) throw new Error('Allow pop-ups for JMS to open the challan print view.');
+  popup.opener = null;
+  const doc = popup.document;
+  doc.open();
+  doc.write(documentHtml(data, true));
+  doc.close();
+  const print = () => { popup.focus(); popup.print(); };
+  doc.getElementById('jobwork-print').addEventListener('click', print);
+  await waitForArtwork(doc);
+  if (!popup.closed) print();
+}
+
+function loadScript(doc, filename) {
+  return new Promise((resolve, reject) => {
+    const script = doc.createElement('script');
+    script.src = new URL(filename, import.meta.url).href;
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('Could not load a Job Work PDF dependency.'));
+    doc.head.append(script);
+  });
+}
+
+export async function exportChallanPdf(data) {
+  const frame = document.createElement('iframe');
+  frame.title = 'Job Work PDF rendering';
+  Object.assign(frame.style, { position: 'fixed', left: '-14000px', top: '0', width: '1280px', height: '900px', border: '0' });
+  try {
+    await new Promise(resolve => {
+      frame.onload = resolve;
+      frame.srcdoc = documentHtml(data, false);
+      document.body.append(frame);
+    });
+    const doc = frame.contentDocument;
+    await Promise.all([loadScript(doc, './assets/jobwork-html2canvas.min.js'), loadScript(doc, './assets/jobwork-jspdf.umd.min.js')]);
+    const { html2canvas, jspdf } = frame.contentWindow;
+    const pdf = new jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+    const documentRoot = doc.getElementById('jobwork-document');
+    let index = 0;
+    let page = 0;
+    do {
+      documentRoot.innerHTML = sheet(data, [], false);
+      const article = documentRoot.firstElementChild;
+      article.style.minHeight = '0';
+      const rows = article.querySelector('tbody');
+      const limit = article.offsetWidth * 196 / 277;
+      // Fit whole rows, repeating the document and table headers on each page.
+      while (index < data.rows.length) {
+        const row = rows.insertRow();
+        for (const value of data.rows[index]) row.insertCell().textContent = value ?? '';
+        if (article.offsetHeight > limit && rows.rows.length > 1) {
+          row.remove();
+          break;
+        }
+        index++;
+      }
+      if (index === data.rows.length) {
+        const last = doc.createElement('template');
+        last.innerHTML = sheet(data, [], true);
+        const ending = last.content.firstElementChild;
+        article.querySelector('.batch-summary').replaceWith(ending.querySelector('.batch-summary'));
+        for (const element of ending.querySelectorAll('.print-note,.signature-section')) article.append(element);
+      }
+      await waitForArtwork(doc);
+      const image = await html2canvas(article, { scale: 1.6, backgroundColor: '#ffffff', logging: false });
+      let width = 277;
+      const height = Math.min(196, width * image.height / image.width);
+      width = Math.min(width, height * image.width / image.height);
+      if (page++) pdf.addPage();
+      pdf.addImage(image.toDataURL('image/jpeg', .95), 'JPEG', 10, 7, width, height);
+    } while (index < data.rows.length);
+    pdf.setProperties({ title: data.filename.slice(0, -4) });
+    downloadBlob(pdf.output('blob'), data.filename);
+  } finally {
+    frame.remove();
+  }
+}

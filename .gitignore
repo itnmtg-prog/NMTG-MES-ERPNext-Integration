@@ -35,3 +35,10 @@ static/img/nmtg_logo_color_back.jpg
 # OS
 .DS_Store
 Thumbs.db
+
+# added for itnmtg sync
+jms_full.log
+*.log
+export_env/
+*.sql
+node_modules/

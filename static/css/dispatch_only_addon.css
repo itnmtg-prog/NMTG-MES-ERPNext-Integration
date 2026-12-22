@@ -1,0 +1,38 @@
+/* NMTG_DISPATCH_ONLY_ADDON_V1: scoped styles; existing Vue CSS untouched. */
+#nmtg-do-toolbar {display:flex;justify-content:flex-end;align-items:center;padding:8px 0 10px;position:relative;z-index:2}
+#nmtg-do-toolbar button,.nmtg-do-overlay button,.nmtg-do-jc-form button{border:1px solid #2563eb;background:#2563eb;color:white;border-radius:8px;font:600 13px/1.3 inherit;cursor:pointer;padding:9px 14px}
+#nmtg-do-toolbar button{font-family:inherit;font-size:13px;font-weight:700}
+.nmtg-do-overlay[hidden] {display:none!important}
+.nmtg-do-overlay {position:fixed;inset:0;z-index:100500;background:rgba(13,23,42,.58);display:flex;align-items:center;justify-content:center;padding:16px}
+.nmtg-do-modal {background:#fff;color:#243448;font:13px/1.55 system-ui,Arial,sans-serif;max-height:94vh;overflow:auto;width:min(1050px,96vw);box-shadow:0 24px 80px #0b1b3650;border-radius:16px}
+.nmtg-do-modal-head {display:flex;justify-content:space-between;gap:20px;border-bottom:1px solid #e2e8f0;padding:20px 24px}
+.nmtg-do-modal-head small {color:#64748b;letter-spacing:.1em;font-size:10px;font-weight:700}
+.nmtg-do-modal-head h2 {margin:3px 0;font-size:23px;font-weight:750}
+.nmtg-do-modal-head p {margin:4px 0 0;color:#64748b}
+.nmtg-do-overlay button:disabled,.nmtg-do-jc-form button:disabled {opacity:.5;cursor:not-allowed}
+.nmtg-do-modal-head .nmtg-do-close {background:#e2e8f0;color:#334155;border-color:#e2e8f0;font-size:24px;padding:0;width:36px;height:36px;flex-shrink:0}
+.nmtg-do-files {display:flex;flex-wrap:wrap;gap:16px;padding:18px 24px 6px}
+.nmtg-do-files label {display:flex;flex:1 1 320px;flex-direction:column;gap:9px;font-weight:700;border:1px solid #dbe4ef;padding:14px;border-radius:10px}
+.nmtg-do-files input {width:100%;max-width:100%;font-weight:400}
+.nmtg-do-actions {padding:12px 24px;display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.nmtg-do-actions #nmtg-do-saved {background:#fff;color:#2563eb}
+.nmtg-do-checkbox {margin-left:auto;white-space:nowrap}
+.nmtg-do-feedback {padding:8px 13px;margin:4px 24px 12px;background:#eff6ff;color:#1d4ed8;border-radius:8px;min-height:24px}
+.nmtg-do-feedback.is-error,.nmtg-do-jc-status.is-error {background:#fff0f0;color:#b42318}
+.nmtg-do-table-scroll {overflow:auto;max-height:48vh;margin:0 24px 15px;border:1px solid #dbe4ef;border-radius:9px}
+.nmtg-do-table {width:100%;border-collapse:collapse;font-size:12px;min-width:820px}
+.nmtg-do-table th,.nmtg-do-table td {border-bottom:1px solid #e9eef5;padding:9px;text-align:left;vertical-align:top}
+.nmtg-do-table th{background:#f7fafc;position:sticky;top:0;z-index:1}
+.nmtg-do-table tr:nth-child(even) {background:#fbfcfe}
+.nmtg-do-table select {min-width:150px;max-width:330px;padding:6px}
+.nmtg-do-note{padding:0 24px;color:#64748b;font-size:12px}
+.nmtg-do-footer {display:flex;align-items:center;justify-content:space-between;gap:15px;padding:12px 24px 18px;border-top:1px solid #e2e8f0}
+.nmtg-do-jc-form {display:flex;flex-direction:column;gap:7px;margin:10px 18px;padding:13px;background:#f8fafc;border:1px solid #bfdbfe;border-radius:10px;font-family:inherit}
+.nmtg-do-jc-form>label {font-size:13px;font-weight:750;color:#1e40af}
+.nmtg-do-jc-row {display:flex;gap:8px}
+.nmtg-do-jc-form input {min-width:0;flex:1;padding:9px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13px}
+.nmtg-do-jc-form select {padding:8px;width:100%;max-width:100%;border:1px solid #cbd5e1;border-radius:7px}
+.nmtg-do-jc-form select[hidden]{display:none}
+.nmtg-do-jc-form button {font-family:inherit;white-space:nowrap}
+.nmtg-do-jc-status {color:#475569;font-size:12px;line-height:1.4}
+@media(max-width:700px){.nmtg-do-jc-row{flex-direction:column}.nmtg-do-actions{align-items:stretch}.nmtg-do-checkbox{margin-left:0}}

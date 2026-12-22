@@ -1,0 +1,7110 @@
+{% extends "base.html" %}
+
+{% block title %}Raw Material Shortage{% endblock %}
+
+{% block content %}
+
+<style>
+    .raw-shortage-page {
+        padding: 22px;
+    }
+
+    .raw-shortage-header {
+        margin-bottom: 18px;
+    }
+
+    .raw-shortage-header-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+    }
+
+    .raw-shortage-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .raw-stock-upload-form {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+    }
+
+    .raw-stock-file {
+        max-width: 255px;
+        font-size: 13px;
+    }
+
+    .raw-stock-upload-btn {
+        border: 0;
+        border-radius: 6px;
+        padding: 9px 16px;
+        background: #198754;
+        color: #ffffff;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+    }
+
+    .raw-stock-upload-btn:hover {
+        opacity: 0.92;
+    }
+
+    .raw-stock-info {
+        margin-top: 10px;
+        padding: 9px 12px;
+        border-radius: 6px;
+        background: #eef4fa;
+        color: #334155;
+        font-size: 13px;
+    }
+
+    .raw-stock-message-success {
+        background: #e8f5e9;
+        color: #1b5e20;
+    }
+
+    .raw-stock-message-error {
+        background: #fdecec;
+        color: #8b1e1e;
+    }
+
+    .raw-shortage-excel-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 9px 16px;
+        border-radius: 6px;
+        background: #173f6b;
+        color: #ffffff;
+        text-decoration: none;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .raw-shortage-excel-btn:hover {
+        color: #ffffff;
+        text-decoration: none;
+        opacity: 0.92;
+    }
+
+    .raw-shortage-title {
+        font-size: 26px;
+        font-weight: 700;
+        margin: 0;
+    }
+
+    .raw-shortage-subtitle {
+        margin-top: 5px;
+        color: #6c757d;
+        font-size: 14px;
+    }
+
+    .raw-shortage-card {
+        background: #ffffff;
+        border: 1px solid #dee2e6;
+        border-radius: 8px;
+        overflow: hidden;
+    }
+
+    .raw-shortage-table-wrap {
+        overflow-x: auto;
+    }
+
+    .raw-shortage-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 0;
+    }
+
+    .raw-shortage-table th,
+    .raw-shortage-table td {
+        border: 1px solid #b8b8b8;
+        padding: 5px 12px;
+        vertical-align: middle;
+        font-size: 12px;
+    }
+
+    .raw-shortage-table th {
+        background: #f2f2f2;
+        font-weight: 700;
+        text-align: center;
+        white-space: nowrap;
+    }
+
+    .raw-shortage-table td:first-child {
+        font-weight: 500;
+    }
+
+    .raw-shortage-uom,
+    .raw-shortage-qty,
+    .raw-shortage-days {
+        text-align: center;
+        white-space: nowrap;
+    }
+
+    .raw-shortage-qty {
+        font-weight: 700;
+    }
+
+    .raw-shortage-empty {
+        padding: 35px;
+        text-align: center;
+        color: #6c757d;
+    }
+
+    /* CUTTING_PENDING_UI_LOCAL_MERGE_V1 */
+
+    .material-planning-tabs {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 18px;
+        border-bottom: 1px solid #d9d9d9;
+    }
+
+    .material-planning-tab {
+        border: 0;
+        background: transparent;
+        padding: 11px 18px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        color: #555555;
+        border-bottom: 3px solid transparent;
+    }
+
+    .material-planning-tab:hover {
+        color: #173f6b;
+    }
+
+    .material-planning-tab.active {
+        color: #173f6b;
+        border-bottom-color: #173f6b;
+    }
+
+    .material-planning-panel {
+        display: none;
+    }
+
+    .material-planning-panel.active {
+        display: block;
+    }
+
+    .cutting-pending-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        margin-bottom: 14px;
+    }
+
+    .cutting-pending-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+    }
+
+    .cutting-pending-search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 14px;
+    }
+
+    .cutting-pending-search input {
+        width: 320px;
+        max-width: 100%;
+        padding: 9px 12px;
+        border: 1px solid #ced4da;
+        border-radius: 6px;
+        font-size: 14px;
+    }
+
+    .cutting-pending-clear {
+        padding: 9px 14px;
+        border: 1px solid #ced4da;
+        border-radius: 6px;
+        background: #ffffff;
+        cursor: pointer;
+        font-weight: 600;
+    }
+
+    .cutting-pending-no-result {
+        display: none;
+        padding: 25px;
+        text-align: center;
+        color: #6c757d;
+    }
+
+    /* ==========================================================
+   RM_PLANNING_FINAL_UI_V1
+   ========================================================== */
+
+    .raw-shortage-table-wrap {
+        max-height: calc(100vh - 365px);
+        overflow: auto;
+        position: relative;
+    }
+
+    .raw-shortage-table {
+        min-width: 1180px;
+    }
+
+    .raw-shortage-table thead th {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background: #f2f2f2;
+        white-space: normal;
+        line-height: 1.2;
+        box-shadow: 0 1px 0 #b8b8b8;
+    }
+
+    .raw-shortage-table th small {
+        display: block;
+        margin-top: 3px;
+        font-size: 10px;
+        font-weight: 600;
+        color: #64748b;
+    }
+
+    .raw-shortage-table tbody tr:hover {
+        background: #f8fafc;
+    }
+
+    .raw-shortage-table td:first-child {
+        font-weight: 400;
+    }
+
+    .raw-shortage-table .col-material {
+        font-weight: 500;
+        white-space: normal;
+    }
+
+    .col-sr {
+        width: 46px;
+        min-width: 46px;
+        text-align: center;
+    }
+
+    .col-material {
+        width: 285px;
+        min-width: 285px;
+    }
+
+    .col-days {
+        width: 82px;
+        min-width: 82px;
+    }
+
+    .col-uom {
+        width: 70px;
+        min-width: 70px;
+    }
+
+    .col-required {
+        width: 125px;
+        min-width: 125px;
+    }
+
+    .col-stock {
+        width: 130px;
+        min-width: 130px;
+    }
+
+    .col-shortage {
+        width: 135px;
+        min-width: 135px;
+    }
+
+    .col-items {
+        width: 70px;
+        min-width: 70px;
+    }
+
+    .col-qty {
+        width: 80px;
+        min-width: 80px;
+    }
+
+    .col-remark {
+        width: 270px;
+        min-width: 270px;
+    }
+
+    .raw-material-tools {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+    }
+
+    .raw-material-search-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .raw-material-search-input {
+        width: 330px;
+        max-width: 60vw;
+        padding: 8px 11px;
+        border: 1px solid #ced4da;
+        border-radius: 6px;
+        font-size: 13px;
+    }
+
+    .raw-material-search-input:focus {
+        outline: none;
+        border-color: #173f6b;
+    }
+
+    .raw-material-clear-btn {
+        padding: 8px 13px;
+        border: 1px solid #ced4da;
+        border-radius: 6px;
+        background: #ffffff;
+        cursor: pointer;
+        font-weight: 600;
+    }
+
+    .raw-material-filter-group {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 13px;
+    }
+
+    .raw-material-shortage-only {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        font-weight: 600;
+    }
+
+    .raw-material-count {
+        color: #64748b;
+        font-weight: 600;
+    }
+
+    .raw-material-no-result {
+        display: none;
+        padding: 24px;
+        text-align: center;
+        color: #6c757d;
+    }
+
+    .erp-stock-edit {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+    }
+
+    .erp-stock-input {
+        width: 105px;
+        padding: 6px 7px;
+        border: 1px solid #cbd5e1;
+        border-radius: 5px;
+        text-align: right;
+        font-size: 12px;
+        font-weight: 700;
+    }
+
+    .erp-stock-input:focus {
+        outline: none;
+        border-color: #173f6b;
+    }
+
+    .stock-match-note {
+        font-size: 9px;
+        color: #b45309;
+        white-space: normal;
+        text-align: center;
+    }
+
+    .planning-remark-editor {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .planning-remark-input {
+        width: 195px;
+        padding: 6px 7px;
+        border: 1px solid #cbd5e1;
+        border-radius: 5px;
+        font-size: 12px;
+    }
+
+    .planning-remark-input:focus {
+        outline: none;
+        border-color: #173f6b;
+    }
+
+    .planning-save-btn {
+        border: 0;
+        border-radius: 5px;
+        padding: 6px 9px;
+        background: #173f6b;
+        color: #ffffff;
+        cursor: pointer;
+        font-size: 11px;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+
+    .planning-save-btn:hover {
+        opacity: 0.9;
+    }
+
+    .planning-save-btn:disabled,
+    .erp-stock-input:disabled,
+    .planning-remark-input:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
+    .purchase-shortage-cell.has-shortage {
+        background: #fff3cd;
+        color: #8a5200;
+    }
+
+    .purchase-shortage-cell.no-shortage {
+        color: #198754;
+    }
+
+    /* ==========================================================
+   RM_PLANNING_UI_REPAIR_V2
+   ========================================================== */
+
+    #rawMaterialTable {
+        width: 100%;
+        min-width: 1180px;
+        table-layout: fixed;
+    }
+
+    .raw-shortage-table th,
+    .raw-shortage-table td {
+        padding: 5px 7px;
+    }
+
+    .raw-shortage-table-wrap {
+        max-height: calc(100vh - 395px);
+        overflow: auto;
+        position: relative;
+    }
+
+    #rawMaterialTable thead th,
+    #cuttingPendingTable thead th {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: #f2f2f2;
+        white-space: normal;
+        line-height: 1.15;
+        box-shadow: 0 1px 0 #b8b8b8;
+    }
+
+    #rawMaterialTable th small {
+        display: block;
+        margin-top: 2px;
+        font-size: 9px;
+        color: #64748b;
+    }
+
+    #rawMaterialTable .col-sr {
+        width: 42px;
+        min-width: 42px;
+        text-align: center;
+    }
+
+    #rawMaterialTable .col-material {
+        width: 265px;
+    }
+
+    #rawMaterialTable .col-days {
+        width: 72px;
+    }
+
+    #rawMaterialTable .col-uom {
+        width: 58px;
+    }
+
+    #rawMaterialTable .col-required {
+        width: 120px;
+    }
+
+    #rawMaterialTable .col-stock {
+        width: 135px;
+    }
+
+    #rawMaterialTable .col-shortage {
+        width: 125px;
+        min-width: 125px;
+        max-width: 125px;
+        white-space: normal;
+    }
+
+    #rawMaterialTable .col-items {
+        width: 60px;
+    }
+
+    #rawMaterialTable .col-qty {
+        width: 70px;
+    }
+
+    #rawMaterialTable .col-remark {
+        width: 235px;
+    }
+
+    .erp-stock-edit {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        flex-wrap: wrap;
+    }
+
+    .erp-stock-input {
+        width: 82px;
+        padding: 4px 5px;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        text-align: right;
+        font-size: 11px;
+        font-weight: 700;
+    }
+
+    .planning-stock-save-btn {
+        border: 0;
+        border-radius: 4px;
+        padding: 4px 6px;
+        background: #198754;
+        color: #ffffff;
+        cursor: pointer;
+        font-size: 10px;
+        font-weight: 700;
+    }
+
+    .planning-remark-editor {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .planning-remark-input {
+        width: 165px;
+        min-width: 0;
+        padding: 4px 5px;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        font-size: 11px;
+    }
+
+    .planning-save-btn {
+        border: 0;
+        border-radius: 4px;
+        padding: 4px 6px;
+        background: #173f6b;
+        color: white;
+        font-size: 10px;
+        font-weight: 700;
+        cursor: pointer;
+    }
+
+    .stock-match-note {
+        width: 100%;
+        font-size: 9px;
+        font-weight: 500;
+        color: #b45309;
+    }
+
+    .purchase-shortage-cell.has-shortage {
+        background: #fff3cd;
+        color: #7c4a00;
+    }
+
+    .purchase-shortage-cell.no-shortage {
+        color: #198754;
+    }
+
+
+    /* ==========================================================
+   RM_PLANNING_UI_FIXED_V3
+   ========================================================== */
+
+    .raw-shortage-table th,
+    .raw-shortage-table td {
+        padding: 5px 7px;
+    }
+
+    .raw-shortage-table-wrap {
+        max-height: calc(100vh - 390px);
+        overflow: auto;
+        position: relative;
+    }
+
+    #rawMaterialTable {
+        width: 100%;
+        min-width: 1120px;
+        table-layout: fixed;
+    }
+
+    #rawMaterialTable thead th,
+    #cuttingPendingTable thead th {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: #f2f2f2;
+        white-space: normal;
+        line-height: 1.15;
+        box-shadow: 0 1px 0 #b8b8b8;
+    }
+
+    #rawMaterialTable th small {
+        display: block;
+        margin-top: 2px;
+        color: #64748b;
+        font-size: 9px;
+    }
+
+    #rawMaterialTable .col-sr {
+        width: 42px;
+        text-align: center;
+    }
+
+    #rawMaterialTable .col-material {
+        width: 250px;
+        white-space: normal;
+        font-weight: 500;
+    }
+
+    #rawMaterialTable .col-days {
+        width: 65px;
+    }
+
+    #rawMaterialTable .col-uom {
+        width: 55px;
+    }
+
+    #rawMaterialTable .col-required {
+        width: 112px;
+    }
+
+    #rawMaterialTable .col-stock {
+        width: 122px;
+    }
+
+    #rawMaterialTable .col-shortage {
+        width: 115px;
+    }
+
+    #rawMaterialTable .col-items {
+        width: 55px;
+    }
+
+    #rawMaterialTable .col-qty {
+        width: 65px;
+    }
+
+    #rawMaterialTable .col-remark {
+        width: 230px;
+    }
+
+    .planning-total-row {
+        font-weight: 700;
+        background: #f3f4f6;
+    }
+
+    .raw-material-tools {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+
+    .raw-material-search-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .raw-material-search-input {
+        width: 355px;
+        max-width: 55vw;
+        padding: 8px 11px;
+        border: 1px solid #ced4da;
+        border-radius: 6px;
+        font-size: 13px;
+    }
+
+    .raw-material-search-input:focus {
+        outline: none;
+        border-color: #173f6b;
+    }
+
+    .raw-material-clear-btn {
+        padding: 8px 13px;
+        border: 1px solid #ced4da;
+        border-radius: 6px;
+        background: #ffffff;
+        cursor: pointer;
+        font-weight: 600;
+    }
+
+    .raw-material-count {
+        font-size: 12px;
+        font-weight: 600;
+        color: #64748b;
+    }
+
+    .raw-material-no-result {
+        display: none;
+        padding: 24px;
+        text-align: center;
+        color: #6c757d;
+    }
+
+    .erp-stock-edit {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        flex-wrap: wrap;
+    }
+
+    .erp-stock-input {
+        width: 75px;
+        padding: 4px 5px;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        text-align: right;
+        font-size: 11px;
+        font-weight: 700;
+    }
+
+    .erp-stock-input:focus,
+    .planning-remark-input:focus {
+        outline: none;
+        border-color: #173f6b;
+    }
+
+    .planning-stock-save-btn {
+        padding: 4px 6px;
+        border: 0;
+        border-radius: 4px;
+        background: #198754;
+        color: #ffffff;
+        cursor: pointer;
+        font-size: 9px;
+        font-weight: 700;
+    }
+
+    .stock-match-note {
+        width: 100%;
+        color: #b45309;
+        font-size: 9px;
+        font-weight: 600;
+    }
+
+    .planning-remark-editor {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .planning-remark-input {
+        width: 165px;
+        min-width: 0;
+        padding: 4px 5px;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        font-size: 11px;
+    }
+
+    .planning-save-btn {
+        padding: 4px 6px;
+        border: 0;
+        border-radius: 4px;
+        background: #173f6b;
+        color: #ffffff;
+        cursor: pointer;
+        font-size: 9px;
+        font-weight: 700;
+    }
+
+    .erp-stock-input:disabled,
+    .planning-remark-input:disabled,
+    .planning-save-btn:disabled,
+    .planning-stock-save-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    .purchase-shortage-cell.has-shortage {
+        background: #fff3cd;
+        color: #7c4a00;
+    }
+
+    .purchase-shortage-cell.no-shortage {
+        color: #198754;
+    }
+
+
+
+    /* RM_PLANNING_UX_STRUCTURE_V1 */
+
+    /* Main RM table after removing Items + Qty */
+    #rawMaterialTable {
+        min-width: 930px !important;
+        table-layout: fixed !important;
+    }
+
+    #rawMaterialTable .col-sr {
+        width: 42px !important;
+    }
+
+    #rawMaterialTable .col-material {
+        width: 285px !important;
+    }
+
+    #rawMaterialTable .col-days {
+        width: 62px !important;
+    }
+
+    #rawMaterialTable .col-uom {
+        width: 55px !important;
+    }
+
+    #rawMaterialTable .col-required {
+        width: 130px !important;
+    }
+
+    #rawMaterialTable .col-stock {
+        width: 145px !important;
+    }
+
+    #rawMaterialTable .col-shortage {
+        width: 135px !important;
+    }
+
+    #rawMaterialTable .col-remark {
+        width: 250px !important;
+    }
+
+    #rawMaterialTable th,
+    #rawMaterialTable td {
+        padding: 5px 7px !important;
+    }
+
+
+    /* Cutting Pending should fit its content */
+    #cuttingPendingPanel {
+        height: auto !important;
+        min-height: 0 !important;
+    }
+
+    #cuttingPendingPanel .raw-shortage-card {
+        height: auto !important;
+        min-height: 0 !important;
+    }
+
+    #cuttingPendingPanel .raw-shortage-table-wrap {
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: 480px !important;
+
+        overflow-x: auto;
+        overflow-y: auto;
+    }
+
+    #cuttingPendingTable {
+        min-width: 0 !important;
+        table-layout: auto !important;
+    }
+
+    #cuttingPendingTable th,
+    #cuttingPendingTable td {
+        padding: 5px 8px !important;
+    }
+
+
+
+    /* ==========================================================
+   RM_PLANNING_UX_V6
+   ========================================================== */
+
+    #rawMaterialTable {
+        min-width: 880px !important;
+    }
+
+    #rawMaterialTable .col-material {
+        width: 300px !important;
+    }
+
+    #rawMaterialTable .col-stock {
+        width: 125px !important;
+    }
+
+    #rawMaterialTable .col-shortage {
+        width: 135px !important;
+    }
+
+    #rawMaterialTable .col-remark {
+        width: 270px !important;
+    }
+
+    .planning-view-v6 {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+    }
+
+    .col-stock .planning-view-v6 {
+        justify-content: center;
+    }
+
+    .planning-stock-value-v6 {
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .planning-remark-value-v6 {
+        flex: 1 1 auto;
+        min-width: 0;
+
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        font-size: 11px;
+        color: #334155;
+    }
+
+    .planning-empty-v6 {
+        color: #94a3b8;
+        font-style: italic;
+    }
+
+    .planning-pencil-v6 {
+        width: 24px;
+        height: 24px;
+
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+
+        padding: 0;
+
+        border: 1px solid transparent;
+        border-radius: 5px;
+
+        background: transparent;
+        color: #64748b;
+
+        cursor: pointer;
+    }
+
+    .planning-pencil-v6:hover {
+        border-color: #cbd5e1;
+        background: #f8fafc;
+        color: #173f6b;
+    }
+
+    .planning-editor-v6 {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+    }
+
+    .planning-editor-v6[hidden] {
+        display: none !important;
+    }
+
+    .planning-remark-editor-v6 {
+        justify-content: flex-start;
+    }
+
+    .planning-stock-input-v6 {
+        width: 76px;
+
+        padding: 4px 5px;
+
+        border: 1px solid #94a3b8;
+        border-radius: 5px;
+
+        text-align: right;
+        font-size: 11px;
+        font-weight: 700;
+    }
+
+    .planning-remark-input-v6 {
+        width: 190px;
+
+        padding: 4px 6px;
+
+        border: 1px solid #94a3b8;
+        border-radius: 5px;
+
+        font-size: 11px;
+    }
+
+    .planning-stock-input-v6:focus,
+    .planning-remark-input-v6:focus {
+        outline: none;
+
+        border-color: #173f6b;
+
+        box-shadow:
+            0 0 0 2px rgba(23, 63, 107, 0.08);
+    }
+
+    .planning-confirm-v6,
+    .planning-cancel-v6 {
+        width: 25px;
+        height: 25px;
+
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+
+        padding: 0;
+
+        border-radius: 5px;
+        cursor: pointer;
+    }
+
+    .planning-confirm-v6 {
+        border: 1px solid #86efac;
+        background: #f0fdf4;
+        color: #15803d;
+    }
+
+    .planning-confirm-v6:hover {
+        background: #dcfce7;
+    }
+
+    .planning-cancel-v6 {
+        border: 1px solid #e2e8f0;
+        background: #ffffff;
+        color: #64748b;
+    }
+
+    .planning-cancel-v6:hover {
+        background: #f8fafc;
+        color: #334155;
+    }
+
+
+    /* Use more of the screen in Cutting Pending */
+
+    #cuttingPendingPanel .raw-shortage-table-wrap {
+        max-height: calc(100vh - 315px) !important;
+    }
+
+    #cuttingPendingTable th,
+    #cuttingPendingTable td {
+        padding: 5px 8px !important;
+    }
+
+
+
+    /* ==========================================================
+   RM_THREE_TAB_LAYOUT_V1
+   ========================================================== */
+
+    .three-tab-section-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+
+        gap: 16px;
+        margin-bottom: 14px;
+    }
+
+    .three-tab-section-title {
+        margin: 0;
+
+        font-size: 20px;
+        font-weight: 700;
+    }
+
+    .three-tab-section-note {
+        margin-top: 4px;
+
+        color: #6c757d;
+        font-size: 13px;
+    }
+
+    .three-tab-search {
+        display: flex;
+        align-items: center;
+
+        gap: 8px;
+
+        margin-bottom: 14px;
+    }
+
+    .three-tab-search input {
+        width: 340px;
+        max-width: 100%;
+
+        padding: 8px 11px;
+
+        border: 1px solid #ced4da;
+        border-radius: 6px;
+
+        font-size: 13px;
+    }
+
+    .three-tab-search button {
+        padding: 8px 14px;
+
+        border: 1px solid #ced4da;
+        border-radius: 6px;
+
+        background: #ffffff;
+
+        cursor: pointer;
+        font-weight: 600;
+    }
+
+    #rawPlanningPanel,
+    #cuttingPendingPanel,
+    #purchasePlanningPanel {
+        height: auto !important;
+        min-height: 0 !important;
+    }
+
+    .raw-planning-table-wrap {
+        max-height: calc(100vh - 335px) !important;
+    }
+
+    #rawPlanningTable {
+        width: 100%;
+        min-width: 1040px;
+    }
+
+    #rawPlanningTable th,
+    #rawPlanningTable td {
+        padding: 5px 8px !important;
+    }
+
+    #rawPlanningTable th:first-child,
+    #rawPlanningTable td:first-child {
+        width: 34%;
+    }
+
+    #rawPlanningTable th:nth-child(2),
+    #rawPlanningTable td:nth-child(2) {
+        width: 8%;
+    }
+
+    #rawPlanningTable th:nth-child(3),
+    #rawPlanningTable td:nth-child(3) {
+        width: 16%;
+    }
+
+    #rawPlanningTable th:nth-child(4),
+    #rawPlanningTable td:nth-child(4) {
+        width: 8%;
+    }
+
+    #rawPlanningTable th:nth-child(5),
+    #rawPlanningTable td:nth-child(5) {
+        width: 10%;
+    }
+
+    #rawPlanningTable th:nth-child(6),
+    #rawPlanningTable td:nth-child(6) {
+        width: 14%;
+    }
+
+    #rawPlanningTable th:nth-child(7),
+    #rawPlanningTable td:nth-child(7) {
+        width: 10%;
+    }
+
+
+    /* Restored detailed Cutting Pending layout */
+
+    #cuttingPendingTable {
+        min-width: 1040px !important;
+        table-layout: auto !important;
+    }
+
+    #cuttingPendingTable th,
+    #cuttingPendingTable td {
+        padding: 5px 8px !important;
+    }
+
+
+
+    /* ==========================================================
+   RM_THREE_TAB_FULL_HEIGHT_V1
+   ========================================================== */
+
+    #rawPlanningPanel .raw-shortage-table-wrap,
+    #cuttingPendingPanel .raw-shortage-table-wrap,
+    #purchasePlanningPanel .raw-shortage-table-wrap {
+        overflow: auto !important;
+        min-height: 240px !important;
+    }
+
+    /* Freeze headers on all three tabs */
+    #rawPlanningTable thead th,
+    #cuttingPendingTable thead th,
+    #rawMaterialTable thead th {
+        position: sticky !important;
+        top: 0 !important;
+        z-index: 20 !important;
+        background: #f2f2f2 !important;
+        box-shadow: 0 1px 0 #b8b8b8 !important;
+    }
+
+
+
+    /* ==========================================================
+   RM_PURCHASE_WEIGHT_COLUMN_V1
+   ========================================================== */
+
+    #rawMaterialTable {
+        min-width: 1000px !important;
+    }
+
+    #rawMaterialTable .col-weight {
+        width: 120px !important;
+        min-width: 120px !important;
+        max-width: 120px !important;
+        text-align: right !important;
+        white-space: nowrap !important;
+    }
+
+
+
+    /* ==========================================================
+   RM_STAGE_TABS_ERP_STOCK_COLUMNS_V1
+   ========================================================== */
+
+    #rawPlanningTable {
+        min-width: 1120px !important;
+    }
+
+    #cuttingPendingTable {
+        min-width: 1120px !important;
+    }
+
+
+
+    /* RM_CLEAR_ACTIVE_ERP_STOCK_UI_V1 */
+
+    .raw-stock-clear-btn {
+        border: 1px solid #dc3545;
+        border-radius: 6px;
+        padding: 8px 14px;
+
+        background: #ffffff;
+        color: #b42318;
+
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+    }
+
+    .raw-stock-clear-btn:hover {
+        background: #fff1f2;
+    }
+
+
+
+    /* ==========================================================
+   RM_PURCHASE_ACTION_ALIGNMENT_V1
+   Keep ERP upload, Clear ERP Stock and Excel on one line.
+   ========================================================== */
+
+    #purchasePlanningPanel .raw-shortage-header-row {
+        align-items: flex-start !important;
+    }
+
+    #purchasePlanningPanel .raw-shortage-header-row>div:first-child {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    #purchasePlanningPanel .raw-shortage-actions {
+        flex: 0 0 auto;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        justify-content: flex-end;
+        gap: 10px;
+    }
+
+    #purchasePlanningPanel .raw-stock-upload-form {
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+    }
+
+    #purchasePlanningPanel .raw-stock-file {
+        width: 205px;
+        max-width: 205px !important;
+    }
+
+    #purchasePlanningPanel .raw-stock-upload-btn,
+    #purchasePlanningPanel .raw-stock-clear-btn,
+    #purchasePlanningPanel .raw-shortage-excel-btn {
+        height: 38px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        white-space: nowrap;
+        margin: 0;
+    }
+
+    /* Keep all action forms themselves aligned */
+    #purchasePlanningPanel .raw-shortage-actions form {
+        margin: 0 !important;
+        display: flex;
+        align-items: center;
+    }
+
+    /* On smaller screens allow wrapping instead of overlap */
+    @media (max-width: 1250px) {
+        #purchasePlanningPanel .raw-shortage-header-row {
+            flex-wrap: wrap;
+        }
+
+        #purchasePlanningPanel .raw-shortage-actions {
+            flex-wrap: wrap !important;
+            justify-content: flex-start;
+        }
+    }
+
+    /* RM_COLUMN_FILTERS_CSS_V1 */
+    /* RM_COLUMN_FILTERS_CSS_V1 */
+
+    .rm-column-filter-wrap-v1 {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-left: 4px;
+        vertical-align: middle;
+    }
+
+    .rm-column-filter-btn-v1 {
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        background: transparent;
+        color: #475569;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+    }
+
+    .rm-column-filter-btn-v1:hover,
+    .rm-column-filter-btn-v1.active {
+        background: #dbeafe;
+        border-color: #93c5fd;
+        color: #173f6b;
+    }
+
+    .rm-column-filter-btn-v1.active {
+        color: #0f4c81;
+        font-weight: 700;
+    }
+
+    .rm-column-filter-menu-v1 {
+        position: fixed;
+        z-index: 99999;
+
+        width: 285px;
+        max-width: calc(100vw - 24px);
+        max-height: calc(100vh - 24px);
+
+        box-sizing: border-box;
+
+        display: flex;
+        flex-direction: column;
+
+        overflow: hidden;
+
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 7px;
+
+        box-shadow:
+            0 8px 24px
+            rgba(15, 23, 42, 0.18);
+
+        padding: 8px;
+
+        color: #1e293b;
+        font-size: 12px;
+    }
+
+    .rm-column-filter-title-v1 {
+        font-weight: 700;
+        color: #173f6b;
+        padding: 3px 5px 7px;
+        border-bottom: 1px solid #e2e8f0;
+        margin-bottom: 7px;
+    }
+
+    .rm-column-filter-search-v1 {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 7px 8px;
+        border: 1px solid #cbd5e1;
+        border-radius: 5px;
+        outline: none;
+        font-size: 12px;
+        margin-bottom: 7px;
+    }
+
+    .rm-column-filter-search-v1:focus {
+        border-color: #173f6b;
+    }
+
+    .rm-column-filter-actions-v1 {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 7px;
+    }
+
+    .rm-column-filter-actions-v1 button {
+        flex: 1;
+        padding: 5px 7px;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        background: #f8fafc;
+        color: #334155;
+        cursor: pointer;
+        font-size: 11px;
+        font-weight: 600;
+    }
+
+    .rm-column-filter-actions-v1 button:hover {
+        background: #e2e8f0;
+    }
+
+    .rm-column-filter-values-v1 {
+        flex: 1 1 auto;
+        min-height: 0;
+        max-height: 245px;
+
+        overflow-y: auto;
+        overflow-x: hidden;
+
+        border: 1px solid #e2e8f0;
+        border-radius: 5px;
+        padding: 4px;
+    }
+
+    .rm-column-filter-value-v1 {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 5px 5px;
+        border-radius: 4px;
+        cursor: pointer;
+        user-select: none;
+    }
+
+    .rm-column-filter-value-v1:hover {
+        background: #f1f5f9;
+    }
+
+    .rm-column-filter-value-v1 input {
+        margin: 0;
+        cursor: pointer;
+    }
+
+    .rm-column-filter-value-v1 span {
+        min-width: 0;
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .rm-column-filter-footer-v1 {
+        display: flex;
+        gap: 7px;
+        margin-top: 8px;
+        flex-shrink: 0;
+        background: #ffffff;
+    }
+
+    .rm-column-filter-footer-v1 button {
+        flex: 1;
+        padding: 6px 8px;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 11px;
+        font-weight: 700;
+    }
+
+    .rm-column-filter-clear-v1 {
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+    }
+
+    .rm-column-filter-apply-v1 {
+        border: 1px solid #173f6b;
+        background: #173f6b;
+        color: #ffffff;
+    }
+
+    .rm-column-filter-empty-v1 {
+        padding: 14px 8px;
+        text-align: center;
+        color: #64748b;
+    }
+
+    .rm-column-filter-count-v1 {
+        padding: 5px 2px;
+        color: #64748b;
+        font-size: 10px;
+    }
+
+    .rm-column-filter-th-v1 {
+        white-space: normal !important;
+    }
+
+/* ==========================================================
+   RM_COLUMN_FILTER_COMPACT_V2
+   Compact professional Excel-style filter
+   ========================================================== */
+
+.rm-column-filter-menu-v1 {
+    width: 260px !important;
+    max-width: calc(100vw - 20px) !important;
+    max-height: 330px !important;
+
+    padding: 7px !important;
+
+    border-radius: 6px !important;
+
+    box-shadow:
+        0 6px 18px
+        rgba(15, 23, 42, 0.16) !important;
+}
+
+.rm-column-filter-title-v1 {
+    padding: 2px 3px 6px !important;
+    margin-bottom: 6px !important;
+
+    font-size: 11px !important;
+    font-weight: 700 !important;
+
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rm-column-filter-search-v1 {
+    height: 31px !important;
+
+    padding: 5px 7px !important;
+    margin-bottom: 6px !important;
+
+    font-size: 11px !important;
+}
+
+.rm-column-filter-actions-v1 {
+    gap: 5px !important;
+    margin-bottom: 4px !important;
+}
+
+.rm-column-filter-actions-v1 button {
+    min-height: 27px !important;
+
+    padding: 4px 6px !important;
+
+    font-size: 10px !important;
+    font-weight: 600 !important;
+}
+
+.rm-column-filter-count-v1 {
+    padding: 3px 2px !important;
+
+    font-size: 9px !important;
+}
+
+.rm-column-filter-values-v1 {
+    flex: 1 1 auto !important;
+
+    min-height: 70px !important;
+    max-height: 165px !important;
+
+    padding: 3px !important;
+
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+}
+
+.rm-column-filter-value-v1 {
+    min-height: 25px !important;
+
+    gap: 6px !important;
+    padding: 3px 5px !important;
+
+    font-size: 10.5px !important;
+}
+
+.rm-column-filter-value-v1 input {
+    width: 13px !important;
+    height: 13px !important;
+
+    flex: 0 0 auto;
+}
+
+.rm-column-filter-footer-v1 {
+    flex-shrink: 0 !important;
+
+    gap: 6px !important;
+
+    margin-top: 6px !important;
+    padding-top: 6px !important;
+
+    border-top: 1px solid #e2e8f0;
+
+    background: #ffffff;
+}
+
+.rm-column-filter-footer-v1 button {
+    min-height: 29px !important;
+
+    padding: 5px 7px !important;
+
+    font-size: 10.5px !important;
+    font-weight: 700 !important;
+}
+
+.rm-column-filter-apply-v1 {
+    border-radius: 5px !important;
+}
+
+.rm-column-filter-clear-v1 {
+    border-radius: 5px !important;
+}
+
+/* ==========================================================
+   RM_TABLE_UNIFORM_LAYOUT_V1
+
+   Final layout pass. Must remain the LAST rule set in this
+   style tag so it wins over every earlier RM block.
+
+   All three planning tables adopt the Cutting Pending
+   metrics: 12px body text, 5px 8px cell padding,
+   middle vertical alignment, 9px header sub-labels.
+
+   Column widths are intentionally NOT touched here.
+   ========================================================== */
+
+#rawPlanningTable,
+#cuttingPendingTable,
+#rawMaterialTable {
+    border-collapse: collapse;
+}
+
+#rawPlanningTable th,
+#rawPlanningTable td,
+#cuttingPendingTable th,
+#cuttingPendingTable td,
+#rawMaterialTable th,
+#rawMaterialTable td {
+    padding: 5px 8px !important;
+    font-size: 12px !important;
+    line-height: 1.2 !important;
+    vertical-align: middle !important;
+}
+
+#rawPlanningTable thead th,
+#cuttingPendingTable thead th,
+#rawMaterialTable thead th {
+    font-weight: 700 !important;
+    text-align: center !important;
+    line-height: 1.15 !important;
+    vertical-align: middle !important;
+}
+
+#rawPlanningTable thead th small,
+#cuttingPendingTable thead th small,
+#rawMaterialTable thead th small {
+    display: block;
+    margin-top: 2px;
+    font-size: 9px !important;
+    font-weight: 600;
+    color: #64748b;
+}
+
+/* Inline editors must not stretch the shared row height. */
+#rawMaterialTable .planning-view-v6,
+#rawMaterialTable .planning-editor-v6 {
+    min-height: 0;
+}
+
+#rawMaterialTable .planning-pencil-v6 {
+    width: 20px;
+    height: 20px;
+}
+
+#rawMaterialTable .planning-confirm-v6,
+#rawMaterialTable .planning-cancel-v6 {
+    width: 22px;
+    height: 22px;
+}
+
+
+/* NMTG_RM_EXCEL_RESIZE_MULTILINE_V4_CSS */
+
+#rawPlanningTable th,
+#cuttingPendingTable th,
+#rawMaterialTable th {
+    position: relative;
+}
+
+.nmtg-rm-column-resizer-v4 {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    width: 8px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 1000;
+    user-select: none;
+}
+
+.nmtg-rm-column-resizer-v4:hover {
+    background: rgba(23, 63, 107, 0.18);
+}
+
+body.nmtg-rm-column-resizing-v4,
+body.nmtg-rm-column-resizing-v4 * {
+    cursor: col-resize !important;
+    user-select: none !important;
+}
+
+/* Multiline Remark editor */
+
+#rawMaterialTable .planning-remark-editor-v6 {
+    width: 100%;
+    align-items: flex-start;
+    justify-content: flex-start;
+}
+
+#rawMaterialTable textarea.planning-remark-input-v6 {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 80px;
+    height: 80px;
+    max-height: 220px;
+    box-sizing: border-box;
+    resize: vertical;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+    font-family: inherit;
+}
+
+#rawMaterialTable .planning-remark-value-v6 {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+    text-overflow: clip !important;
+    overflow: auto !important;
+    max-height: 72px;
+}
+
+#rawMaterialTable .col-remark {
+    vertical-align: top !important;
+}
+</style>
+
+
+<div class="raw-shortage-page">
+    <!-- CUTTING_PENDING_UI_LOCAL_MERGE_V1 -->
+    <!-- RM_THREE_TAB_LAYOUT_V1 -->
+    <div class="material-planning-tabs">
+
+        <button type="button" class="material-planning-tab active" data-panel="rawPlanningPanel">
+            Raw Material Planning
+        </button>
+
+        <button type="button" class="material-planning-tab" data-panel="cuttingPendingPanel">
+            Cutting Pending
+        </button>
+
+        <button type="button" class="material-planning-tab" data-panel="purchasePlanningPanel">
+            Purchase Planning
+        </button>
+
+    </div>
+
+
+
+    <!-- ================================================== -->
+    <!-- RAW MATERIAL PLANNING -->
+    <!-- ================================================== -->
+
+    <div id="rawPlanningPanel" class="material-planning-panel active">
+
+        <div class="three-tab-section-header">
+
+            <div>
+
+                <h3 class="three-tab-section-title">
+                    Raw Material Planning
+                </h3>
+
+                <div class="three-tab-section-note">
+                    Raw Material requirement for Job Cards
+                    currently at Raw Material stage.
+                </div>
+
+            </div>
+
+        </div>
+
+
+        <div class="three-tab-search">
+
+            <input type="text" id="rawPlanningSearch" placeholder="Search Raw Material..." autocomplete="off">
+
+            <button type="button" id="rawPlanningSearchClear">
+                Clear
+            </button>
+
+        </div>
+
+
+        <div class="raw-shortage-card">
+
+            {# RM_STAGE_PENDING_TAB_V1 - Raw Material stage only #}
+            {% if rm_stage_rows %}
+
+            <div class="raw-shortage-table-wrap raw-planning-table-wrap">
+
+                <table class="raw-shortage-table" id="rawPlanningTable">
+
+                    <thead>
+
+                        <tr>
+
+                            <th>
+                                Raw Material-Pending
+                            </th>
+
+                            <th>
+                                UOM
+                            </th>
+
+                            <th>
+                                RM Required
+                                {{ shortage_date }}
+                            </th>
+
+                            <!-- RM_STAGE_TABS_ERP_STOCK_COLUMNS_V1 -->
+                            <th>
+                                ERP Stock
+                            </th>
+
+                            <th>
+                                Items
+                            </th>
+
+                            <th>
+                                Qty (Nos.)
+                            </th>
+
+                            <th>
+                                JC Plan
+                            </th>
+
+                            <th>
+                                Days in Stage
+                            </th>
+
+                        </tr>
+
+                    </thead>
+
+
+                    <tbody>
+
+                        {% for row in rm_stage_rows %}
+
+                        <tr data-total="{{ '1' if row.is_total else '0' }}" {% if row.is_total %}
+                            style="font-weight:700;background:#f3f4f6;" {% endif %}>
+
+                            <td>
+                                {{ row.material }}
+                            </td>
+
+                            <td class="raw-shortage-uom">
+                                {{ row.uom }}
+                            </td>
+
+                            <td class="raw-shortage-qty">
+                                {{ row.required_display }}
+                            </td>
+
+                            <!-- RM_STAGE_TABS_ERP_STOCK_COLUMNS_V1 -->
+                            <td class="raw-shortage-qty">
+                                {% if row.is_total %}
+                                {% else %}
+                                {{ row.erp_stock_display }}
+                                {% endif %}
+                            </td>
+
+                            <td class="raw-shortage-qty">
+                                {{ row.item_count_display }}
+                            </td>
+
+                            <td class="raw-shortage-qty">
+                                {{ row.input_qty_display }}
+                            </td>
+
+                            <td>
+                                {{ row.jc_plan_display }}
+                            </td>
+
+                            <td class="raw-shortage-days">
+
+                                {% if not row.is_total %}
+                                {{ row.days_in_stage }}
+                                {% endif %}
+
+                            </td>
+
+                        </tr>
+
+                        {% endfor %}
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+
+            <div id="rawPlanningNoResult" class="cutting-pending-no-result">
+                No matching Raw Material found.
+            </div>
+
+
+            {% else %}
+
+            <div class="raw-shortage-empty">
+                No Raw Material pending Job Cards found.
+            </div>
+
+            {% endif %}
+
+        </div>
+
+    </div>
+
+    <div id="purchasePlanningPanel" class="material-planning-panel">
+
+
+        <!-- RAW_MATERIAL_SHORTAGE_EXCEL_BUTTON_V1 -->
+        <div class="raw-shortage-header">
+
+            <div class="raw-shortage-header-row">
+
+                <div>
+                    <h2 class="raw-shortage-title">
+                        <i class="fa fa-cubes" aria-hidden="true"></i>
+                        Purchase Planning
+                    </h2>
+
+                    <div class="raw-shortage-subtitle">
+                        Purchase planning based on current Raw Material requirement less current ERP stock.
+                    </div>
+                </div>
+
+                <div class="raw-shortage-actions">
+
+                    <!-- RAW_MATERIAL_STOCK_UPLOAD_UI_V1 -->
+                    <form action="{{ url_for('raw_material_shortage.upload_stock') }}" method="post"
+                        enctype="multipart/form-data" class="raw-stock-upload-form">
+                        <input type="file" name="stock_file" accept=".xls" required class="raw-stock-file">
+
+                        <button type="submit" class="raw-stock-upload-btn">
+                            <i class="fa fa-upload" aria-hidden="true"></i>
+                            Upload ERP Stock
+                        </button>
+                    </form>
+
+                    <!-- RM_CLEAR_ACTIVE_ERP_STOCK_UI_V1 -->
+                    {# RM_CLEAR_ERP_STOCK_REPEATABLE_V1 #}
+                {# Clear stays available on an already-cleared snapshot. #}
+                {# Re-clearing resets the ERP Stock Edit column. #}
+                {% if active_stock_upload %}
+                    <form action="{{ url_for('raw_material_shortage.clear_stock') }}" method="post" style="margin:0;"
+                        onsubmit="return confirm(
+                        'Clear the current ERP stock? '
+                        + 'Previous upload history and Purchase Planning remarks will be kept.'
+                    );">
+                        <button type="submit" class="raw-stock-clear-btn" title="Clear current ERP stock">
+                            <i class="fa fa-eraser" aria-hidden="true"></i>
+                            Clear ERP Stock
+                        </button>
+                    </form>
+                    {% endif %}
+
+                    <a href="{{ url_for('raw_material_shortage.export_excel') }}" class="raw-shortage-excel-btn">
+                        <i class="fa fa-download" aria-hidden="true"></i>
+                        Excel
+                    </a>
+
+                </div>
+
+            </div>
+
+            {% if stock_upload_status == "success" %}
+            <div class="raw-stock-info raw-stock-message-success">
+                ERP stock uploaded successfully.
+                {{ stock_upload_rows }} stock rows are now active.
+            </div>
+            {% elif stock_upload_status == "error" %}
+            <div class="raw-stock-info raw-stock-message-error">
+                ERP stock upload failed:
+                {{ stock_upload_message }}
+            </div>
+            {% endif %}
+
+            <!-- RM_CLEAR_ACTIVE_ERP_STOCK_UI_V1 -->
+            {% if stock_clear_status == "success" %}
+            <div class="raw-stock-info raw-stock-message-success">
+                {{ stock_clear_message }}
+            </div>
+
+            {% elif stock_clear_status == "error" %}
+            <div class="raw-stock-info raw-stock-message-error">
+                ERP Stock clear failed:
+                {{ stock_clear_message }}
+            </div>
+            {% endif %}
+
+            {% if active_stock_upload %}
+            <div class="raw-stock-info">
+                <strong>Active ERP Stock:</strong>
+                {{ active_stock_upload.original_filename }}
+                |
+                {{ active_stock_upload.row_count }} rows
+                |
+                Uploaded
+                {% if active_stock_upload.uploaded_at %}
+                {{ active_stock_upload.uploaded_at.strftime('%d-%m-%Y %I:%M %p') }}
+                {% endif %}
+                {% if active_stock_upload.uploaded_by_name %}
+                by {{ active_stock_upload.uploaded_by_name }}
+                {% endif %}
+            </div>
+            {% else %}
+            <div class="raw-stock-info">
+                No ERP stock snapshot has been uploaded yet.
+            </div>
+            {% endif %}
+
+            <!-- RM_PLANNING_UX_V6 -->
+            <div id="rmPlanningFeedback" data-status="{{ planning_update_status or '' }}"
+                data-message="{{ planning_update_message or '' }}" hidden></div>
+
+        </div>
+
+
+
+        <!-- RM_PLANNING_UI_FIXED_V3 -->
+        <div class="raw-material-tools">
+
+            <div class="raw-material-search-group">
+
+                <input type="text" id="rawMaterialSearch" class="raw-material-search-input"
+                    placeholder="Search Raw Material..." autocomplete="off">
+
+                <button type="button" id="rawMaterialSearchClear" class="raw-material-clear-btn">
+                    Clear
+                </button>
+
+            </div>
+
+            <span id="rawMaterialVisibleCount" class="raw-material-count"></span>
+
+        </div>
+
+        <div class="raw-shortage-card">
+
+            {% if shortage_rows %}
+
+            <div class="raw-shortage-table-wrap">
+
+
+                <table class="raw-shortage-table" id="rawMaterialTable">
+                    <thead>
+                        <tr>
+
+                            <th class="col-sr">
+                                Sr.
+                            </th>
+
+                            <th class="col-material">
+                                Raw Material
+                            </th>
+
+                            <th class="col-days">
+                                Days
+                            </th>
+
+                            <th class="col-uom">
+                                UOM
+                            </th>
+
+                            <th class="col-required">
+                                RM Requirement
+                                <small>Raw Material stage</small>
+                            </th>
+
+                            <th class="col-stock">
+                                ERP Stock
+                                <small>Editable</small>
+                            </th>
+
+                            <!-- RM_ERP_STOCK_EDIT_HISTORY_UI_V1 -->
+                            <th class="col-stock-edit">
+                                ERP Stock Edit
+                                <small>Latest change</small>
+                            </th>
+
+                            <th class="col-shortage">
+                                Purchase Shortage
+                                <small>{{ shortage_date }}</small>
+                            </th>
+
+                            <!-- RM_PURCHASE_WEIGHT_COLUMN_V1 -->
+                            <th class="col-weight">
+                                Purchase Weight
+                                <small>Kg</small>
+                            </th>
+
+                            <th class="col-remark">
+                                Remark
+                            </th>
+
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                        {% for row in shortage_rows %}
+
+                        <tr data-total="{{ '1' if row.is_total else '0' }}" {% if row.is_total %}
+                            class="planning-total-row" {% endif %}>
+
+                            <td class="col-sr">
+
+                                {% if not row.is_total %}
+                                {{ loop.index - 1 }}
+                                {% endif %}
+
+                            </td>
+
+
+                            <td class="col-material">
+
+                                {{ row.material }}
+
+                                {% if not row.is_total %}
+
+                                <form id="planningRowForm{{ loop.index }}"
+                                    action="{{ url_for('raw_material_shortage.update_planning_row') }}" method="post">
+                                    <input type="hidden" name="material" value="{{ row.material }}">
+
+                                    <input type="hidden" name="uom" value="{{ row.uom }}">
+
+                                    <input type="hidden" name="erp_stock"
+                                        value="{{ row.erp_stock_base if row.erp_stock_base is not none else 0 }}"
+                                        data-hidden-planning="erp_stock">
+
+                                    <input type="hidden" name="planning_remark" value="{{ row.planning_remark or '' }}"
+                                        data-hidden-planning="planning_remark">
+
+                                </form>
+
+                                {% endif %}
+
+                            </td>
+
+
+                            <td class="raw-shortage-days col-days">
+
+                                {% if not row.is_total %}
+                                {{ row.days_in_stage }}
+                                {% endif %}
+
+                            </td>
+
+
+                            <td class="raw-shortage-uom col-uom">
+                                {{ row.uom }}
+                            </td>
+
+
+                            <td class="raw-shortage-qty col-required">
+                                {{ row.required_display }}
+                            </td>
+
+
+                            <td class="raw-shortage-qty col-stock">
+
+                                {% if not row.is_total %}
+
+                                <div class="planning-view-v6">
+
+                                    <span class="planning-stock-value-v6">
+                                        {{ row.erp_stock if row.erp_stock is not none else 0 }}
+                                    </span>
+
+                                    {% if row.stock_editable %}
+
+                                    <button type="button" class="planning-pencil-v6" data-planning-open
+                                        title="Edit ERP Stock">
+                                        <i class="fa fa-pencil" aria-hidden="true"></i>
+                                    </button>
+
+                                    {% endif %}
+
+                                </div>
+
+                                {% if row.stock_editable %}
+
+                                <div class="planning-editor-v6" hidden>
+
+                                    <input type="number" step="0.0001" class="planning-stock-input-v6"
+                                        value="{{ row.erp_stock_base if row.erp_stock_base is not none else 0 }}"
+                                        data-planning-field="erp_stock"
+                                        data-original="{{ row.erp_stock_base if row.erp_stock_base is not none else 0 }}">
+
+                                    <button type="button" class="planning-confirm-v6" data-planning-save="stock"
+                                        data-form-id="planningRowForm{{ loop.index }}" title="Save">
+                                        <i class="fa fa-check"></i>
+                                    </button>
+
+                                    <button type="button" class="planning-cancel-v6" data-planning-cancel
+                                        title="Cancel">
+                                        <i class="fa fa-times"></i>
+                                    </button>
+
+                                </div>
+
+                                {% endif %}
+
+                                {% endif %}
+
+                            </td>
+
+
+                            <!-- RM_ERP_STOCK_EDIT_HISTORY_CELL_V1 -->
+                            <td class="col-stock-edit">
+
+                                {% if not row.is_total and row.erp_stock_edit %}
+
+                                <div class="erp-edit-history-v1">
+
+                                    <div class="erp-edit-change-v1">
+                                        {{ row.erp_stock_edit.old_stock }}
+                                        &rarr;
+                                        {{ row.erp_stock_edit.new_stock }}
+                                    </div>
+
+                                    <div class="
+                            erp-edit-diff-v1
+                            {% if row.erp_stock_edit.change_qty > 0 %}
+                            positive
+                            {% elif row.erp_stock_edit.change_qty < 0 %}
+                            negative
+                            {% endif %}
+                        ">
+                                        {% if row.erp_stock_edit.change_qty > 0 %}
+                                        +
+                                        {% endif %}
+                                        {{ row.erp_stock_edit.change_qty }}
+                                    </div>
+
+                                    <div class="erp-edit-user-v1">
+                                        {{ row.erp_stock_edit.edited_by_name or '-' }}
+                                    </div>
+
+                                    <div class="erp-edit-time-v1">
+                                        {{ row.erp_stock_edit.edited_at_display or '-' }}
+                                    </div>
+
+                                </div>
+
+                                {% elif not row.is_total %}
+
+                                <span class="erp-edit-empty-v1">-</span>
+
+                                {% endif %}
+
+                            </td>
+
+
+                            <td class="
+                    raw-shortage-qty
+                    col-shortage
+                    purchase-shortage-cell
+                    {% if not row.is_total and row.shortage_qty and row.shortage_qty > 0 %}
+                    has-shortage
+                    {% elif not row.is_total %}
+                    no-shortage
+                    {% endif %}
+                ">
+                                {{ row.shortage_display }}
+                            </td>
+
+
+                            <!-- RM_PURCHASE_WEIGHT_COLUMN_V1 -->
+                            <td class="raw-shortage-qty col-weight" {% if row.purchase_weight_type=="forging_ring" %}
+                                title="Forging/Forged Ring excluded because purchase quantity is in Nos." {% elif
+                                row.purchase_weight_display=="-" and not row.is_total %}
+                                title="Weight cannot be calculated safely from the available material dimensions." {%
+                                else %} title="Calculated from Purchase Shortage using steel density 7850 kg/m?." {%
+                                endif %}>
+                                {{ row.purchase_weight_display }}
+                            </td>
+
+
+                            <td class="col-remark">
+
+                                {% if not row.is_total %}
+
+                                <div class="planning-view-v6">
+
+                                    <span class="
+                            planning-remark-value-v6
+                            {% if not row.planning_remark %}
+                            planning-empty-v6
+                            {% endif %}
+                        " title="{{ row.planning_remark or 'Add remark' }}">
+                                        {{ row.planning_remark or 'Add remark' }}
+                                    </span>
+
+                                    {% if row.stock_editable %}
+
+                                    <button type="button" class="planning-pencil-v6" data-planning-open
+                                        title="Edit Remark">
+                                        <i class="fa fa-pencil" aria-hidden="true"></i>
+                                    </button>
+
+                                    {% endif %}
+
+                                </div>
+
+                                {% if row.stock_editable %}
+
+                                <div class="planning-editor-v6 planning-remark-editor-v6" hidden>
+
+                                    <textarea maxlength="1000"
+          class="planning-remark-input-v6"
+          rows="4"
+          placeholder="Enter remark..."
+          autocomplete="off"
+          data-planning-field="planning_remark"
+          data-original="{{ row.planning_remark or '' }}">{{ row.planning_remark or '' }}</textarea>
+
+                                    <button type="button" class="planning-confirm-v6" data-planning-save="remark"
+                                        data-form-id="planningRowForm{{ loop.index }}" title="Save">
+                                        <i class="fa fa-check"></i>
+                                    </button>
+
+                                    <button type="button" class="planning-cancel-v6" data-planning-cancel
+                                        title="Cancel">
+                                        <i class="fa fa-times"></i>
+                                    </button>
+
+                                </div>
+
+                                {% endif %}
+
+                                {% endif %}
+
+                            </td>
+
+                        </tr>
+
+                        {% endfor %}
+
+                    </tbody>
+
+                </table>
+
+                <div id="rawMaterialNoResult" class="raw-material-no-result">
+                    No matching Raw Material found.
+                </div>
+
+
+            </div>
+
+            {% else %}
+
+            <div class="raw-shortage-empty">
+                No Raw Material pending Job Cards found.
+            </div>
+
+            {% endif %}
+
+        </div>
+
+
+    </div>
+
+
+    <!-- ================================================== -->
+    <!-- CUTTING PENDING -->
+    <!-- ================================================== -->
+
+    <div id="cuttingPendingPanel" class="material-planning-panel">
+
+        <div class="cutting-pending-header">
+
+            <h3 class="cutting-pending-title">
+                Cutting Pending
+            </h3>
+
+            <a href="{{ url_for('raw_material_shortage.export_cutting_pending_excel') }}"
+                class="raw-shortage-excel-btn">
+                <i class="fa fa-download" aria-hidden="true"></i>
+                Excel
+            </a>
+
+        </div>
+
+
+        <div class="cutting-pending-search">
+
+            <input type="text" id="cuttingPendingSearch" placeholder="Search Raw Material..." autocomplete="off">
+
+            <button type="button" id="cuttingPendingSearchClear" class="cutting-pending-clear">
+                Clear
+            </button>
+
+        </div>
+
+
+        <div class="raw-shortage-card">
+
+            {% if cutting_rows %}
+
+            <div class="raw-shortage-table-wrap">
+
+                <table class="raw-shortage-table" id="cuttingPendingTable">
+
+                    <thead>
+
+                        <tr>
+
+                            <th>
+                                Cutting-Pending
+                            </th>
+
+                            <th>
+                                UOM
+                            </th>
+
+                            <th>
+                                Cutting Required
+                                {{ cutting_date }}
+                            </th>
+
+                            <!-- RM_STAGE_TABS_ERP_STOCK_COLUMNS_V1 -->
+                            <th>
+                                ERP Stock
+                            </th>
+
+                            <th>
+                                Items
+                            </th>
+
+                            <th>
+                                Qty (Nos.)
+                            </th>
+
+                            <th>
+                                JC Plan
+                            </th>
+
+                            <th>
+                                Days in Stage
+                            </th>
+
+                        </tr>
+
+                    </thead>
+
+                    <tbody>
+
+                        {% for row in cutting_rows %}
+
+                        <tr {% if row.is_total %} style="font-weight:700;background:#f3f4f6;" {% endif %}>
+
+                            <td>
+                                {{ row.material }}
+                            </td>
+
+                            <td class="raw-shortage-uom">
+                                {{ row.uom }}
+                            </td>
+
+                            <td class="raw-shortage-qty">
+                                {{ row.cutting_required_display }}
+                            </td>
+
+                            <!-- RM_STAGE_TABS_ERP_STOCK_COLUMNS_V1 -->
+                            <td class="raw-shortage-qty">
+                                {% if row.is_total %}
+                                {% else %}
+                                {{ row.erp_stock_display }}
+                                {% endif %}
+                            </td>
+
+                            <td class="raw-shortage-qty">
+                                {{ row.item_count_display }}
+                            </td>
+
+                            <td class="raw-shortage-qty">
+                                {{ row.input_qty_display }}
+                            </td>
+
+                            <td>
+                                {{ row.jc_plan_display }}
+                            </td>
+
+                            <td class="raw-shortage-days">
+                                {{ row.days_in_stage }}
+                            </td>
+
+                        </tr>
+
+                        {% endfor %}
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+            <div id="cuttingPendingNoResult" class="cutting-pending-no-result">
+                No matching Cutting material found.
+            </div>
+
+            {% else %}
+
+            <div class="raw-shortage-empty">
+                No Cutting pending Job Cards found.
+            </div>
+
+            {% endif %}
+
+        </div>
+
+    </div>
+
+
+    <script>
+
+        document.addEventListener(
+            "DOMContentLoaded",
+            function () {
+
+                // =====================================================
+                // Cutting Pending tabs
+                // =====================================================
+
+                const tabs = document.querySelectorAll(
+                    ".material-planning-tab"
+                );
+
+                const panels = document.querySelectorAll(
+                    ".material-planning-panel"
+                );
+
+                tabs.forEach(function (tab) {
+
+                    tab.addEventListener(
+                        "click",
+                        function () {
+
+                            const targetId =
+                                tab.dataset.panel;
+
+                            tabs.forEach(function (item) {
+                                item.classList.remove(
+                                    "active"
+                                );
+                            });
+
+                            panels.forEach(function (panel) {
+                                panel.classList.remove(
+                                    "active"
+                                );
+                            });
+
+                            tab.classList.add(
+                                "active"
+                            );
+
+                            const target =
+                                document.getElementById(
+                                    targetId
+                                );
+
+                            if (target) {
+                                target.classList.add(
+                                    "active"
+                                );
+                            }
+                        }
+                    );
+
+                });
+
+
+                // =====================================================
+                // Cutting Pending search
+                // =====================================================
+
+                const input =
+                    document.getElementById(
+                        "cuttingPendingSearch"
+                    );
+
+                const clearButton =
+                    document.getElementById(
+                        "cuttingPendingSearchClear"
+                    );
+
+                const table =
+                    document.getElementById(
+                        "cuttingPendingTable"
+                    );
+
+                const noResult =
+                    document.getElementById(
+                        "cuttingPendingNoResult"
+                    );
+
+                if (
+                    input
+                    && clearButton
+                    && table
+                ) {
+
+                    const rows = Array.from(
+                        table.querySelectorAll(
+                            "tbody tr"
+                        )
+                    );
+
+                    function applySearch() {
+
+                        const query =
+                            input.value
+                                .trim()
+                                .toLowerCase();
+
+                        let visible = 0;
+
+                        rows.forEach(
+                            function (row) {
+
+                                const firstCell =
+                                    row.cells[0];
+
+                                const material =
+                                    firstCell
+                                        ? firstCell.textContent
+                                            .trim()
+                                            .toLowerCase()
+                                        : "";
+
+                                const matched =
+                                    !query
+                                    || material.includes(
+                                        query
+                                    );
+
+                                row.style.display =
+                                    matched
+                                        ? ""
+                                        : "none";
+
+                                if (matched) {
+                                    visible += 1;
+                                }
+
+                            }
+                        );
+
+                        if (noResult) {
+                            noResult.style.display =
+                                visible === 0
+                                    ? "block"
+                                    : "none";
+                        }
+                    }
+
+                    input.addEventListener(
+                        "input",
+                        applySearch
+                    );
+
+                    clearButton.addEventListener(
+                        "click",
+                        function () {
+
+                            input.value = "";
+                            applySearch();
+                            input.focus();
+
+                        }
+                    );
+                }
+
+            }
+        );
+
+    </script>
+
+</div>
+
+
+
+
+
+
+<script>
+
+    /* RM_PLANNING_SEARCH_FIXED_V3 */
+
+    document.addEventListener(
+        "DOMContentLoaded",
+        function () {
+
+            const input =
+                document.getElementById(
+                    "rawMaterialSearch"
+                );
+
+            const clear =
+                document.getElementById(
+                    "rawMaterialSearchClear"
+                );
+
+            const table =
+                document.getElementById(
+                    "rawMaterialTable"
+                );
+
+            const noResult =
+                document.getElementById(
+                    "rawMaterialNoResult"
+                );
+
+            const countLabel =
+                document.getElementById(
+                    "rawMaterialVisibleCount"
+                );
+
+            if (
+                !input
+                || !clear
+                || !table
+            ) {
+                return;
+            }
+
+            const rows = Array.from(
+                table.querySelectorAll(
+                    "tbody tr"
+                )
+            );
+
+            function applyFilter() {
+
+                const query =
+                    input.value
+                        .trim()
+                        .toLowerCase();
+
+                let visible = 0;
+
+                rows.forEach(
+                    function (row) {
+
+                        const isTotal =
+                            row.dataset.total === "1";
+
+                        if (isTotal) {
+
+                            row.style.display =
+                                query
+                                    ? "none"
+                                    : "";
+
+                            return;
+                        }
+
+                        const materialCell =
+                            row.querySelector(
+                                ".col-material"
+                            );
+
+                        const material =
+                            materialCell
+                                ? materialCell
+                                    .textContent
+                                    .trim()
+                                    .toLowerCase()
+                                : "";
+
+                        const matched =
+                            !query
+                            || material.includes(
+                                query
+                            );
+
+                        row.style.display =
+                            matched
+                                ? ""
+                                : "none";
+
+                        if (matched) {
+                            visible += 1;
+                        }
+
+                    }
+                );
+
+                if (countLabel) {
+
+                    countLabel.textContent =
+                        visible
+                        + (
+                            visible === 1
+                                ? " material"
+                                : " materials"
+                        );
+
+                }
+
+                if (noResult) {
+
+                    noResult.style.display =
+                        visible === 0
+                            ? "block"
+                            : "none";
+
+                }
+
+            }
+
+            input.addEventListener(
+                "input",
+                applyFilter
+            );
+
+            clear.addEventListener(
+                "click",
+                function () {
+
+                    input.value = "";
+
+                    applyFilter();
+
+                    input.focus();
+
+                }
+            );
+
+            applyFilter();
+
+        }
+    );
+
+</script>
+
+
+
+<script>
+
+    /* RM_PLANNING_UX_V6_JS */
+
+    document.addEventListener(
+        "DOMContentLoaded",
+        function () {
+
+            function rmPlanningToast(
+                message,
+                type
+            ) {
+
+                if (
+                    typeof showToast
+                    === "function"
+                ) {
+
+                    showToast(
+                        message,
+                        type
+                    );
+
+                    return;
+                }
+
+
+                if (
+                    typeof ERP !== "undefined"
+                    &&
+                    typeof ERP.toast
+                    === "function"
+                ) {
+
+                    ERP.toast(
+                        message,
+                        type
+                    );
+                }
+            }
+
+
+            // =====================================================
+            // Existing backend redirect -> JMS toast
+            // =====================================================
+
+            const feedback =
+                document.getElementById(
+                    "rmPlanningFeedback"
+                );
+
+            if (feedback) {
+
+                const status =
+                    String(
+                        feedback.dataset.status
+                        || ""
+                    ).trim();
+
+                if (status) {
+
+                    const lastSaveType =
+                        sessionStorage.getItem(
+                            "rmPlanningSaveType"
+                        );
+
+                    let message =
+                        String(
+                            feedback.dataset.message
+                            || ""
+                        ).trim();
+
+
+                    if (
+                        status === "success"
+                        &&
+                        lastSaveType === "stock"
+                    ) {
+
+                        message =
+                            "ERP Stock updated successfully.";
+                    }
+
+
+                    if (
+                        status === "success"
+                        &&
+                        lastSaveType === "remark"
+                    ) {
+
+                        message =
+                            "Remark saved successfully.";
+                    }
+
+
+                    if (!message) {
+
+                        message =
+                            status === "success"
+                                ? "Saved successfully."
+                                : "Unable to save changes.";
+                    }
+
+
+                    rmPlanningToast(
+                        message,
+                        status === "success"
+                            ? "success"
+                            : "error"
+                    );
+
+
+                    sessionStorage.removeItem(
+                        "rmPlanningSaveType"
+                    );
+
+
+                    if (
+                        window.history
+                        &&
+                        window.history.replaceState
+                    ) {
+
+                        const url =
+                            new URL(
+                                window.location.href
+                            );
+
+                        url.searchParams.delete(
+                            "planning_update"
+                        );
+
+                        url.searchParams.delete(
+                            "planning_message"
+                        );
+
+                        window.history.replaceState(
+                            {},
+                            document.title,
+                            url.pathname
+                            + url.search
+                            + url.hash
+                        );
+                    }
+                }
+            }
+
+
+            function closePlanningEditor(
+                cell,
+                restore
+            ) {
+
+                if (!cell) {
+                    return;
+                }
+
+                const view =
+                    cell.querySelector(
+                        ".planning-view-v6"
+                    );
+
+                const editor =
+                    cell.querySelector(
+                        ".planning-editor-v6"
+                    );
+
+                const input =
+                    editor
+                        ? editor.querySelector(
+                            "[data-planning-field]"
+                        )
+                        : null;
+
+
+                if (
+                    restore
+                    &&
+                    input
+                ) {
+
+                    input.value =
+                        input.dataset.original
+                        || "";
+                }
+
+
+                if (editor) {
+                    editor.hidden = true;
+                }
+
+
+                if (view) {
+                    view.style.display = "";
+                }
+            }
+
+
+            function closeOtherPlanningEditors(
+                keepCell
+            ) {
+
+                document
+                    .querySelectorAll(
+                        "#rawMaterialTable td"
+                    )
+                    .forEach(
+                        function (cell) {
+
+                            if (
+                                cell !== keepCell
+                                &&
+                                cell.querySelector(
+                                    ".planning-editor-v6"
+                                )
+                            ) {
+
+                                closePlanningEditor(
+                                    cell,
+                                    true
+                                );
+                            }
+                        }
+                    );
+            }
+
+
+            // =====================================================
+            // Open
+            // =====================================================
+
+            document
+                .querySelectorAll(
+                    "[data-planning-open]"
+                )
+                .forEach(
+                    function (button) {
+
+                        button.addEventListener(
+                            "click",
+                            function () {
+
+                                const cell =
+                                    button.closest(
+                                        "td"
+                                    );
+
+                                if (!cell) {
+                                    return;
+                                }
+
+
+                                closeOtherPlanningEditors(
+                                    cell
+                                );
+
+
+                                const view =
+                                    cell.querySelector(
+                                        ".planning-view-v6"
+                                    );
+
+                                const editor =
+                                    cell.querySelector(
+                                        ".planning-editor-v6"
+                                    );
+
+
+                                if (!editor) {
+                                    return;
+                                }
+
+
+                                if (view) {
+                                    view.style.display =
+                                        "none";
+                                }
+
+
+                                editor.hidden = false;
+
+
+                                const input =
+                                    editor.querySelector(
+                                        "[data-planning-field]"
+                                    );
+
+
+                                if (input) {
+
+                                    input.focus();
+
+                                    if (
+                                        typeof input.select
+                                        === "function"
+                                    ) {
+
+                                        input.select();
+                                    }
+                                }
+                            }
+                        );
+                    }
+                );
+
+
+            // =====================================================
+            // Cancel
+            // =====================================================
+
+            document
+                .querySelectorAll(
+                    "[data-planning-cancel]"
+                )
+                .forEach(
+                    function (button) {
+
+                        button.addEventListener(
+                            "click",
+                            function () {
+
+                                closePlanningEditor(
+                                    button.closest(
+                                        "td"
+                                    ),
+                                    true
+                                );
+                            }
+                        );
+                    }
+                );
+
+
+            // =====================================================
+            // Save
+            // =====================================================
+
+            document
+                .querySelectorAll(
+                    "[data-planning-save]"
+                )
+                .forEach(
+                    function (button) {
+
+                        button.addEventListener(
+                            "click",
+                            function () {
+
+                                const editor =
+                                    button.closest(
+                                        ".planning-editor-v6"
+                                    );
+
+                                const input =
+                                    editor
+                                        ? editor.querySelector(
+                                            "[data-planning-field]"
+                                        )
+                                        : null;
+
+                                const form =
+                                    document.getElementById(
+                                        button.dataset.formId
+                                    );
+
+
+                                if (
+                                    !input
+                                    ||
+                                    !form
+                                ) {
+
+                                    rmPlanningToast(
+                                        "Unable to save this row.",
+                                        "error"
+                                    );
+
+                                    return;
+                                }
+
+
+                                const field =
+                                    input.dataset.planningField;
+
+                                const hidden =
+                                    form.querySelector(
+                                        '[data-hidden-planning="'
+                                        + field
+                                        + '"]'
+                                    );
+
+
+                                if (!hidden) {
+
+                                    rmPlanningToast(
+                                        "Unable to locate this field.",
+                                        "error"
+                                    );
+
+                                    return;
+                                }
+
+
+                                const current =
+                                    String(
+                                        input.value
+                                        || ""
+                                    ).trim();
+
+                                const original =
+                                    String(
+                                        input.dataset.original
+                                        || ""
+                                    ).trim();
+
+
+                                if (
+                                    field === "erp_stock"
+                                    &&
+                                    current === ""
+                                ) {
+
+                                    rmPlanningToast(
+                                        "ERP Stock cannot be blank.",
+                                        "error"
+                                    );
+
+                                    input.focus();
+
+                                    return;
+                                }
+
+
+                                // Do not send unchanged values.
+                                if (
+                                    current === original
+                                ) {
+
+                                    closePlanningEditor(
+                                        button.closest(
+                                            "td"
+                                        ),
+                                        false
+                                    );
+
+                                    return;
+                                }
+
+
+                                hidden.value =
+                                    current;
+
+
+                                sessionStorage.setItem(
+                                    "rmPlanningSaveType",
+                                    button.dataset.planningSave
+                                );
+
+
+                                button.disabled =
+                                    true;
+
+                                button.innerHTML =
+                                    '<i class="fa fa-spinner fa-spin"></i>';
+
+
+                                form.submit();
+                            }
+                        );
+                    }
+                );
+
+
+            // =====================================================
+            // Keyboard
+            // =====================================================
+
+            document
+                .querySelectorAll(
+                    "[data-planning-field]"
+                )
+                .forEach(
+                    function (input) {
+
+                        input.addEventListener(
+                            "keydown",
+                            function (event) {
+
+                                const editor =
+                                    input.closest(
+                                        ".planning-editor-v6"
+                                    );
+
+                                if (!editor) {
+                                    return;
+                                }
+
+
+                                if (
+                                    event.key
+                                    === "Escape"
+                                ) {
+
+                                    event.preventDefault();
+
+                                    closePlanningEditor(
+                                        input.closest(
+                                            "td"
+                                        ),
+                                        true
+                                    );
+                                }                                if (
+                                    event.key
+                                    === "Enter"
+                                ) {
+
+                                    if (
+                                        input.tagName === "TEXTAREA"
+                                        &&
+                                        event.shiftKey
+                                    ) {
+                                        event.stopPropagation();
+                                        return;
+                                    }
+
+                                    event.preventDefault();
+
+                                    const save =
+                                        editor.querySelector(
+                                            "[data-planning-save]"
+                                        );
+
+                                    if (save) {
+                                        save.click();
+                                    }
+                                }
+                            }
+                        );
+                    }
+                );
+
+        }
+    );
+
+</script>
+
+
+
+<script>
+
+    /* RM_THREE_TAB_RAW_SEARCH_V1 */
+
+    document.addEventListener(
+        "DOMContentLoaded",
+        function () {
+
+            const input =
+                document.getElementById(
+                    "rawPlanningSearch"
+                );
+
+            const clear =
+                document.getElementById(
+                    "rawPlanningSearchClear"
+                );
+
+            const table =
+                document.getElementById(
+                    "rawPlanningTable"
+                );
+
+            const noResult =
+                document.getElementById(
+                    "rawPlanningNoResult"
+                );
+
+
+            if (
+                !input
+                || !clear
+                || !table
+            ) {
+                return;
+            }
+
+
+            const rows = Array.from(
+                table.querySelectorAll(
+                    "tbody tr"
+                )
+            );
+
+
+            function applySearch() {
+
+                const query =
+                    input.value
+                        .trim()
+                        .toLowerCase();
+
+                let visible = 0;
+
+
+                rows.forEach(
+                    function (row) {
+
+                        const isTotal =
+                            row.dataset.total
+                            === "1";
+
+
+                        if (isTotal) {
+
+                            row.style.display =
+                                query
+                                    ? "none"
+                                    : "";
+
+                            return;
+                        }
+
+
+                        const material =
+                            row.cells[0]
+                                ? row.cells[0]
+                                    .textContent
+                                    .trim()
+                                    .toLowerCase()
+                                : "";
+
+
+                        const matched =
+                            !query
+                            || material.includes(
+                                query
+                            );
+
+
+                        row.style.display =
+                            matched
+                                ? ""
+                                : "none";
+
+
+                        if (matched) {
+                            visible += 1;
+                        }
+
+                    }
+                );
+
+
+                if (noResult) {
+
+                    noResult.style.display =
+                        visible === 0
+                            ? "block"
+                            : "none";
+                }
+            }
+
+
+            input.addEventListener(
+                "input",
+                applySearch
+            );
+
+
+            clear.addEventListener(
+                "click",
+                function () {
+
+                    input.value = "";
+
+                    applySearch();
+
+                    input.focus();
+                }
+            );
+
+        }
+    );
+
+</script>
+
+
+
+<script>
+
+    /* RM_ACTIVE_TAB_PERSIST_V1 */
+
+    document.addEventListener(
+        "DOMContentLoaded",
+        function () {
+
+            const STORAGE_KEY =
+                "rmShortageActiveTabV1";
+
+
+            const tabs = Array.from(
+                document.querySelectorAll(
+                    ".material-planning-tab"
+                )
+            );
+
+
+            const panels = Array.from(
+                document.querySelectorAll(
+                    ".material-planning-panel"
+                )
+            );
+
+
+            if (
+                tabs.length === 0
+                || panels.length === 0
+            ) {
+                return;
+            }
+
+
+            function activateTab(
+                panelId,
+                saveSelection
+            ) {
+
+                const targetPanel =
+                    document.getElementById(
+                        panelId
+                    );
+
+
+                const targetTab =
+                    tabs.find(
+                        function (tab) {
+
+                            return (
+                                tab.dataset.panel
+                                === panelId
+                            );
+                        }
+                    );
+
+
+                if (
+                    !targetPanel
+                    || !targetTab
+                ) {
+                    return;
+                }
+
+
+                tabs.forEach(
+                    function (tab) {
+
+                        tab.classList.toggle(
+                            "active",
+                            tab === targetTab
+                        );
+                    }
+                );
+
+
+                panels.forEach(
+                    function (panel) {
+
+                        panel.classList.toggle(
+                            "active",
+                            panel.id === panelId
+                        );
+                    }
+                );
+
+
+                if (saveSelection) {
+
+                    sessionStorage.setItem(
+                        STORAGE_KEY,
+                        panelId
+                    );
+                }
+            }
+
+
+            // Save every tab selection.
+            tabs.forEach(
+                function (tab) {
+
+                    tab.addEventListener(
+                        "click",
+                        function () {
+
+                            const panelId =
+                                tab.dataset.panel;
+
+                            if (panelId) {
+
+                                activateTab(
+                                    panelId,
+                                    true
+                                );
+                            }
+                        }
+                    );
+                }
+            );
+
+
+            // Restore tab after refresh / redirect.
+            const savedPanel =
+                sessionStorage.getItem(
+                    STORAGE_KEY
+                );
+
+
+            if (
+                savedPanel
+                && document.getElementById(
+                    savedPanel
+                )
+            ) {
+
+                activateTab(
+                    savedPanel,
+                    false
+                );
+            }
+
+        }
+    );
+
+</script>
+
+
+
+<script>
+
+    /* RM_THREE_TAB_FULL_HEIGHT_V1 */
+
+    (function () {
+
+        function resizePlanningTable() {
+
+            window.requestAnimationFrame(
+                function () {
+
+                    const panel =
+                        document.querySelector(
+                            ".material-planning-panel.active"
+                        );
+
+                    if (!panel) {
+                        return;
+                    }
+
+
+                    const wrap =
+                        panel.querySelector(
+                            ".raw-shortage-table-wrap"
+                        );
+
+                    if (!wrap) {
+                        return;
+                    }
+
+
+                    const rect =
+                        wrap.getBoundingClientRect();
+
+
+                    const available =
+                        Math.max(
+                            240,
+                            window.innerHeight
+                            - rect.top
+                            - 18
+                        );
+
+
+                    /*
+                     * Inline !important is intentional because older
+                     * RM CSS already contains max-height !important.
+                     */
+                    wrap.style.setProperty(
+                        "height",
+                        available + "px",
+                        "important"
+                    );
+
+                    wrap.style.setProperty(
+                        "max-height",
+                        available + "px",
+                        "important"
+                    );
+
+                    wrap.style.setProperty(
+                        "overflow-x",
+                        "hidden",
+                        "important"
+                    );
+
+                    wrap.style.setProperty(
+                        "overflow-y",
+                        "auto",
+                        "important"
+                    );
+                }
+            );
+        }
+
+
+        document.addEventListener(
+            "DOMContentLoaded",
+            function () {
+
+                resizePlanningTable();
+
+
+                document
+                    .querySelectorAll(
+                        ".material-planning-tab"
+                    )
+                    .forEach(
+                        function (tab) {
+
+                            tab.addEventListener(
+                                "click",
+                                function () {
+
+                                    setTimeout(
+                                        resizePlanningTable,
+                                        0
+                                    );
+                                }
+                            );
+                        }
+                    );
+            }
+        );
+
+
+        window.addEventListener(
+            "resize",
+            resizePlanningTable
+        );
+
+    })();
+
+</script>
+
+
+<script>
+
+    /* ==========================================================
+       RM_COLUMN_FILTERS_V1
+       Excel-style column filters for:
+       - Raw Material Planning
+       - Cutting Pending
+       - Purchase Planning
+       ========================================================== */
+
+    (function () {
+
+        "use strict";
+
+        const TABLE_IDS = [
+            "rawPlanningTable",
+            "cuttingPendingTable",
+            "rawMaterialTable"
+        ];
+
+        const filterState = {};
+
+        let openMenu = null;
+
+
+        function getTableState(tableId) {
+
+            if (!filterState[tableId]) {
+                filterState[tableId] = {};
+            }
+
+            return filterState[tableId];
+        }
+
+
+        function getDataRows(table) {
+
+            if (!table || !table.tBodies.length) {
+                return [];
+            }
+
+            return Array.from(
+                table.tBodies[0].rows
+            ).filter(function (row) {
+
+                return row.dataset.total !== "1";
+
+            });
+        }
+
+
+        function cleanCellValue(value) {
+
+            return String(value || "")
+                .replace(/\s+/g, " ")
+                .trim();
+
+        }
+
+
+        function getCellValues(table, columnIndex) {
+
+            const values = new Set();
+
+            getDataRows(table).forEach(function (row) {
+
+                const cell = row.cells[columnIndex];
+
+                if (!cell) {
+                    return;
+                }
+
+                const value = cleanCellValue(
+                    cell.textContent
+                );
+
+                values.add(
+                    value || "(Blank)"
+                );
+
+            });
+
+            return Array.from(values).sort(
+                function (a, b) {
+
+                    return a.localeCompare(
+                        b,
+                        undefined,
+                        {
+                            numeric: true,
+                            sensitivity: "base"
+                        }
+                    );
+
+                }
+            );
+
+        }
+
+
+        function isColumnFiltered(
+            tableId,
+            columnIndex
+        ) {
+
+            const state =
+                getTableState(tableId);
+
+            return (
+                Array.isArray(
+                    state[columnIndex]
+                )
+                &&
+                state[columnIndex].length > 0
+            );
+
+        }
+
+
+        function rowMatchesFilters(
+            table,
+            row
+        ) {
+
+            const state =
+                getTableState(table.id);
+
+            for (
+                const columnIndex
+                of Object.keys(state)
+            ) {
+
+                const selected =
+                    state[columnIndex];
+
+                if (
+                    !Array.isArray(selected)
+                    || selected.length === 0
+                ) {
+                    continue;
+                }
+
+                const cell =
+                    row.cells[
+                    Number(columnIndex)
+                    ];
+
+                const value = cleanCellValue(
+                    cell
+                        ? cell.textContent
+                        : ""
+                ) || "(Blank)";
+
+                if (
+                    !selected.includes(value)
+                ) {
+                    return false;
+                }
+
+            }
+
+            return true;
+
+        }
+
+
+        function applyAllFilters(table) {
+
+            if (!table) {
+                return;
+            }
+
+            const rows =
+                getDataRows(table);
+
+            let visible = 0;
+
+            rows.forEach(function (row) {
+
+                const matched =
+                    rowMatchesFilters(
+                        table,
+                        row
+                    );
+
+                row.style.display =
+                    matched
+                        ? ""
+                        : "none";
+
+                if (matched) {
+                    visible += 1;
+                }
+
+            });
+
+
+            /*
+             * Keep TOTAL row visible,
+             * exactly like a fixed summary row.
+             */
+
+            const totalRow =
+                table.tBodies[0].querySelector(
+                    'tr[data-total="1"]'
+                );
+
+            if (totalRow) {
+                totalRow.style.display = "";
+            }
+
+
+            updateFilterButtons(
+                table
+            );
+
+
+            /*
+             * Existing top search boxes must
+             * continue to work together with
+             * column filters.
+             */
+
+            window.setTimeout(
+                function () {
+
+                    applyExistingSearch(
+                        table
+                    );
+
+                },
+                0
+            );
+
+        }
+
+
+        function applyExistingSearch(table) {
+
+            let input = null;
+
+            if (
+                table.id
+                === "rawMaterialTable"
+            ) {
+
+                input =
+                    document.getElementById(
+                        "rawMaterialSearch"
+                    );
+
+            } else if (
+                table.id
+                === "cuttingPendingTable"
+            ) {
+
+                input =
+                    document.getElementById(
+                        "cuttingPendingSearch"
+                    );
+
+            }
+
+
+            if (!input) {
+                return;
+            }
+
+
+            const query =
+                String(
+                    input.value || ""
+                )
+                    .trim()
+                    .toLowerCase();
+
+
+            if (!query) {
+                return;
+            }
+
+
+            getDataRows(table).forEach(
+                function (row) {
+
+                    if (
+                        row.style.display
+                        === "none"
+                    ) {
+                        return;
+                    }
+
+                    const text =
+                        cleanCellValue(
+                            row.textContent
+                        ).toLowerCase();
+
+                    if (
+                        !text.includes(query)
+                    ) {
+
+                        row.style.display =
+                            "none";
+
+                    }
+
+                }
+            );
+
+        }
+
+
+        function closeFilterMenu() {
+
+            if (openMenu) {
+
+                openMenu.remove();
+                openMenu = null;
+
+            }
+
+        }
+
+
+        function positionMenu(
+            button,
+            menu
+        ) {
+
+            const edge = 12;
+            const gap = 5;
+
+            const rect =
+                button.getBoundingClientRect();
+
+
+            const availableWidth =
+                window.innerWidth
+                - (edge * 2);
+
+            const menuWidth =
+                Math.min(
+                    260,
+                    availableWidth
+                );
+
+
+            let left =
+                rect.left;
+
+
+            if (
+                left + menuWidth
+                > window.innerWidth - edge
+            ) {
+
+                left =
+                    window.innerWidth
+                    - menuWidth
+                    - edge;
+
+            }
+
+
+            if (left < edge) {
+                left = edge;
+            }
+
+
+            menu.style.width =
+                `${menuWidth}px`;
+
+            menu.style.maxHeight =
+                `${
+                    Math.min(
+                        330,
+                        Math.max(
+                            220,
+                            window.innerHeight
+                            - (edge * 2)
+                        )
+                    )
+                }px`;
+
+            menu.style.left =
+                `${left}px`;
+
+
+            /*
+             * Put menu temporarily inside viewport
+             * so its real height can be measured.
+             */
+            menu.style.top =
+                `${edge}px`;
+
+
+            const menuHeight =
+                menu.getBoundingClientRect()
+                    .height;
+
+
+            let top =
+                rect.bottom + gap;
+
+
+            /*
+             * Not enough room below?
+             * Open upward.
+             */
+            if (
+                top + menuHeight
+                > window.innerHeight - edge
+            ) {
+
+                top =
+                    rect.top
+                    - menuHeight
+                    - gap;
+
+            }
+
+
+            /*
+             * Final viewport clamp.
+             */
+            if (top < edge) {
+                top = edge;
+            }
+
+
+            if (
+                top + menuHeight
+                > window.innerHeight - edge
+            ) {
+
+                top =
+                    Math.max(
+                        edge,
+                        window.innerHeight
+                        - menuHeight
+                        - edge
+                    );
+
+            }
+
+
+            menu.style.top =
+                `${top}px`;
+
+        }
+
+
+        function openFilterMenu(
+            table,
+            th,
+            columnIndex,
+            button
+        ) {
+
+            closeFilterMenu();
+
+
+            const values =
+                getCellValues(
+                    table,
+                    columnIndex
+                );
+
+
+            const state =
+                getTableState(table.id);
+
+
+            const existing =
+                Array.isArray(
+                    state[columnIndex]
+                )
+                    ? [...state[columnIndex]]
+                    : [...values];
+
+
+            const menu =
+                document.createElement(
+                    "div"
+                );
+
+            menu.className =
+                "rm-column-filter-menu-v1";
+
+
+            menu.innerHTML = `
+
+            <div class="rm-column-filter-title-v1">
+                ${escapeFilterHtml(
+                th.dataset.filterLabel
+                || th.textContent.trim()
+            )}
+            </div>
+
+            <input
+                type="text"
+                class="rm-column-filter-search-v1"
+                placeholder="Search values..."
+                autocomplete="off"
+            >
+
+            <div class="rm-column-filter-actions-v1">
+
+                <button
+                    type="button"
+                    data-rm-filter-select-all
+                >
+                    Select All
+                </button>
+
+                <button
+                    type="button"
+                    data-rm-filter-clear-all
+                >
+                    Clear All
+                </button>
+
+            </div>
+
+            <div
+                class="rm-column-filter-count-v1"
+            >
+                ${values.length} values
+            </div>
+
+            <div
+                class="rm-column-filter-values-v1"
+            ></div>
+
+            <div class="rm-column-filter-footer-v1">
+
+                <button
+                    type="button"
+                    class="rm-column-filter-clear-v1"
+                    data-rm-filter-reset
+                >
+                    Reset
+                </button>
+
+                <button
+                    type="button"
+                    class="rm-column-filter-apply-v1"
+                    data-rm-filter-apply
+                >
+                    Apply
+                </button>
+
+            </div>
+
+        `;
+
+
+            document.body.appendChild(
+                menu
+            );
+
+            openMenu = menu;
+
+
+            const valuesBox =
+                menu.querySelector(
+                    ".rm-column-filter-values-v1"
+                );
+
+            const searchInput =
+                menu.querySelector(
+                    ".rm-column-filter-search-v1"
+                );
+
+
+            function renderValues() {
+
+                const search =
+                    String(
+                        searchInput.value
+                        || ""
+                    )
+                        .trim()
+                        .toLowerCase();
+
+
+                const filteredValues =
+                    values.filter(
+                        function (value) {
+
+                            return (
+                                !search
+                                ||
+                                value
+                                    .toLowerCase()
+                                    .includes(
+                                        search
+                                    )
+                            );
+
+                        }
+                    );
+
+
+                if (
+                    filteredValues.length === 0
+                ) {
+
+                    valuesBox.innerHTML = `
+                    <div
+                        class="
+                            rm-column-filter-empty-v1
+                        "
+                    >
+                        No matching values
+                    </div>
+                `;
+
+                    return;
+                }
+
+
+                valuesBox.innerHTML =
+                    filteredValues.map(
+                        function (value) {
+
+                            const checked =
+                                existing.includes(
+                                    value
+                                );
+
+                            return `
+                            <label
+                                class="
+                                    rm-column-filter-value-v1
+                                "
+                            >
+
+                                <input
+                                    type="checkbox"
+                                    value="${escapeFilterAttr(
+                                value
+                            )}"
+                                    ${checked
+                                    ? "checked"
+                                    : ""
+                                }
+                                >
+
+                                <span
+                                    title="${escapeFilterAttr(
+                                    value
+                                )}"
+                                >
+                                    ${escapeFilterHtml(
+                                    value
+                                )}
+                                </span>
+
+                            </label>
+                        `;
+
+                        }
+                    ).join("");
+
+            }
+
+
+            function getCheckedValues() {
+
+                return Array.from(
+                    valuesBox.querySelectorAll(
+                        "input[type='checkbox']:checked"
+                    )
+                ).map(
+                    function (input) {
+                        return input.value;
+                    }
+                );
+
+            }
+
+
+            searchInput.addEventListener(
+                "input",
+                renderValues
+            );
+
+
+            menu.querySelector(
+                "[data-rm-filter-select-all]"
+            ).addEventListener(
+                "click",
+                function () {
+
+                    valuesBox
+                        .querySelectorAll(
+                            "input[type='checkbox']"
+                        )
+                        .forEach(
+                            function (input) {
+                                input.checked =
+                                    true;
+                            }
+                        );
+
+                }
+            );
+
+
+            menu.querySelector(
+                "[data-rm-filter-clear-all]"
+            ).addEventListener(
+                "click",
+                function () {
+
+                    valuesBox
+                        .querySelectorAll(
+                            "input[type='checkbox']"
+                        )
+                        .forEach(
+                            function (input) {
+                                input.checked =
+                                    false;
+                            }
+                        );
+
+                }
+            );
+
+
+            menu.querySelector(
+                "[data-rm-filter-reset]"
+            ).addEventListener(
+                "click",
+                function () {
+
+                    delete state[
+                        columnIndex
+                    ];
+
+                    closeFilterMenu();
+
+                    applyAllFilters(
+                        table
+                    );
+
+                }
+            );
+
+
+            menu.querySelector(
+                "[data-rm-filter-apply]"
+            ).addEventListener(
+                "click",
+                function () {
+
+                    const selected =
+                        getCheckedValues();
+
+
+                    /*
+                     * All selected = no restriction.
+                     * This keeps the state clean.
+                     */
+
+                    if (
+                        selected.length
+                        === values.length
+                    ) {
+
+                        delete state[
+                            columnIndex
+                        ];
+
+                    } else {
+
+                        state[
+                            columnIndex
+                        ] = selected;
+
+                    }
+
+
+                    closeFilterMenu();
+
+                    applyAllFilters(
+                        table
+                    );
+
+                }
+            );
+
+
+            menu.addEventListener(
+                "click",
+                function (event) {
+
+                    event.stopPropagation();
+
+                }
+            );
+
+
+            renderValues();
+
+            positionMenu(
+                button,
+                menu
+            );
+
+
+            searchInput.focus();
+
+        }
+
+
+        function updateFilterButtons(
+            table
+        ) {
+
+            const state =
+                getTableState(
+                    table.id
+                );
+
+
+            table.querySelectorAll(
+                ".rm-column-filter-btn-v1"
+            ).forEach(
+                function (button) {
+
+                    const index =
+                        Number(
+                            button.dataset.columnIndex
+                        );
+
+                    const active =
+                        isColumnFiltered(
+                            table.id,
+                            index
+                        );
+
+                    button.classList.toggle(
+                        "active",
+                        active
+                    );
+
+                    button.innerHTML =
+                        active
+                            ? '<i class="fa fa-filter"></i>'
+                            : '<i class="fa fa-filter"></i>';
+
+                    button.title =
+                        active
+                            ? "Filter applied"
+                            : "Filter";
+
+                }
+            );
+
+        }
+
+
+        function addFilterButtons(
+            table
+        ) {
+
+            if (!table || !table.tHead) {
+                return;
+            }
+
+
+            const headerRow =
+                table.tHead.rows[0];
+
+            if (!headerRow) {
+                return;
+            }
+
+
+            Array.from(
+                headerRow.cells
+            ).forEach(
+                function (th, index) {
+
+                    /*
+                     * RM_COLUMN_FILTER_INDEX_FIX_V1
+                     *
+                     * A header may already carry a filter button while
+                     * sitting at a NEW position, because the Purchase
+                     * Planning script moves ERP Stock Edit after Remark
+                     * once the page has loaded.
+                     *
+                     * Refresh the stored column index instead of
+                     * skipping, otherwise every filter after the moved
+                     * column reads the wrong cells.
+                     */
+
+                    const existingWrap =
+                        th.querySelector(
+                            ".rm-column-filter-wrap-v1"
+                        );
+
+                    if (existingWrap) {
+
+                        const existingButton =
+                            existingWrap.querySelector(
+                                ".rm-column-filter-btn-v1"
+                            );
+
+                        if (existingButton) {
+
+                            existingButton.dataset.columnIndex =
+                                String(index);
+                        }
+
+                        th.dataset.filterLabel =
+                            cleanCellValue(
+                                th.textContent
+                            );
+
+                        return;
+                    }
+
+
+                    const label =
+                        cleanCellValue(
+                            th.textContent
+                        );
+
+
+                    th.dataset.filterLabel =
+                        label;
+
+
+                    th.classList.add(
+                        "rm-column-filter-th-v1"
+                    );
+
+
+                    const wrap =
+                        document.createElement(
+                            "span"
+                        );
+
+                    wrap.className =
+                        "rm-column-filter-wrap-v1";
+
+
+                    const button =
+                        document.createElement(
+                            "button"
+                        );
+
+                    button.type =
+                        "button";
+
+                    button.className =
+                        "rm-column-filter-btn-v1";
+
+                    button.dataset.columnIndex =
+                        String(index);
+
+                    button.title =
+                        "Filter";
+
+
+                    button.innerHTML =
+                        '<i class="fa fa-filter"></i>';
+
+
+                    button.addEventListener(
+                        "click",
+                        function (event) {
+
+                            event.preventDefault();
+                            event.stopPropagation();
+
+                            /*
+                             * RM_COLUMN_FILTER_INDEX_FIX_V1
+                             * Use the CURRENT index, not the one
+                             * captured when this handler was created.
+                             */
+                            const liveIndex =
+                                Number(
+                                    button.dataset.columnIndex
+                                );
+
+                            openFilterMenu(
+                                table,
+                                button.closest("th") || th,
+                                liveIndex,
+                                button
+                            );
+
+                        }
+                    );
+
+
+                    wrap.appendChild(
+                        button
+                    );
+
+                    th.appendChild(
+                        wrap
+                    );
+
+                }
+            );
+
+
+            updateFilterButtons(
+                table
+            );
+
+        }
+
+
+        function escapeFilterHtml(
+            value
+        ) {
+
+            return String(value)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#039;");
+
+        }
+
+
+        function escapeFilterAttr(
+            value
+        ) {
+
+            return escapeFilterHtml(
+                value
+            );
+
+        }
+
+
+        function initColumnFilters() {
+
+            TABLE_IDS.forEach(
+                function (tableId) {
+
+                    const table =
+                        document.getElementById(
+                            tableId
+                        );
+
+                    if (!table) {
+                        return;
+                    }
+
+                    addFilterButtons(
+                        table
+                    );
+
+                }
+            );
+
+        }
+
+
+        document.addEventListener(
+            "click",
+            function () {
+                closeFilterMenu();
+            }
+        );
+
+
+        document.addEventListener(
+            "keydown",
+            function (event) {
+
+                if (
+                    event.key === "Escape"
+                ) {
+                    closeFilterMenu();
+                }
+
+            }
+        );
+
+
+        window.addEventListener(
+            "resize",
+            function () {
+
+                closeFilterMenu();
+
+            }
+        );
+
+
+        document.addEventListener(
+            "DOMContentLoaded",
+            function () {
+
+                /*
+                 * Existing template scripts render
+                 * all rows server-side, so initialize
+                 * after DOM is ready.
+                 */
+
+                initColumnFilters();
+
+
+                /*
+                 * Existing top search fields:
+                 * re-apply column filters after the
+                 * old search handler executes.
+                 */
+
+                [
+                    "rawMaterialSearch",
+                    "cuttingPendingSearch"
+                ].forEach(
+                    function (inputId) {
+
+                        const input =
+                            document.getElementById(
+                                inputId
+                            );
+
+                        if (!input) {
+                            return;
+                        }
+
+                        input.addEventListener(
+                            "input",
+                            function () {
+
+                                window.setTimeout(
+                                    function () {
+
+                                        TABLE_IDS.forEach(
+                                            function (tableId) {
+
+                                                const table =
+                                                    document.getElementById(
+                                                        tableId
+                                                    );
+
+                                                if (table) {
+                                                    applyAllFilters(
+                                                        table
+                                                    );
+                                                }
+
+                                            }
+                                        );
+
+                                    },
+                                    20
+                                );
+
+                            }
+                        );
+
+                    }
+                );
+
+            }
+        );
+
+
+        /*
+         * Expose refresh function so existing tab
+         * switching can re-check the headers.
+         */
+
+        window.refreshRMColumnFilters =
+            initColumnFilters;
+
+
+    })();
+
+</script>
+
+
+
+
+
+<!-- NMTG_RM_FINAL_GRID_V5_START -->
+<style id="nmtg-rm-final-grid-v5-css">
+/* NMTG_RM_FINAL_GRID_V5_CSS */
+
+#rawPlanningPanel .raw-shortage-table-wrap,
+#cuttingPendingPanel .raw-shortage-table-wrap,
+#purchasePlanningPanel .raw-shortage-table-wrap {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: auto !important;
+    overflow-y: auto !important;
+    box-sizing: border-box !important;
+}
+
+#rawPlanningTable,
+#cuttingPendingTable,
+#rawMaterialTable {
+    table-layout: fixed !important;
+    max-width: none !important;
+    border-collapse: collapse !important;
+}
+
+#rawPlanningTable th,
+#rawPlanningTable td,
+#cuttingPendingTable th,
+#cuttingPendingTable td,
+#rawMaterialTable th,
+#rawMaterialTable td {
+    box-sizing: border-box !important;
+    padding: 6px 8px !important;
+    font-size: 12px !important;
+    line-height: 1.25 !important;
+    vertical-align: middle !important;
+}
+
+#rawPlanningTable thead th,
+#cuttingPendingTable thead th,
+#rawMaterialTable thead th {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 30 !important;
+    background: #f7f8fa !important;
+    font-weight: 700 !important;
+    text-align: center !important;
+    white-space: normal !important;
+    border-bottom: 1px solid #cfd6df !important;
+}
+
+#rawPlanningTable tbody tr:hover,
+#cuttingPendingTable tbody tr:hover,
+#rawMaterialTable tbody tr:hover {
+    background: #f8fafc !important;
+}
+
+#rawPlanningTable .raw-shortage-uom,
+#rawPlanningTable .raw-shortage-qty,
+#rawPlanningTable .raw-shortage-days,
+#cuttingPendingTable .raw-shortage-uom,
+#cuttingPendingTable .raw-shortage-qty,
+#cuttingPendingTable .raw-shortage-days,
+#rawMaterialTable .raw-shortage-uom,
+#rawMaterialTable .raw-shortage-qty,
+#rawMaterialTable .raw-shortage-days {
+    white-space: nowrap !important;
+}
+
+.nmtg-rm-final-resizer-v5 {
+    position: absolute !important;
+    top: 0 !important;
+    right: -4px !important;
+    width: 9px !important;
+    height: 100% !important;
+    cursor: col-resize !important;
+    z-index: 99999 !important;
+    user-select: none !important;
+    touch-action: none !important;
+}
+
+.nmtg-rm-final-resizer-v5:hover {
+    background: rgba(23, 63, 107, 0.20) !important;
+}
+
+body.nmtg-rm-final-resizing-v5,
+body.nmtg-rm-final-resizing-v5 * {
+    cursor: col-resize !important;
+    user-select: none !important;
+}
+
+#rawMaterialTable .planning-view-v6 {
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+}
+
+#rawMaterialTable .planning-remark-value-v6 {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    display: block !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+    word-break: normal !important;
+    overflow: auto !important;
+    text-overflow: clip !important;
+    max-height: 78px !important;
+    line-height: 1.3 !important;
+}
+
+#rawMaterialTable .planning-pencil-v6 {
+    flex: 0 0 22px !important;
+    width: 22px !important;
+    height: 22px !important;
+}
+
+#rawMaterialTable .planning-remark-editor-v6 {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 24px 24px !important;
+    gap: 5px !important;
+    align-items: start !important;
+    width: 100% !important;
+}
+
+#rawMaterialTable textarea.planning-remark-input-v6,
+#rawMaterialTable input.planning-remark-input-v6 {
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 82px !important;
+    height: 82px !important;
+    box-sizing: border-box !important;
+    resize: vertical !important;
+    overflow-y: auto !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+    line-height: 1.35 !important;
+    font-family: inherit !important;
+    font-size: 12px !important;
+    padding: 6px 7px !important;
+    border: 1px solid #94a3b8 !important;
+    border-radius: 5px !important;
+    background: #ffffff !important;
+}
+
+#rawMaterialTable .planning-confirm-v6,
+#rawMaterialTable .planning-cancel-v6 {
+    width: 24px !important;
+    height: 24px !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+}
+
+#rawMaterialTable .col-remark {
+    vertical-align: top !important;
+}
+
+#rawPlanningTable th,
+#cuttingPendingTable th,
+#rawMaterialTable th {
+    position: relative !important;
+}
+
+</style>
+<script id="nmtg-rm-final-grid-v5-script">
+(function () {
+    "use strict";
+
+    var TABLE_IDS = [
+        "rawPlanningTable",
+        "cuttingPendingTable",
+        "rawMaterialTable"
+    ];
+
+    var STORAGE_PREFIX = "nmtg_rm_erpnext_grid_v5:";
+    var MIN_WIDTH = 55;
+
+    var DEFAULT_WIDTHS = {
+        rawPlanningTable: [300, 70, 125, 115, 75, 85, 190, 80],
+        cuttingPendingTable: [300, 70, 135, 115, 75, 85, 190, 80],
+        rawMaterialTable: [55, 280, 65, 60, 120, 120, 125, 105, 220, 100]
+    };
+
+    function getTable(id) {
+        return document.getElementById(id);
+    }
+
+    function cleanText(value) {
+        return String(value || "")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
+
+    function getHeaderKey(table, th, index) {
+        var className = String(th.className || "");
+        var label = cleanText(th.textContent).toLowerCase();
+        return table.id + "|" + index + "|" + className + "|" + label;
+    }
+
+    function getMinimumWidth(table, th, index) {
+        var label = cleanText(th.textContent).toLowerCase();
+        var className = String(th.className || "").toLowerCase();
+
+        if (className.indexOf("col-material") >= 0 || label.indexOf("raw material") >= 0) {
+            return 160;
+        }
+        if (className.indexOf("col-remark") >= 0 || label.indexOf("remark") >= 0) {
+            return 150;
+        }
+        if (className.indexOf("col-stock-edit") >= 0 || label.indexOf("stock edit") >= 0) {
+            return 95;
+        }
+        if (label.indexOf("jc plan") >= 0) {
+            return 120;
+        }
+        return MIN_WIDTH;
+    }
+
+    function ensurePurchaseOrder(table) {
+        if (!table || table.id !== "rawMaterialTable" || !table.tHead || !table.tHead.rows.length) {
+            return;
+        }
+
+        var headerRow = table.tHead.rows[0];
+        var editHeader = headerRow.querySelector(".col-stock-edit");
+        var remarkHeader = headerRow.querySelector(".col-remark");
+
+        if (editHeader && remarkHeader) {
+            remarkHeader.after(editHeader);
+        }
+
+        Array.prototype.forEach.call(table.tBodies || [], function (tbody) {
+            Array.prototype.forEach.call(tbody.rows || [], function (row) {
+                var editCell = row.querySelector(".col-stock-edit");
+                var remarkCell = row.querySelector(".col-remark");
+                if (editCell && remarkCell) {
+                    remarkCell.after(editCell);
+                }
+            });
+        });
+    }
+
+    function ensureColgroup(table, count) {
+        var colgroup = table.querySelector("colgroup[data-nmtg-final-v5]");
+        if (!colgroup) {
+            colgroup = document.createElement("colgroup");
+            colgroup.setAttribute("data-nmtg-final-v5", "1");
+            table.insertBefore(colgroup, table.tHead);
+        }
+
+        while (colgroup.children.length < count) {
+            colgroup.appendChild(document.createElement("col"));
+        }
+        while (colgroup.children.length > count) {
+            colgroup.removeChild(colgroup.lastElementChild);
+        }
+        return colgroup;
+    }
+
+    function loadWidths(table, headers) {
+        var defaults = DEFAULT_WIDTHS[table.id] || [];
+        var widths = headers.map(function (th, index) {
+            var value = Number(defaults[index]);
+            if (!isFinite(value) || value <= 0) {
+                value = 100;
+            }
+            return Math.max(getMinimumWidth(table, th, index), value);
+        });
+
+        try {
+            var saved = JSON.parse(localStorage.getItem(STORAGE_PREFIX + table.id) || "{}");
+            headers.forEach(function (th, index) {
+                var value = Number(saved[getHeaderKey(table, th, index)]);
+                if (isFinite(value) && value > 0) {
+                    widths[index] = Math.max(getMinimumWidth(table, th, index), value);
+                }
+            });
+        } catch (error) {
+        }
+
+        return widths;
+    }
+
+    function saveWidths(table, headers, widths) {
+        try {
+            var data = {};
+            headers.forEach(function (th, index) {
+                data[getHeaderKey(table, th, index)] = Math.round(widths[index]);
+            });
+            localStorage.setItem(STORAGE_PREFIX + table.id, JSON.stringify(data));
+        } catch (error) {
+        }
+    }
+
+    function applyWidths(table, headers, widths) {
+        var colgroup = ensureColgroup(table, headers.length);
+        var total = 0;
+
+        headers.forEach(function (th, index) {
+            var width = Number(widths[index]);
+            if (!isFinite(width) || width <= 0) {
+                width = 100;
+            }
+            width = Math.max(getMinimumWidth(table, th, index), width);
+            widths[index] = width;
+            total += width;
+
+            var col = colgroup.children[index];
+            if (col) {
+                col.style.setProperty("width", width + "px", "important");
+            }
+
+            th.style.setProperty("width", width + "px", "important");
+            th.style.setProperty("min-width", width + "px", "important");
+            th.style.setProperty("max-width", width + "px", "important");
+            th.style.position = "relative";
+        });
+
+        Array.prototype.forEach.call(table.tBodies || [], function (tbody) {
+            Array.prototype.forEach.call(tbody.rows || [], function (row) {
+                Array.prototype.forEach.call(row.cells || [], function (cell, index) {
+                    if (index >= widths.length) {
+                        return;
+                    }
+                    cell.style.setProperty("width", widths[index] + "px", "important");
+                    cell.style.setProperty("min-width", widths[index] + "px", "important");
+                    cell.style.setProperty("max-width", widths[index] + "px", "important");
+                });
+            });
+        });
+
+        table.style.setProperty("width", total + "px", "important");
+        table.style.setProperty("min-width", total + "px", "important");
+        table.style.setProperty("max-width", "none", "important");
+        table.style.setProperty("table-layout", "fixed", "important");
+
+        return total;
+    }
+
+    function removeHandles(table) {
+        table.querySelectorAll(".nmtg-rm-final-resizer-v5").forEach(function (handle) {
+            handle.remove();
+        });
+    }
+
+    function addResizeHandle(table, headers, widths, index) {
+        var th = headers[index];
+        if (!th || index >= headers.length - 1) {
+            return;
+        }
+
+        var handle = document.createElement("span");
+        handle.className = "nmtg-rm-final-resizer-v5";
+        handle.setAttribute("aria-hidden", "true");
+        handle.title = "Drag to resize column";
+
+        handle.addEventListener("pointerdown", function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+
+            var startX = event.clientX;
+            var startWidth = widths[index];
+            var pointerId = event.pointerId;
+
+            document.body.classList.add("nmtg-rm-final-resizing-v5");
+            handle.setPointerCapture && handle.setPointerCapture(pointerId);
+
+            function move(moveEvent) {
+                var delta = moveEvent.clientX - startX;
+                var newWidth = Math.max(
+                    getMinimumWidth(table, th, index),
+                    startWidth + delta
+                );
+
+                widths[index] = newWidth;
+                applyWidths(table, headers, widths);
+            }
+
+            function finish() {
+                document.body.classList.remove("nmtg-rm-final-resizing-v5");
+                document.removeEventListener("pointermove", move);
+                document.removeEventListener("pointerup", finish);
+                document.removeEventListener("pointercancel", finish);
+                saveWidths(table, headers, widths);
+            }
+
+            document.addEventListener("pointermove", move);
+            document.addEventListener("pointerup", finish);
+            document.addEventListener("pointercancel", finish);
+        });
+
+        th.appendChild(handle);
+    }
+
+    function initializeTable(table) {
+        if (!table || !table.tHead || !table.tHead.rows.length) {
+            return;
+        }
+
+        ensurePurchaseOrder(table);
+
+        var headers = Array.prototype.slice.call(table.tHead.rows[0].cells);
+        if (headers.length < 2) {
+            return;
+        }
+
+        removeHandles(table);
+
+        var widths = loadWidths(table, headers);
+        applyWidths(table, headers, widths);
+
+        headers.forEach(function (th, index) {
+            addResizeHandle(table, headers, widths, index);
+        });
+    }
+
+    function initializeTables() {
+        TABLE_IDS.forEach(function (id) {
+            var table = getTable(id);
+            if (table) {
+                initializeTable(table);
+            }
+        });
+
+        if (typeof window.refreshRMColumnFilters === "function") {
+            window.refreshRMColumnFilters();
+        }
+    }
+
+    function configureRemarkTextarea(textarea) {
+        if (!textarea) {
+            return;
+        }
+        textarea.rows = 4;
+        textarea.wrap = "soft";
+        textarea.style.setProperty("width", "100%", "important");
+        textarea.style.setProperty("min-width", "0", "important");
+        textarea.style.setProperty("min-height", "82px", "important");
+        textarea.style.setProperty("height", "82px", "important");
+        textarea.style.setProperty("resize", "vertical", "important");
+        textarea.style.setProperty("overflow-y", "auto", "important");
+        textarea.style.setProperty("white-space", "pre-wrap", "important");
+        textarea.style.setProperty("overflow-wrap", "anywhere", "important");
+        textarea.style.setProperty("box-sizing", "border-box", "important");
+    }
+
+    function ensureRemarkTextarea() {
+        document.querySelectorAll(
+            '#rawMaterialTable .planning-remark-editor-v6 [data-planning-field="planning_remark"]'
+        ).forEach(function (field) {
+            if (field.tagName.toLowerCase() === "textarea") {
+                configureRemarkTextarea(field);
+                return;
+            }
+
+            if (field.tagName.toLowerCase() !== "input") {
+                return;
+            }
+
+            var textarea = document.createElement("textarea");
+            textarea.className = field.className;
+            textarea.value = field.value || "";
+            textarea.placeholder = field.placeholder || "Enter remark...";
+            textarea.maxLength = field.maxLength > 0 ? field.maxLength : 1000;
+            textarea.name = field.name || "";
+            textarea.id = field.id || "";
+            textarea.rows = 4;
+            textarea.setAttribute("data-planning-field", "planning_remark");
+            textarea.dataset.original = field.dataset.original || field.value || "";
+            field.replaceWith(textarea);
+            configureRemarkTextarea(textarea);
+        });
+    }
+
+    function handleRemarkKeydown(event) {
+        var target = event.target;
+        if (!target || target.tagName.toLowerCase() !== "textarea") {
+            return;
+        }
+        if (!target.matches('[data-planning-field="planning_remark"]')) {
+            return;
+        }
+
+        var editor = target.closest(".planning-editor-v6");
+        if (!editor) {
+            return;
+        }
+
+        if (event.key === "Enter" && event.shiftKey) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            var start = target.selectionStart;
+            var end = target.selectionEnd;
+            var value = target.value;
+            target.value = value.slice(0, start) + "\n" + value.slice(end);
+            target.selectionStart = start + 1;
+            target.selectionEnd = start + 1;
+            return;
+        }
+
+        if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            var save = editor.querySelector('[data-planning-save="remark"]') || editor.querySelector("[data-planning-save]");
+            if (save) {
+                save.click();
+            }
+            return;
+        }
+
+        if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            var cancel = editor.querySelector("[data-planning-cancel]");
+            if (cancel) {
+                cancel.click();
+            }
+        }
+    }
+
+    function applyFinalRemarkDisplay() {
+        document.querySelectorAll("#rawMaterialTable .planning-remark-value-v6").forEach(function (value) {
+            value.style.setProperty("white-space", "pre-wrap", "important");
+            value.style.setProperty("overflow-wrap", "anywhere", "important");
+            value.style.setProperty("word-break", "normal", "important");
+            value.style.setProperty("display", "block", "important");
+            value.style.setProperty("overflow", "auto", "important");
+            value.style.setProperty("max-height", "78px", "important");
+            value.style.setProperty("line-height", "1.3", "important");
+            value.style.setProperty("text-overflow", "clip", "important");
+        });
+    }
+
+    function restoreLayoutAfterExistingScripts() {
+        ensureRemarkTextarea();
+        applyFinalRemarkDisplay();
+        initializeTables();
+    }
+
+    if (!document.documentElement.dataset.nmtgFinalGridV5) {
+        document.documentElement.dataset.nmtgFinalGridV5 = "1";
+        document.addEventListener("keydown", handleRemarkKeydown, true);
+    }
+
+    function scheduleInitialize(delay) {
+        window.setTimeout(restoreLayoutAfterExistingScripts, delay || 100);
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", function () {
+            scheduleInitialize(200);
+        });
+    } else {
+        scheduleInitialize(200);
+    }
+
+    document.addEventListener("click", function (event) {
+        var tab = event.target.closest ? event.target.closest(".material-planning-tab") : null;
+        if (tab) {
+            scheduleInitialize(100);
+        }
+    });
+
+    window.addEventListener("resize", function () {
+        scheduleInitialize(120);
+    });
+
+    window.nmtgInitializeFinalRMGridV5 = restoreLayoutAfterExistingScripts;
+})();
+
+</script>
+<!-- NMTG_RM_FINAL_GRID_V5_END -->
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<!-- NMTG_RM_ERPSTYLE_V9_START -->
+
+<style id="nmtg-rm-erpstyle-v9">
+
+/* ==========================================================
+   NMTG RAW MATERIAL
+   ERPNext / Frappe visual style
+   Visual only - no backend/data calculation changes
+   ========================================================== */
+
+:root {
+    --nmtg-blue: #2490ef;
+    --nmtg-blue-dark: #1f7fd0;
+    --nmtg-text: #36414c;
+    --nmtg-muted: #687178;
+    --nmtg-border: #d1d8dd;
+    --nmtg-border-light: #e7ebee;
+    --nmtg-bg: #f5f7fa;
+    --nmtg-white: #ffffff;
+}
+
+/* ==========================================================
+   PAGE
+   ========================================================== */
+
+.raw-shortage-page {
+    padding: 18px 22px 25px !important;
+    background: var(--nmtg-bg) !important;
+    color: var(--nmtg-text) !important;
+}
+
+/* ==========================================================
+   TABS
+   ========================================================== */
+
+.raw-shortage-page .material-planning-tabs {
+    display: flex !important;
+    align-items: flex-end !important;
+    gap: 0 !important;
+    margin: 0 0 18px !important;
+    padding: 0 !important;
+    border-bottom: 1px solid var(--nmtg-border) !important;
+    background: transparent !important;
+}
+
+.raw-shortage-page .material-planning-tab {
+    height: 42px !important;
+    min-width: 120px !important;
+    padding: 0 18px !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-bottom: 2px solid transparent !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    color: #687178 !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    cursor: pointer !important;
+}
+
+.raw-shortage-page .material-planning-tab:hover {
+    color: var(--nmtg-blue) !important;
+    background: #f9fafb !important;
+}
+
+.raw-shortage-page .material-planning-tab.active {
+    color: var(--nmtg-blue) !important;
+    border-bottom: 2px solid var(--nmtg-blue) !important;
+    background: transparent !important;
+    font-weight: 600 !important;
+}
+
+/* ==========================================================
+   PAGE HEADER
+   ========================================================== */
+
+#purchasePlanningPanel .raw-shortage-header {
+    margin: 0 0 14px !important;
+}
+
+#purchasePlanningPanel .raw-shortage-header-row {
+    min-height: 42px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 15px !important;
+}
+
+.raw-shortage-page .raw-shortage-title {
+    margin: 0 !important;
+    color: #1f272e !important;
+    font-size: 20px !important;
+    line-height: 1.3 !important;
+    font-weight: 600 !important;
+}
+
+.raw-shortage-page .raw-shortage-subtitle {
+    margin-top: 4px !important;
+    color: var(--nmtg-muted) !important;
+    font-size: 12px !important;
+}
+
+/* ==========================================================
+   ACTION BUTTONS
+   ========================================================== */
+
+#purchasePlanningPanel .raw-shortage-actions {
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    flex-wrap: wrap !important;
+}
+
+#purchasePlanningPanel .raw-stock-upload-form {
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    margin: 0 !important;
+}
+
+#purchasePlanningPanel .raw-stock-file {
+    height: 30px !important;
+    max-width: 220px !important;
+    font-size: 12px !important;
+}
+
+#purchasePlanningPanel .raw-stock-upload-btn,
+#purchasePlanningPanel .raw-stock-clear-btn,
+#purchasePlanningPanel .raw-shortage-excel-btn {
+    height: 30px !important;
+    min-height: 30px !important;
+    padding: 0 11px !important;
+    border-radius: 5px !important;
+    font-size: 12px !important;
+    font-weight: 500 !important;
+    box-sizing: border-box !important;
+}
+
+#purchasePlanningPanel .raw-stock-upload-btn {
+    background: var(--nmtg-blue) !important;
+    border: 1px solid var(--nmtg-blue) !important;
+    color: #ffffff !important;
+}
+
+#purchasePlanningPanel .raw-stock-upload-btn:hover {
+    background: var(--nmtg-blue-dark) !important;
+}
+
+#purchasePlanningPanel .raw-stock-clear-btn,
+#purchasePlanningPanel .raw-shortage-excel-btn {
+    background: #ffffff !important;
+    border: 1px solid var(--nmtg-border) !important;
+    color: #505a62 !important;
+}
+
+#purchasePlanningPanel .raw-stock-clear-btn:hover,
+#purchasePlanningPanel .raw-shortage-excel-btn:hover {
+    background: #f5f7fa !important;
+    color: #1f272e !important;
+}
+
+/* ==========================================================
+   STOCK INFORMATION
+   ========================================================== */
+
+#purchasePlanningPanel .raw-stock-info {
+    margin-top: 8px !important;
+    padding: 7px 10px !important;
+    border: 1px solid var(--nmtg-border-light) !important;
+    border-radius: 5px !important;
+    background: #ffffff !important;
+    color: var(--nmtg-muted) !important;
+    font-size: 11px !important;
+}
+
+/* ==========================================================
+   SEARCH BAR
+   ========================================================== */
+
+#purchasePlanningPanel .raw-material-tools {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    margin: 0 0 10px !important;
+}
+
+#purchasePlanningPanel .raw-material-search-group {
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+}
+
+#purchasePlanningPanel .raw-material-search-input {
+    width: 300px !important;
+    height: 32px !important;
+    padding: 0 10px !important;
+    border: 1px solid var(--nmtg-border) !important;
+    border-radius: 5px !important;
+    background: #ffffff !important;
+    color: var(--nmtg-text) !important;
+    font-size: 12px !important;
+    box-shadow: none !important;
+}
+
+#purchasePlanningPanel .raw-material-search-input:focus {
+    border-color: var(--nmtg-blue) !important;
+    box-shadow: 0 0 0 2px rgba(36,144,239,0.10) !important;
+    outline: none !important;
+}
+
+#purchasePlanningPanel .raw-material-clear-btn {
+    height: 32px !important;
+    padding: 0 11px !important;
+    border: 1px solid var(--nmtg-border) !important;
+    border-radius: 5px !important;
+    background: #ffffff !important;
+    color: #505a62 !important;
+    font-size: 12px !important;
+}
+
+#purchasePlanningPanel .raw-material-count {
+    color: var(--nmtg-muted) !important;
+    font-size: 11px !important;
+}
+
+/* ==========================================================
+   TABLE CARD
+   ========================================================== */
+
+#purchasePlanningPanel .raw-shortage-card,
+#rawPlanningPanel .raw-shortage-card,
+#cuttingPendingPanel .raw-shortage-card {
+    background: #ffffff !important;
+    border: 1px solid var(--nmtg-border) !important;
+    border-radius: 6px !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+}
+
+/* ==========================================================
+   TABLE WRAPPER
+   ========================================================== */
+
+#purchasePlanningPanel .raw-shortage-table-wrap,
+#rawPlanningPanel .raw-shortage-table-wrap,
+#cuttingPendingPanel .raw-shortage-table-wrap {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: calc(100vh - 365px) !important;
+    overflow-x: auto !important;
+    overflow-y: auto !important;
+    background: #ffffff !important;
+    border-top: 1px solid var(--nmtg-border) !important;
+    box-sizing: border-box !important;
+}
+
+/* ==========================================================
+   TABLE
+   ========================================================== */
+
+#rawMaterialTable,
+#rawPlanningTable,
+#cuttingPendingTable {
+    width: max-content !important;
+    min-width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border-collapse: separate !important;
+    border-spacing: 0 !important;
+    table-layout: fixed !important;
+    background: #ffffff !important;
+}
+
+/* ==========================================================
+   TABLE HEADER
+   ========================================================== */
+
+#rawMaterialTable thead th,
+#rawPlanningTable thead th,
+#cuttingPendingTable thead th {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 100 !important;
+
+    height: 42px !important;
+    min-height: 42px !important;
+
+    padding: 6px 8px !important;
+
+    background: #ffffff !important;
+    color: #505a62 !important;
+
+    border-top: 0 !important;
+    border-bottom: 1px solid var(--nmtg-border) !important;
+    border-right: 1px solid var(--nmtg-border-light) !important;
+    border-left: 0 !important;
+
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    line-height: 1.2 !important;
+
+    text-align: center !important;
+    vertical-align: middle !important;
+    white-space: normal !important;
+
+    box-shadow: none !important;
+    box-sizing: border-box !important;
+}
+
+#rawMaterialTable thead th:first-child,
+#rawPlanningTable thead th:first-child,
+#cuttingPendingTable thead th:first-child {
+    border-left: 0 !important;
+}
+
+#rawMaterialTable thead th:last-child,
+#rawPlanningTable thead th:last-child,
+#cuttingPendingTable thead th:last-child {
+    border-right: 0 !important;
+}
+
+#rawMaterialTable thead th small,
+#rawPlanningTable thead th small,
+#cuttingPendingTable thead th small {
+    display: block !important;
+    margin-top: 2px !important;
+    color: #8a939a !important;
+    font-size: 9px !important;
+    font-weight: 400 !important;
+}
+
+/* ==========================================================
+   TABLE BODY
+   ========================================================== */
+
+#rawMaterialTable tbody td,
+#rawPlanningTable tbody td,
+#cuttingPendingTable tbody td {
+    height: 40px !important;
+    min-height: 40px !important;
+
+    padding: 7px 8px !important;
+
+    background: #ffffff !important;
+    color: #36414c !important;
+
+    border-top: 0 !important;
+    border-bottom: 1px solid var(--nmtg-border) !important;
+    border-right: 1px solid var(--nmtg-border-light) !important;
+    border-left: 0 !important;
+
+    font-size: 12px !important;
+    line-height: 1.3 !important;
+
+    vertical-align: middle !important;
+    box-sizing: border-box !important;
+}
+
+#rawMaterialTable tbody td:last-child,
+#rawPlanningTable tbody td:last-child,
+#cuttingPendingTable tbody td:last-child {
+    border-right: 0 !important;
+}
+
+/* ==========================================================
+   HOVER
+   ========================================================== */
+
+#rawMaterialTable tbody tr:hover td,
+#rawPlanningTable tbody tr:hover td,
+#cuttingPendingTable tbody tr:hover td {
+    background: #f7f9fb !important;
+}
+
+/* ==========================================================
+   TOTAL ROW
+   ========================================================== */
+
+#rawMaterialTable tbody tr.planning-total-row td,
+#rawMaterialTable tbody tr[data-total="1"] td,
+#rawPlanningTable tbody tr[data-total="1"] td,
+#cuttingPendingTable tbody tr[data-total="1"] td {
+    background: #f5f7fa !important;
+    color: #1f272e !important;
+    font-weight: 600 !important;
+}
+
+/* ==========================================================
+   MATERIAL COLUMN
+   ========================================================== */
+
+#rawMaterialTable .col-material {
+    text-align: left !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    font-weight: 500 !important;
+}
+
+/* ==========================================================
+   NUMBER COLUMNS
+   ========================================================== */
+
+#rawMaterialTable .raw-shortage-uom,
+#rawMaterialTable .raw-shortage-qty,
+#rawMaterialTable .raw-shortage-days {
+    white-space: nowrap !important;
+    font-variant-numeric: tabular-nums !important;
+}
+
+/* ==========================================================
+   PURCHASE SHORTAGE
+   ========================================================== */
+
+#rawMaterialTable .purchase-shortage-cell.has-shortage {
+    background: #fff8df !important;
+    color: #8a5a00 !important;
+    font-weight: 600 !important;
+}
+
+#rawMaterialTable .purchase-shortage-cell.no-shortage {
+    background: #ffffff !important;
+    color: #48a30f !important;
+    font-weight: 500 !important;
+}
+
+/* ==========================================================
+   FILTER ICON
+   ========================================================== */
+
+#rawMaterialTable th .rm-column-filter-wrap-v1,
+#rawPlanningTable th .rm-column-filter-wrap-v1,
+#cuttingPendingTable th .rm-column-filter-wrap-v1 {
+    margin-left: 3px !important;
+}
+
+#rawMaterialTable th .rm-column-filter-btn-v1,
+#rawPlanningTable th .rm-column-filter-btn-v1,
+#cuttingPendingTable th .rm-column-filter-btn-v1 {
+    width: 20px !important;
+    height: 20px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 3px !important;
+    background: transparent !important;
+    color: #98a1a8 !important;
+    font-size: 10px !important;
+}
+
+#rawMaterialTable th .rm-column-filter-btn-v1:hover,
+#rawMaterialTable th .rm-column-filter-btn-v1.active,
+#rawPlanningTable th .rm-column-filter-btn-v1:hover,
+#rawPlanningTable th .rm-column-filter-btn-v1.active,
+#cuttingPendingTable th .rm-column-filter-btn-v1:hover,
+#cuttingPendingTable th .rm-column-filter-btn-v1.active {
+    background: #f0f4f7 !important;
+    color: var(--nmtg-blue) !important;
+}
+
+/* ==========================================================
+   REMARK
+   ========================================================== */
+
+#rawMaterialTable .planning-view-v6 {
+    display: flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+    width: 100% !important;
+}
+
+#rawMaterialTable .planning-remark-value-v6 {
+    color: #505a62 !important;
+    font-size: 11px !important;
+    line-height: 1.3 !important;
+}
+
+#rawMaterialTable .planning-pencil-v6 {
+    width: 22px !important;
+    height: 22px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 3px !important;
+    background: transparent !important;
+    color: #98a1a8 !important;
+}
+
+#rawMaterialTable .planning-pencil-v6:hover {
+    background: #f0f4f7 !important;
+    color: var(--nmtg-blue) !important;
+}
+
+#rawMaterialTable textarea.planning-remark-input-v6,
+#rawMaterialTable input.planning-remark-input-v6 {
+    border: 1px solid var(--nmtg-border) !important;
+    border-radius: 4px !important;
+    background: #ffffff !important;
+    color: #36414c !important;
+    box-shadow: none !important;
+}
+
+#rawMaterialTable textarea.planning-remark-input-v6:focus,
+#rawMaterialTable input.planning-remark-input-v6:focus {
+    border-color: var(--nmtg-blue) !important;
+    outline: none !important;
+    box-shadow: 0 0 0 2px rgba(36,144,239,0.10) !important;
+}
+
+/* ==========================================================
+   ERP STOCK EDIT
+   ========================================================== */
+
+#rawMaterialTable .erp-stock-edit,
+#rawMaterialTable .erp-edit-history-v1 {
+    font-size: 10px !important;
+    line-height: 1.25 !important;
+}
+
+#rawMaterialTable .erp-stock-input {
+    height: 26px !important;
+    padding: 3px 6px !important;
+    border: 1px solid var(--nmtg-border) !important;
+    border-radius: 4px !important;
+    background: #ffffff !important;
+    color: #36414c !important;
+    font-size: 11px !important;
+}
+
+#rawMaterialTable .erp-stock-input:focus {
+    border-color: var(--nmtg-blue) !important;
+    outline: none !important;
+}
+
+#rawMaterialTable .planning-stock-save-btn,
+#rawMaterialTable .planning-save-btn {
+    border-radius: 4px !important;
+    font-size: 10px !important;
+}
+
+/* ==========================================================
+   RESIZE HANDLE
+   ========================================================== */
+
+#rawMaterialTable th,
+#rawPlanningTable th,
+#cuttingPendingTable th {
+    position: relative !important;
+}
+
+.nmtg-rm-final-resizer-v5 {
+    opacity: 0 !important;
+    position: absolute !important;
+    top: 0 !important;
+    right: -2px !important;
+    width: 5px !important;
+    height: 100% !important;
+    cursor: col-resize !important;
+    background: transparent !important;
+    z-index: 99999 !important;
+}
+
+#rawMaterialTable th:hover .nmtg-rm-final-resizer-v5,
+#rawPlanningTable th:hover .nmtg-rm-final-resizer-v5,
+#cuttingPendingTable th:hover .nmtg-rm-final-resizer-v5 {
+    opacity: 1 !important;
+    background: var(--nmtg-blue) !important;
+}
+
+/* ==========================================================
+   HIDE OLD RESIZE ELEMENTS
+   ========================================================== */
+
+.nmtg-rm-resize-v7,
+.nmtg-rm-resize-v8,
+.nmtg-rm-final-resizer-v7 {
+    display: none !important;
+}
+
+/* ==========================================================
+   EMPTY STATE
+   ========================================================== */
+
+.raw-shortage-empty,
+.cutting-pending-no-result,
+.raw-material-no-result {
+    padding: 35px !important;
+    background: #ffffff !important;
+    color: var(--nmtg-muted) !important;
+    text-align: center !important;
+    font-size: 12px !important;
+}
+
+/* ==========================================================
+   RESPONSIVE
+   ========================================================== */
+
+@media (max-width: 1100px) {
+
+    #purchasePlanningPanel .raw-shortage-header-row {
+        flex-wrap: wrap !important;
+    }
+
+    #purchasePlanningPanel .raw-shortage-actions {
+        width: 100% !important;
+        justify-content: flex-start !important;
+    }
+
+    #purchasePlanningPanel .raw-material-search-input {
+        width: 260px !important;
+    }
+}
+
+</style>
+
+<script id="nmtg-rm-erpstyle-v9-script">
+(function () {
+    "use strict";
+
+    function initializeRMERPStyle() {
+
+        /*
+         * Keep the existing functional V5 engine.
+         * It handles:
+         * - column widths
+         * - column resize
+         * - remark textarea
+         * - remark keyboard behavior
+         * - Purchase Planning column order
+         */
+
+        if (
+            typeof window.nmtgInitializeFinalRMGridV5 === "function"
+        ) {
+            window.nmtgInitializeFinalRMGridV5();
+        }
+
+        var tables = document.querySelectorAll(
+            "#rawMaterialTable, #rawPlanningTable, #cuttingPendingTable"
+        );
+
+        tables.forEach(function (table) {
+            table.classList.add("nmtg-erpnext-v9-table");
+        });
+
+    }
+
+    if (document.readyState === "loading") {
+
+        document.addEventListener(
+            "DOMContentLoaded",
+            function () {
+                window.setTimeout(
+                    initializeRMERPStyle,
+                    250
+                );
+            }
+        );
+
+    } else {
+
+        window.setTimeout(
+            initializeRMERPStyle,
+            250
+        );
+
+    }
+
+    document.addEventListener(
+        "click",
+        function (event) {
+
+            var tab = event.target.closest
+                ? event.target.closest(".material-planning-tab")
+                : null;
+
+            if (tab) {
+
+                window.setTimeout(
+                    initializeRMERPStyle,
+                    180
+                );
+
+            }
+
+        }
+    );
+
+    window.addEventListener(
+        "resize",
+        function () {
+
+            window.setTimeout(
+                initializeRMERPStyle,
+                150
+            );
+
+        }
+    );
+
+    window.nmtgApplyERPStyleV9 =
+        initializeRMERPStyle;
+
+})();
+</script>
+
+<!-- NMTG_RM_ERPSTYLE_V9_END -->
+
+
+<!-- NMTG_RM_ERP_STYLE_FINAL_START -->
+
+<style id="nmtg-rm-erpnext-final-style">
+
+/* ============================================================
+   NMTG RAW MATERIAL PLANNING
+   ERPNext / Frappe Grid Visual Style
+
+   IMPORTANT:
+   - No backend changes
+   - No data changes
+   - No calculation changes
+   - Existing resize JS remains active
+   - Existing remark JS remains active
+   ============================================================ */
+
+:root {
+    --rm-grid-border: #d1d8dd;
+    --rm-grid-border-light: #e5e9ec;
+    --rm-grid-header: #f7f8fa;
+    --rm-grid-hover: #f8fafc;
+    --rm-grid-text: #36414c;
+    --rm-grid-muted: #687178;
+    --rm-grid-primary: #2490ef;
+    --rm-grid-white: #ffffff;
+}
+
+/* ============================================================
+   TABLE OUTER CONTAINER
+   ============================================================ */
+
+#rawPlanningPanel .raw-shortage-card,
+#cuttingPendingPanel .raw-shortage-card,
+#purchasePlanningPanel .raw-shortage-card {
+
+    background: #ffffff !important;
+
+    border: 0 !important;
+
+    border-radius: 0 !important;
+
+    box-shadow: none !important;
+
+    overflow: visible !important;
+}
+
+
+/* ============================================================
+   TABLE SCROLL AREA
+   ============================================================ */
+
+#rawPlanningPanel .raw-shortage-table-wrap,
+#cuttingPendingPanel .raw-shortage-table-wrap,
+#purchasePlanningPanel .raw-shortage-table-wrap {
+
+    width: 100% !important;
+
+    max-width: 100% !important;
+
+    overflow-x: auto !important;
+
+    overflow-y: auto !important;
+
+    border: 1px solid var(--rm-grid-border) !important;
+
+    border-radius: 3px !important;
+
+    background: #ffffff !important;
+
+    box-sizing: border-box !important;
+
+    scrollbar-width: thin !important;
+}
+
+
+/* ============================================================
+   TABLE BASE
+   ============================================================ */
+
+#rawPlanningTable,
+#cuttingPendingTable,
+#rawMaterialTable {
+
+    margin: 0 !important;
+
+    background: #ffffff !important;
+
+    border: 0 !important;
+
+    border-collapse: separate !important;
+
+    border-spacing: 0 !important;
+
+    table-layout: fixed !important;
+
+    max-width: none !important;
+
+    font-family:
+        Inter,
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        Arial,
+        sans-serif !important;
+
+    color: var(--rm-grid-text) !important;
+}
+
+
+/* ============================================================
+   HEADER - ERPNext STYLE
+   ============================================================ */
+
+#rawPlanningTable thead th,
+#cuttingPendingTable thead th,
+#rawMaterialTable thead th {
+
+    position: sticky !important;
+
+    top: 0 !important;
+
+    z-index: 50 !important;
+
+    height: 38px !important;
+
+    min-height: 38px !important;
+
+    padding: 7px 9px !important;
+
+    background: var(--rm-grid-header) !important;
+
+    color: #687178 !important;
+
+    border-top: 0 !important;
+
+    border-left: 0 !important;
+
+    border-right: 1px solid var(--rm-grid-border) !important;
+
+    border-bottom: 1px solid var(--rm-grid-border) !important;
+
+    font-size: 11px !important;
+
+    font-weight: 600 !important;
+
+    line-height: 1.2 !important;
+
+    text-align: center !important;
+
+    vertical-align: middle !important;
+
+    white-space: normal !important;
+
+    box-sizing: border-box !important;
+}
+
+
+/* Last header cell */
+
+#rawPlanningTable thead th:last-child,
+#cuttingPendingTable thead th:last-child,
+#rawMaterialTable thead th:last-child {
+
+    border-right: 0 !important;
+}
+
+
+/* Header sub-label */
+
+#rawPlanningTable thead th small,
+#cuttingPendingTable thead th small,
+#rawMaterialTable thead th small {
+
+    display: block !important;
+
+    margin-top: 2px !important;
+
+    color: #8a949c !important;
+
+    font-size: 9px !important;
+
+    font-weight: 400 !important;
+
+    line-height: 1.1 !important;
+}
+
+
+/* ============================================================
+   BODY CELLS - COMPACT ERPNext GRID
+   ============================================================ */
+
+#rawPlanningTable tbody td,
+#cuttingPendingTable tbody td,
+#rawMaterialTable tbody td {
+
+    height: 40px !important;
+
+    min-height: 40px !important;
+
+    padding: 7px 9px !important;
+
+    background: #ffffff !important;
+
+    color: var(--rm-grid-text) !important;
+
+    border-top: 0 !important;
+
+    border-left: 0 !important;
+
+    border-right: 1px solid var(--rm-grid-border-light) !important;
+
+    border-bottom: 1px solid var(--rm-grid-border) !important;
+
+    font-size: 12px !important;
+
+    font-weight: 400 !important;
+
+    line-height: 1.25 !important;
+
+    vertical-align: middle !important;
+
+    box-sizing: border-box !important;
+
+    overflow: hidden !important;
+}
+
+
+/* Last body cell */
+
+#rawPlanningTable tbody td:last-child,
+#cuttingPendingTable tbody td:last-child,
+#rawMaterialTable tbody td:last-child {
+
+    border-right: 0 !important;
+}
+
+
+/* ============================================================
+   ROW HOVER
+   ============================================================ */
+
+#rawPlanningTable tbody tr:hover td,
+#cuttingPendingTable tbody tr:hover td,
+#rawMaterialTable tbody tr:hover td {
+
+    background: var(--rm-grid-hover) !important;
+}
+
+
+/* ============================================================
+   TOTAL ROW
+   ============================================================ */
+
+#rawPlanningTable tbody tr[data-total="1"] td,
+#cuttingPendingTable tbody tr[data-total="1"] td,
+#rawMaterialTable tbody tr[data-total="1"] td,
+#rawMaterialTable tbody tr.planning-total-row td {
+
+    background: #f5f7fa !important;
+
+    color: #1f272e !important;
+
+    font-weight: 600 !important;
+
+    border-bottom: 1px solid var(--rm-grid-border) !important;
+}
+
+
+/* ============================================================
+   MATERIAL TEXT
+   ============================================================ */
+
+#rawPlanningTable td:first-child,
+#cuttingPendingTable td:first-child,
+#rawMaterialTable .col-material {
+
+    text-align: left !important;
+
+    white-space: nowrap !important;
+
+    overflow: hidden !important;
+
+    text-overflow: ellipsis !important;
+
+    font-weight: 500 !important;
+}
+
+
+/* ============================================================
+   NUMERIC / SHORT FIELDS
+   ============================================================ */
+
+#rawPlanningTable .raw-shortage-uom,
+#rawPlanningTable .raw-shortage-qty,
+#rawPlanningTable .raw-shortage-days,
+
+#cuttingPendingTable .raw-shortage-uom,
+#cuttingPendingTable .raw-shortage-qty,
+#cuttingPendingTable .raw-shortage-days,
+
+#rawMaterialTable .raw-shortage-uom,
+#rawMaterialTable .raw-shortage-qty,
+#rawMaterialTable .raw-shortage-days {
+
+    white-space: nowrap !important;
+
+    text-align: center !important;
+
+    font-variant-numeric: tabular-nums !important;
+}
+
+
+/* ============================================================
+   PURCHASE SHORTAGE
+   ============================================================ */
+
+#rawMaterialTable .purchase-shortage-cell {
+
+    font-variant-numeric: tabular-nums !important;
+
+    text-align: right !important;
+}
+
+
+/* ============================================================
+   ERP STOCK
+   ============================================================ */
+
+#rawMaterialTable .erp-stock-input {
+
+    height: 28px !important;
+
+    min-height: 28px !important;
+
+    padding: 4px 7px !important;
+
+    border: 1px solid #c7d0d8 !important;
+
+    border-radius: 3px !important;
+
+    background: #ffffff !important;
+
+    font-size: 12px !important;
+
+    box-shadow: none !important;
+
+    outline: none !important;
+}
+
+
+#rawMaterialTable .erp-stock-input:focus {
+
+    border-color: var(--rm-grid-primary) !important;
+
+    box-shadow: 0 0 0 1px rgba(36,144,239,0.12) !important;
+}
+
+
+/* ============================================================
+   REMARK DISPLAY
+   ============================================================ */
+
+#rawMaterialTable .col-remark {
+
+    vertical-align: middle !important;
+
+    overflow: visible !important;
+}
+
+
+#rawMaterialTable .planning-view-v6 {
+
+    display: flex !important;
+
+    align-items: center !important;
+
+    gap: 5px !important;
+
+    width: 100% !important;
+
+    min-width: 0 !important;
+
+    min-height: 26px !important;
+
+    box-sizing: border-box !important;
+}
+
+
+#rawMaterialTable .planning-remark-value-v6 {
+
+    flex: 1 1 auto !important;
+
+    min-width: 0 !important;
+
+    margin: 0 !important;
+
+    padding: 0 !important;
+
+    color: #505a62 !important;
+
+    font-size: 12px !important;
+
+    line-height: 1.3 !important;
+
+    white-space: pre-wrap !important;
+
+    overflow-wrap: anywhere !important;
+
+    word-break: normal !important;
+
+    overflow: auto !important;
+
+    text-overflow: clip !important;
+
+    max-height: 58px !important;
+
+    display: block !important;
+}
+
+
+/* ============================================================
+   REMARK PENCIL
+   ============================================================ */
+
+#rawMaterialTable .planning-pencil-v6 {
+
+    flex: 0 0 22px !important;
+
+    width: 22px !important;
+
+    height: 22px !important;
+
+    min-width: 22px !important;
+
+    padding: 0 !important;
+
+    border: 0 !important;
+
+    border-radius: 3px !important;
+
+    background: transparent !important;
+
+    color: #89949d !important;
+
+    display: inline-flex !important;
+
+    align-items: center !important;
+
+    justify-content: center !important;
+}
+
+
+#rawMaterialTable .planning-pencil-v6:hover {
+
+    background: #eef2f5 !important;
+
+    color: var(--rm-grid-primary) !important;
+}
+
+
+/* ============================================================
+   REMARK EDIT MODE
+   ============================================================ */
+
+#rawMaterialTable .planning-remark-editor-v6 {
+
+    display: grid !important;
+
+    grid-template-columns: minmax(0, 1fr) 24px 24px !important;
+
+    gap: 5px !important;
+
+    align-items: start !important;
+
+    width: 100% !important;
+
+    min-width: 0 !important;
+}
+
+
+#rawMaterialTable textarea.planning-remark-input-v6 {
+
+    width: 100% !important;
+
+    min-width: 0 !important;
+
+    min-height: 78px !important;
+
+    height: 78px !important;
+
+    max-height: 220px !important;
+
+    padding: 6px 7px !important;
+
+    box-sizing: border-box !important;
+
+    resize: vertical !important;
+
+    overflow-y: auto !important;
+
+    white-space: pre-wrap !important;
+
+    overflow-wrap: anywhere !important;
+
+    font-family: inherit !important;
+
+    font-size: 12px !important;
+
+    line-height: 1.35 !important;
+
+    color: #36414c !important;
+
+    background: #ffffff !important;
+
+    border: 1px solid #b8c3cc !important;
+
+    border-radius: 3px !important;
+
+    outline: none !important;
+
+    box-shadow: none !important;
+}
+
+
+#rawMaterialTable textarea.planning-remark-input-v6:focus {
+
+    border-color: var(--rm-grid-primary) !important;
+
+    box-shadow: 0 0 0 1px rgba(36,144,239,0.12) !important;
+}
+
+
+/* ============================================================
+   REMARK SAVE / CANCEL
+   ============================================================ */
+
+#rawMaterialTable .planning-confirm-v6,
+#rawMaterialTable .planning-cancel-v6 {
+
+    width: 24px !important;
+
+    height: 24px !important;
+
+    min-width: 24px !important;
+
+    min-height: 24px !important;
+
+    padding: 0 !important;
+
+    border-radius: 3px !important;
+
+    display: inline-flex !important;
+
+    align-items: center !important;
+
+    justify-content: center !important;
+}
+
+
+/* ============================================================
+   FILTER ICONS
+   ============================================================ */
+
+#rawPlanningTable th .rm-column-filter-btn-v1,
+#cuttingPendingTable th .rm-column-filter-btn-v1,
+#rawMaterialTable th .rm-column-filter-btn-v1 {
+
+    width: 18px !important;
+
+    height: 18px !important;
+
+    padding: 0 !important;
+
+    margin-left: 2px !important;
+
+    border: 0 !important;
+
+    border-radius: 3px !important;
+
+    background: transparent !important;
+
+    color: #98a1a8 !important;
+}
+
+
+#rawPlanningTable th .rm-column-filter-btn-v1:hover,
+#cuttingPendingTable th .rm-column-filter-btn-v1:hover,
+#rawMaterialTable th .rm-column-filter-btn-v1:hover {
+
+    background: #e9eef2 !important;
+
+    color: var(--rm-grid-primary) !important;
+}
+
+
+/* ============================================================
+   COLUMN RESIZE HANDLE
+   Keep existing resize JS.
+   Make the handle visually match Frappe DataTable.
+   ============================================================ */
+
+.nmtg-rm-final-resizer-v5,
+.nmtg-rm-resizer-v7,
+.nmtg-rm-resize-v8 {
+
+    position: absolute !important;
+
+    top: 0 !important;
+
+    right: -3px !important;
+
+    width: 5px !important;
+
+    height: 100% !important;
+
+    cursor: col-resize !important;
+
+    z-index: 99999 !important;
+
+    background: transparent !important;
+
+    opacity: 0 !important;
+
+    user-select: none !important;
+
+    touch-action: none !important;
+}
+
+
+#rawPlanningTable th:hover .nmtg-rm-final-resizer-v5,
+#rawPlanningTable th:hover .nmtg-rm-resizer-v7,
+#rawPlanningTable th:hover .nmtg-rm-resize-v8,
+
+#cuttingPendingTable th:hover .nmtg-rm-final-resizer-v5,
+#cuttingPendingTable th:hover .nmtg-rm-resizer-v7,
+#cuttingPendingTable th:hover .nmtg-rm-resize-v8,
+
+#rawMaterialTable th:hover .nmtg-rm-final-resizer-v5,
+#rawMaterialTable th:hover .nmtg-rm-resizer-v7,
+#rawMaterialTable th:hover .nmtg-rm-resize-v8 {
+
+    opacity: 1 !important;
+
+    background: var(--rm-grid-primary) !important;
+}
+
+
+/* ============================================================
+   SEARCH / FILTER AREA
+   ============================================================ */
+
+#purchasePlanningPanel .raw-material-search-input,
+#rawPlanningPanel #rawPlanningSearch,
+#cuttingPendingPanel #cuttingPendingSearch {
+
+    height: 32px !important;
+
+    border: 1px solid #cfd6dd !important;
+
+    border-radius: 3px !important;
+
+    background: #ffffff !important;
+
+    box-shadow: none !important;
+
+    font-size: 12px !important;
+}
+
+
+#purchasePlanningPanel .raw-material-search-input:focus,
+#rawPlanningPanel #rawPlanningSearch:focus,
+#cuttingPendingPanel #cuttingPendingSearch:focus {
+
+    border-color: var(--rm-grid-primary) !important;
+
+    outline: none !important;
+
+    box-shadow: 0 0 0 1px rgba(36,144,239,0.10) !important;
+}
+
+
+/* ============================================================
+   REMOVE EXCESSIVE ROUNDING / SHADOWS FROM TABLE AREA
+   ============================================================ */
+
+#rawPlanningTable,
+#cuttingPendingTable,
+#rawMaterialTable {
+
+    border-radius: 0 !important;
+
+    box-shadow: none !important;
+}
+
+
+/* ============================================================
+   MOBILE / SMALL SCREEN
+   ============================================================ */
+
+@media (max-width: 1000px) {
+
+    #rawPlanningPanel .raw-shortage-table-wrap,
+    #cuttingPendingPanel .raw-shortage-table-wrap,
+    #purchasePlanningPanel .raw-shortage-table-wrap {
+
+        overflow-x: auto !important;
+    }
+
+}
+
+</style>
+
+<!-- NMTG_RM_ERP_STYLE_FINAL_END -->
+
+{% endblock %}

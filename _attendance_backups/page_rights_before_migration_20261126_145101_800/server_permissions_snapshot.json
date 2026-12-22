@@ -1,0 +1,1391 @@
+{
+  "database": "jms_demo2",
+  "users": [
+    {
+      "id": 1,
+      "username": "admin",
+      "role": "admin",
+      "is_active": 1
+    },
+    {
+      "id": 2,
+      "username": "supervisor",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 3,
+      "username": "operator",
+      "role": "operator",
+      "is_active": 1
+    },
+    {
+      "id": 5,
+      "username": "gaurang",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 7,
+      "username": "vivek",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 9,
+      "username": "krunal",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 11,
+      "username": "abhishek",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 12,
+      "username": "dharmik",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 13,
+      "username": "parth",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 15,
+      "username": "rahul",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 17,
+      "username": "urvesh",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 19,
+      "username": "manoj",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 20,
+      "username": "dkp",
+      "role": "admin",
+      "is_active": 1
+    },
+    {
+      "id": 21,
+      "username": "viren",
+      "role": "admin",
+      "is_active": 1
+    },
+    {
+      "id": 22,
+      "username": "jinal",
+      "role": "admin",
+      "is_active": 1
+    },
+    {
+      "id": 23,
+      "username": "hiren p",
+      "role": "admin",
+      "is_active": 1
+    },
+    {
+      "id": 24,
+      "username": "hema",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 28,
+      "username": "mitesh",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 31,
+      "username": "suresh",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 32,
+      "username": "neel",
+      "role": "plant_head",
+      "is_active": 1
+    },
+    {
+      "id": 33,
+      "username": "mayank",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 34,
+      "username": "zonea",
+      "role": "operator",
+      "is_active": 1
+    },
+    {
+      "id": 35,
+      "username": "zoneb",
+      "role": "operator",
+      "is_active": 1
+    },
+    {
+      "id": 36,
+      "username": "zonec",
+      "role": "operator",
+      "is_active": 1
+    },
+    {
+      "id": 37,
+      "username": "zoned",
+      "role": "operator",
+      "is_active": 1
+    },
+    {
+      "id": 38,
+      "username": "zonee",
+      "role": "operator",
+      "is_active": 1
+    },
+    {
+      "id": 39,
+      "username": "harsh",
+      "role": "purchase",
+      "is_active": 1
+    },
+    {
+      "id": 40,
+      "username": "darshil",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 41,
+      "username": "mehul",
+      "role": "supervisor",
+      "is_active": 1
+    },
+    {
+      "id": 42,
+      "username": "vipul",
+      "role": "purchase",
+      "is_active": 1
+    }
+  ],
+  "user_page_permissions": [
+    {
+      "id": 42,
+      "user_id": 39,
+      "page_name": "raw_material_shortage",
+      "can_access": 1,
+      "created_at": "2026-09-30 15:30:04"
+    },
+    {
+      "id": 82,
+      "user_id": 41,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:11"
+    },
+    {
+      "id": 83,
+      "user_id": 41,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:11"
+    },
+    {
+      "id": 84,
+      "user_id": 41,
+      "page_name": "subcontracting_planning",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:11"
+    },
+    {
+      "id": 85,
+      "user_id": 41,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:11"
+    },
+    {
+      "id": 86,
+      "user_id": 40,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:23"
+    },
+    {
+      "id": 87,
+      "user_id": 40,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:23"
+    },
+    {
+      "id": 88,
+      "user_id": 40,
+      "page_name": "oee_page",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:23"
+    },
+    {
+      "id": 89,
+      "user_id": 40,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:23"
+    },
+    {
+      "id": 90,
+      "user_id": 32,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 91,
+      "user_id": 32,
+      "page_name": "cutting_plan",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 92,
+      "user_id": 32,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 93,
+      "user_id": 32,
+      "page_name": "dispatch_tracker",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 94,
+      "user_id": 32,
+      "page_name": "raw_material_shortage",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 95,
+      "user_id": 32,
+      "page_name": "oee_page",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 96,
+      "user_id": 32,
+      "page_name": "page1",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 97,
+      "user_id": 32,
+      "page_name": "page2",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 98,
+      "user_id": 32,
+      "page_name": "subcontracting_planning",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 99,
+      "user_id": 32,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:38:41"
+    },
+    {
+      "id": 107,
+      "user_id": 19,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:29"
+    },
+    {
+      "id": 108,
+      "user_id": 19,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:29"
+    },
+    {
+      "id": 109,
+      "user_id": 19,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:29"
+    },
+    {
+      "id": 110,
+      "user_id": 17,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:36"
+    },
+    {
+      "id": 111,
+      "user_id": 17,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:36"
+    },
+    {
+      "id": 112,
+      "user_id": 17,
+      "page_name": "raw_material_shortage",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:36"
+    },
+    {
+      "id": 113,
+      "user_id": 17,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:36"
+    },
+    {
+      "id": 123,
+      "user_id": 7,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:59"
+    },
+    {
+      "id": 124,
+      "user_id": 7,
+      "page_name": "cutting_plan",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:59"
+    },
+    {
+      "id": 125,
+      "user_id": 7,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:59"
+    },
+    {
+      "id": 126,
+      "user_id": 7,
+      "page_name": "raw_material_shortage",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:59"
+    },
+    {
+      "id": 127,
+      "user_id": 7,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:39:59"
+    },
+    {
+      "id": 128,
+      "user_id": 11,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:40:11"
+    },
+    {
+      "id": 129,
+      "user_id": 11,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:40:11"
+    },
+    {
+      "id": 130,
+      "user_id": 11,
+      "page_name": "oee_page",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:40:11"
+    },
+    {
+      "id": 131,
+      "user_id": 11,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:40:11"
+    },
+    {
+      "id": 132,
+      "user_id": 12,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:40:20"
+    },
+    {
+      "id": 133,
+      "user_id": 12,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:40:20"
+    },
+    {
+      "id": 134,
+      "user_id": 12,
+      "page_name": "raw_material_shortage",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:40:20"
+    },
+    {
+      "id": 135,
+      "user_id": 12,
+      "page_name": "subcontracting_planning",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:40:20"
+    },
+    {
+      "id": 136,
+      "user_id": 12,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-17 15:40:20"
+    },
+    {
+      "id": 137,
+      "user_id": 42,
+      "page_name": "raw_material_shortage",
+      "can_access": 1,
+      "created_at": "2026-10-17 17:40:12"
+    },
+    {
+      "id": 173,
+      "user_id": 33,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-30 15:15:28"
+    },
+    {
+      "id": 174,
+      "user_id": 33,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-30 15:15:28"
+    },
+    {
+      "id": 175,
+      "user_id": 33,
+      "page_name": "dispatch_tracker",
+      "can_access": 1,
+      "created_at": "2026-10-30 15:15:28"
+    },
+    {
+      "id": 176,
+      "user_id": 33,
+      "page_name": "raw_material_shortage",
+      "can_access": 1,
+      "created_at": "2026-10-30 15:15:28"
+    },
+    {
+      "id": 177,
+      "user_id": 33,
+      "page_name": "page1",
+      "can_access": 1,
+      "created_at": "2026-10-30 15:15:28"
+    },
+    {
+      "id": 178,
+      "user_id": 33,
+      "page_name": "page2",
+      "can_access": 1,
+      "created_at": "2026-10-30 15:15:28"
+    },
+    {
+      "id": 179,
+      "user_id": 33,
+      "page_name": "subcontracting_planning",
+      "can_access": 1,
+      "created_at": "2026-10-30 15:15:28"
+    },
+    {
+      "id": 180,
+      "user_id": 33,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-30 15:15:28"
+    },
+    {
+      "id": 181,
+      "user_id": 31,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-10-31 09:37:16"
+    },
+    {
+      "id": 182,
+      "user_id": 31,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-10-31 09:37:16"
+    },
+    {
+      "id": 183,
+      "user_id": 31,
+      "page_name": "page2",
+      "can_access": 1,
+      "created_at": "2026-10-31 09:37:16"
+    },
+    {
+      "id": 184,
+      "user_id": 31,
+      "page_name": "subcontracting_planning",
+      "can_access": 1,
+      "created_at": "2026-10-31 09:37:16"
+    },
+    {
+      "id": 185,
+      "user_id": 31,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-10-31 09:37:16"
+    },
+    {
+      "id": 186,
+      "user_id": 32,
+      "page_name": "dispatch_traceability",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:52"
+    },
+    {
+      "id": 187,
+      "user_id": 32,
+      "page_name": "dispatch_planning",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:52"
+    },
+    {
+      "id": 190,
+      "user_id": 33,
+      "page_name": "dispatch_traceability",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:52"
+    },
+    {
+      "id": 191,
+      "user_id": 33,
+      "page_name": "dispatch_planning",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:52"
+    },
+    {
+      "id": 196,
+      "user_id": 7,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 197,
+      "user_id": 7,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 198,
+      "user_id": 7,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 202,
+      "user_id": 11,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 203,
+      "user_id": 11,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 204,
+      "user_id": 11,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 205,
+      "user_id": 12,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 206,
+      "user_id": 12,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 207,
+      "user_id": 12,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 211,
+      "user_id": 17,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 212,
+      "user_id": 17,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 213,
+      "user_id": 17,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 214,
+      "user_id": 19,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 215,
+      "user_id": 19,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 216,
+      "user_id": 19,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 220,
+      "user_id": 31,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 221,
+      "user_id": 31,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 222,
+      "user_id": 31,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 223,
+      "user_id": 32,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 224,
+      "user_id": 32,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 225,
+      "user_id": 32,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 226,
+      "user_id": 33,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 227,
+      "user_id": 33,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 228,
+      "user_id": 33,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 229,
+      "user_id": 39,
+      "page_name": "tool_list",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 230,
+      "user_id": 39,
+      "page_name": "oee_summary",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 231,
+      "user_id": 39,
+      "page_name": "oee_dashboard",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 232,
+      "user_id": 40,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 233,
+      "user_id": 40,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 234,
+      "user_id": 40,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 235,
+      "user_id": 41,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 236,
+      "user_id": 41,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 237,
+      "user_id": 41,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 238,
+      "user_id": 42,
+      "page_name": "tool_list",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 239,
+      "user_id": 42,
+      "page_name": "oee_summary",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 240,
+      "user_id": 42,
+      "page_name": "oee_dashboard",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:48:56"
+    },
+    {
+      "id": 256,
+      "user_id": 28,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 257,
+      "user_id": 28,
+      "page_name": "cutting_plan",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 258,
+      "user_id": 28,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 259,
+      "user_id": 28,
+      "page_name": "dispatch_planning",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 260,
+      "user_id": 28,
+      "page_name": "dispatch_traceability",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 261,
+      "user_id": 28,
+      "page_name": "dispatch_tracker",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 262,
+      "user_id": 28,
+      "page_name": "raw_material_shortage",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 263,
+      "user_id": 28,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 264,
+      "user_id": 28,
+      "page_name": "oee_page",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 265,
+      "user_id": 28,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 266,
+      "user_id": 28,
+      "page_name": "page1",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 267,
+      "user_id": 28,
+      "page_name": "page2",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 268,
+      "user_id": 28,
+      "page_name": "smart_upload",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 269,
+      "user_id": 28,
+      "page_name": "subcontracting_planning",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 270,
+      "user_id": 28,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 271,
+      "user_id": 28,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:52:05"
+    },
+    {
+      "id": 272,
+      "user_id": 24,
+      "page_name": "page4",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 273,
+      "user_id": 24,
+      "page_name": "cutting_plan",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 274,
+      "user_id": 24,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 275,
+      "user_id": 24,
+      "page_name": "dispatch_planning",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 276,
+      "user_id": 24,
+      "page_name": "dispatch_traceability",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 277,
+      "user_id": 24,
+      "page_name": "dispatch_tracker",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 278,
+      "user_id": 24,
+      "page_name": "raw_material_shortage",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 279,
+      "user_id": 24,
+      "page_name": "oee_dashboard",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 280,
+      "user_id": 24,
+      "page_name": "oee_page",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 281,
+      "user_id": 24,
+      "page_name": "oee_summary",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 282,
+      "user_id": 24,
+      "page_name": "page1",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 283,
+      "user_id": 24,
+      "page_name": "page2",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 284,
+      "user_id": 24,
+      "page_name": "smart_upload",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 285,
+      "user_id": 24,
+      "page_name": "subcontracting_planning",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 286,
+      "user_id": 24,
+      "page_name": "tool_list",
+      "can_access": 0,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 287,
+      "user_id": 24,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-11-05 13:59:17"
+    },
+    {
+      "id": 361,
+      "user_id": 9,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-11-18 17:19:11"
+    },
+    {
+      "id": 362,
+      "user_id": 9,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-11-18 17:19:11"
+    },
+    {
+      "id": 363,
+      "user_id": 9,
+      "page_name": "dispatch_planning",
+      "can_access": 1,
+      "created_at": "2026-11-18 17:19:11"
+    },
+    {
+      "id": 364,
+      "user_id": 9,
+      "page_name": "dispatch_traceability",
+      "can_access": 1,
+      "created_at": "2026-11-18 17:19:11"
+    },
+    {
+      "id": 365,
+      "user_id": 9,
+      "page_name": "page1",
+      "can_access": 1,
+      "created_at": "2026-11-18 17:19:11"
+    },
+    {
+      "id": 366,
+      "user_id": 9,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-11-18 17:19:11"
+    },
+    {
+      "id": 383,
+      "user_id": 15,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 384,
+      "user_id": 15,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 385,
+      "user_id": 15,
+      "page_name": "raw_material_shortage",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 386,
+      "user_id": 15,
+      "page_name": "oee_dashboard",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 387,
+      "user_id": 15,
+      "page_name": "oee_page",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 388,
+      "user_id": 15,
+      "page_name": "oee_summary",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 389,
+      "user_id": 15,
+      "page_name": "page1",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 390,
+      "user_id": 15,
+      "page_name": "subcontracting_planning",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 391,
+      "user_id": 15,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 392,
+      "user_id": 15,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-11-24 17:01:08"
+    },
+    {
+      "id": 393,
+      "user_id": 5,
+      "page_name": "page4",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 394,
+      "user_id": 5,
+      "page_name": "cutting_plan",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 395,
+      "user_id": 5,
+      "page_name": "page5",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 396,
+      "user_id": 5,
+      "page_name": "dispatch_planning",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 397,
+      "user_id": 5,
+      "page_name": "dispatch_traceability",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 398,
+      "user_id": 5,
+      "page_name": "dispatch_tracker",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 399,
+      "user_id": 5,
+      "page_name": "raw_material_shortage",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 400,
+      "user_id": 5,
+      "page_name": "oee_dashboard",
+      "can_access": 0,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 401,
+      "user_id": 5,
+      "page_name": "oee_page",
+      "can_access": 0,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 402,
+      "user_id": 5,
+      "page_name": "oee_summary",
+      "can_access": 0,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 403,
+      "user_id": 5,
+      "page_name": "page1",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 404,
+      "user_id": 5,
+      "page_name": "page2",
+      "can_access": 0,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 405,
+      "user_id": 5,
+      "page_name": "smart_upload",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 406,
+      "user_id": 5,
+      "page_name": "subcontracting_planning",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 407,
+      "user_id": 5,
+      "page_name": "tool_list",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    },
+    {
+      "id": 408,
+      "user_id": 5,
+      "page_name": "page3",
+      "can_access": 1,
+      "created_at": "2026-11-26 14:30:11"
+    }
+  ],
+  "user_page_permissions_ddl": "CREATE TABLE `user_page_permissions` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  `user_id` int NOT NULL,\n  `page_name` varchar(100) NOT NULL,\n  `can_access` tinyint DEFAULT '1',\n  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `uq_user_page` (`user_id`,`page_name`)\n) ENGINE=InnoDB AUTO_INCREMENT=409 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+  "role_defaults": {
+    "page1": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full"
+    },
+    "page2": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full",
+      "operator": "full"
+    },
+    "page3": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full",
+      "operator": "read"
+    },
+    "page4": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full"
+    },
+    "page5": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "read"
+    },
+    "oee_page": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "read",
+      "operator": "read"
+    },
+    "operator_dashboard": {
+      "operator": "full"
+    },
+    "supervisor_dashboard": {
+      "supervisor": "full"
+    },
+    "admin_dashboard": {
+      "admin": "full"
+    },
+    "user_management": {
+      "admin": "full"
+    },
+    "dispatch_tracker": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full"
+    },
+    "dispatch_planning": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full"
+    },
+    "dispatch_traceability": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full"
+    },
+    "oee_dashboard": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full"
+    },
+    "oee_summary": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full",
+      "operator": "full"
+    },
+    "tool_list": {
+      "admin": "full",
+      "plant_head": "full",
+      "supervisor": "full"
+    }
+  },
+  "page_labels": {
+    "page1": "PPC",
+    "page2": "Process Master",
+    "page3": "Traceability",
+    "page4": "Analytics",
+    "page5": "Data View",
+    "oee_page": "OEE Management",
+    "smart_upload": "Smart Upload",
+    "user_management": "User Management",
+    "dispatch_tracker": "Dispatch Tracker",
+    "cutting_plan": "Cutting Plan",
+    "raw_material_shortage": "Material Planning",
+    "subcontracting_planning": "Subcontracting Planning",
+    "dispatch_planning": "Dispatch Planning",
+    "dispatch_traceability": "Dispatch Traceability",
+    "oee_dashboard": "OEE Dashboard",
+    "oee_summary": "OEE Summary",
+    "tool_list": "Tool List"
+  }
+}

@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% block title %}Page Rights | NMTG JMS{% endblock %}
+
+{% block content %}
+<div class="pr">
+  <div class="pr-head">
+    <div>
+      <div class="pr-crumb">Setup &rsaquo; Page Rights</div>
+      <h1>Page Rights Allocation</h1>
+    </div>
+    <div class="pr-acts">
+      <button class="pr-btn" id="pr-reset" disabled>Reset to role default</button>
+      <button class="pr-btn green" id="pr-save" disabled>Save rights</button>
+    </div>
+  </div>
+
+  <div class="pr-note">
+    A user with no saved rights follows their role default. Once you save, this
+    list becomes the only thing that decides what they can open.
+  </div>
+
+  <div class="pr-grid">
+    <div class="pr-card pr-users">
+      <div class="pr-card-h">
+        <input type="text" id="pr-search" placeholder="Search user" />
+      </div>
+      <div class="pr-list" id="pr-user-list"></div>
+    </div>
+
+    <div class="pr-card pr-pages">
+      <div class="pr-card-h">
+        <span id="pr-sel-user">Select a user</span>
+        <span class="pr-tag" id="pr-state"></span>
+        <span class="pr-msg" id="pr-msg"></span>
+      </div>
+      <div class="pr-pagebox" id="pr-page-list">
+        <div class="pr-empty">Pick a user on the left to see their pages.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+.pr { padding: 20px 24px 40px; font-family: Inter, 'Segoe UI', system-ui, sans-serif; color: #1f2937; }
+.pr-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 12px; }
+.pr-crumb { font-size: 12.5px; color: #8a97a6; margin-bottom: 4px; }
+.pr h1 { margin: 0; font-size: 24px; font-weight: 700; color: #111827; }
+.pr-acts { display: flex; gap: 8px; }
+.pr-btn { padding: 8px 16px; border: 1px solid #d7dee6; background: #fff; border-radius: 6px;
+          font-size: 13px; font-weight: 500; cursor: pointer; color: #374151; font-family: inherit; }
+.pr-btn:hover:not(:disabled) { background: #f3f6f9; }
+.pr-btn:disabled { opacity: .45; cursor: default; }
+.pr-btn.green { background: #15a05c; border-color: #15a05c; color: #fff; font-weight: 600; }
+.pr-note { background: #fff8e6; border: 1px solid #f0e0b6; color: #7a5b16; font-size: 12.5px;
+           padding: 9px 14px; border-radius: 6px; margin-bottom: 14px; }
+.pr-grid { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
+.pr-card { background: #fff; border: 1px solid #e6eaef; border-radius: 8px; overflow: hidden; }
+.pr-card-h { padding: 12px 14px; border-bottom: 1px solid #eef1f5; display: flex;
+             align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600; color: #0f2a4d; }
+.pr-card-h input { width: 100%; padding: 7px 11px; border: 1px solid #d7dee6; border-radius: 6px;
+                   font-size: 13px; font-family: inherit; }
+.pr-msg { margin-left: auto; font-size: 12.5px; font-weight: 500; color: #15803d; }
+.pr-msg.bad { color: #b91c1c; }
+.pr-tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px;
+          background: #eef2f7; color: #5b6775; }
+.pr-tag.cfg { background: #e7f6ee; color: #15803d; }
+.pr-list { max-height: 62vh; overflow: auto; }
+.pr-u { padding: 10px 14px; border-bottom: 1px solid #f3f5f8; cursor: pointer; }
+.pr-u:hover { background: #fafbfd; }
+.pr-u.on { background: #eef6ff; }
+.pr-u .n { font-size: 13px; font-weight: 600; color: #1f2937; }
+.pr-u .m { font-size: 11.5px; color: #8a97a6; margin-top: 2px; }
+.pr-pagebox { padding: 14px; max-height: 62vh; overflow: auto; }
+.pr-p { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 6px; }
+.pr-p:hover { background: #fafbfd; }
+.pr-p + .pr-p { border-top: 1px solid #f3f5f8; }
+.pr-p label { font-size: 13px; cursor: pointer; flex: 1; }
+.pr-p .k { font-size: 11px; color: #9aa7b4; font-family: ui-monospace, Consolas, monospace; }
+.pr-p.lock { opacity: .5; }
+.pr-empty { padding: 50px 10px; text-align: center; color: #8a97a6; font-size: 13px; }
+</style>
+
+<script>
+(function () {
+  var pages = [], users = [], locked = [], current = null, dirty = false;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function say(t, bad) {
+    var m = $('pr-msg'); m.textContent = t || '';
+    m.className = 'pr-msg' + (bad ? ' bad' : '');
+  }
+
+  function renderUsers() {
+    var q = ($('pr-search').value || '').trim().toLowerCase();
+    var box = $('pr-user-list');
+    box.innerHTML = '';
+    users.filter(function (u) {
+      if (!q) return true;
+      return (u.full_name || '').toLowerCase().indexOf(q) >= 0 ||
+             (u.username || '').toLowerCase().indexOf(q) >= 0 ||
+             (u.role || '').toLowerCase().indexOf(q) >= 0;
+    }).forEach(function (u) {
+      var d = document.createElement('div');
+      d.className = 'pr-u' + (current && current.id === u.id ? ' on' : '');
+      d.innerHTML = '<div class="n">' + (u.full_name || u.username) + '</div>' +
+        '<div class="m">' + u.username + ' &middot; ' + u.role +
+        ' &middot; ' + (u.configured ? (u.pages_on + ' pages') : 'role default') + '</div>';
+      d.onclick = function () { pickUser(u); };
+      box.appendChild(d);
+    });
+  }
+
+  function renderPages(access, configured) {
+    var box = $('pr-page-list');
+    box.innerHTML = '';
+    pages.forEach(function (p) {
+      var isLocked = locked.indexOf(p.page_name) >= 0;
+      var row = document.createElement('div');
+      row.className = 'pr-p' + (isLocked ? ' lock' : '');
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!access[p.page_name];
+      cb.disabled = isLocked;
+      cb.setAttribute('data-page', p.page_name);
+      cb.onchange = function () { dirty = true; $('pr-save').disabled = false; say(''); };
+      var lb = document.createElement('label');
+      lb.textContent = p.label;
+      lb.onclick = function () { if (!isLocked) { cb.checked = !cb.checked; cb.onchange(); } };
+      var k = document.createElement('span');
+      k.className = 'k';
+      k.textContent = p.page_name + (isLocked ? ' (admin only)' : '');
+      row.appendChild(cb); row.appendChild(lb); row.appendChild(k);
+      box.appendChild(row);
+    });
+    var tag = $('pr-state');
+    tag.textContent = configured ? 'configured' : 'role default';
+    tag.className = 'pr-tag' + (configured ? ' cfg' : '');
+  }
+
+  function pickUser(u) {
+    if (dirty && !window.confirm('Discard unsaved changes?')) return;
+    dirty = false;
+    fetch('/api/page-rights/user/' + u.id)
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.success) { say(d.error || 'Failed', true); return; }
+        current = u;
+        $('pr-sel-user').textContent = (u.full_name || u.username) + ' (' + u.role + ')';
+        $('pr-save').disabled = true;
+        $('pr-reset').disabled = false;
+        renderPages(d.access, d.configured);
+        renderUsers();
+        say('');
+      });
+  }
+
+  function collect() {
+    var out = {};
+    var boxes = $('pr-page-list').querySelectorAll('input[type=checkbox]');
+    for (var i = 0; i < boxes.length; i++) {
+      out[boxes[i].getAttribute('data-page')] = boxes[i].checked;
+    }
+    return out;
+  }
+
+  $('pr-save').onclick = function () {
+    if (!current) return;
+    $('pr-save').disabled = true;
+    fetch('/api/page-rights/user/' + current.id, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ access: collect() })
+    }).then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.success) { say(d.error || 'Save failed', true); $('pr-save').disabled = false; return; }
+        dirty = false;
+        say('Saved. ' + d.pages_on + ' pages allowed.');
+        load(current.id);
+      });
+  };
+
+  $('pr-reset').onclick = function () {
+    if (!current) return;
+    if (!window.confirm('Remove saved rights so ' + (current.full_name || current.username) +
+        ' follows their role default again?')) return;
+    fetch('/api/page-rights/user/' + current.id + '/reset', { method: 'POST' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.success) { say(d.error || 'Reset failed', true); return; }
+        say('Reset. Back to role default.');
+        load(current.id);
+      });
+  };
+
+  $('pr-search').oninput = renderUsers;
+
+  function load(reselectId) {
+    fetch('/api/page-rights/catalog')
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.success) { say(d.error || 'Failed to load', true); return; }
+        pages = d.pages; users = d.users; locked = d.locked_pages || [];
+        renderUsers();
+        if (reselectId) {
+          for (var i = 0; i < users.length; i++) {
+            if (users[i].id === reselectId) { pickUser(users[i]); break; }
+          }
+        }
+      });
+  }
+
+  load(null);
+})();
+</script>
+{% endblock %}

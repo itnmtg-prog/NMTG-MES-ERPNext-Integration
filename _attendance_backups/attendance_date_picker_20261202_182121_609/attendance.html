@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% set active_page = "attendance" %}
+
+{% block title %}
+Daily Attendance | NMTG JMS
+{% endblock %}
+
+{% block extra_head %}
+{{ super() }}
+
+<link
+  rel="stylesheet"
+  href="{{ url_for('static', filename='vue/attendance/attendance.css') }}?v=attendance-layout-38"
+>
+{% endblock %}
+
+{% block content %}
+
+<div id="attendance-vue">
+  <div style="padding:24px;color:#52677c;font-size:14px;">
+    Loading Vue Attendance...
+  </div>
+</div>
+
+<noscript>
+  JavaScript is required to use Daily Attendance.
+</noscript>
+
+{% endblock %}
+
+{% block extra_scripts %}
+{{ super() }}
+
+<script
+  type="module"
+  src="{{ url_for('static', filename='vue/attendance/attendance.js') }}?v=attendance-layout-38"
+></script>
+
+{% endblock %}

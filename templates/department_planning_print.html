@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NMTG - Department Planning Print</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/department_planning_print.css') }}">
+</head>
+<body>
+  <div class="dp-print-actions">
+    <button type="button" onclick="window.close()">Close</button>
+    <button type="button" id="dp-print-now" disabled>Print Plan</button>
+  </div>
+  <main id="department-planning-print" data-print="true">
+    <header class="dp-print-header">
+      <img src="{{ url_for('static', filename='img/nmtg_logo.svg') }}" alt="NMTG">
+      <div>
+        <div class="dp-company">NMTG Mechtrans Techniques Pvt. Ltd.</div>
+        <h1>DEPARTMENT PRODUCTION PLAN</h1>
+        <div id="dp-print-meta">Loading selected planning report...</div>
+      </div>
+    </header>
+    <div id="dp-print-message" role="status"></div>
+    <table class="dp-print-table">
+      <thead>
+        <tr>
+          <th>Sr.</th><th>Target Date</th><th>Department</th>
+          <th>Customer</th><th>SO No.</th><th>WO No.</th>
+          <th>Product</th><th>Assembly / Model</th>
+          <th>Code</th><th>FG Qty</th><th>Delivery</th>
+        </tr>
+      </thead>
+      <tbody id="dp-print-tbody"></tbody>
+    </table>
+    <p class="dp-print-foot">
+      FG quantity is planned capacity, not verified dispatch-ready stock.
+      Target dates use calendar days before the delivery date.
+    </p>
+  </main>
+  <script src="{{ url_for('static', filename='js/department_planning.js') }}"></script>
+</body>
+</html>

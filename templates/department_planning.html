@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/department_planning.css') }}">
+<div class="dp-page" id="department-planning-root" data-print="false">
+  <header class="dp-heading">
+    <div>
+      <div class="dp-eyebrow">NMTG / PRODUCTION PLANNING</div>
+      <h1>Department Planning</h1>
+      <p>Product-wise advance planning for QC, Assembly, Testing and Packaging</p>
+    </div>
+    <button id="dp-print" type="button" class="dp-btn dp-primary">
+      <i class="fa fa-print" aria-hidden="true"></i> Print Plan
+    </button>
+  </header>
+
+  <section class="dp-panel">
+    <div class="dp-controls">
+      <div class="dp-field">
+        <label>Planning Period</label>
+        <select id="dp-period">
+          <option value="weekly">Weekly Plan</option>
+          <option value="monthly">Monthly Plan</option>
+        </select>
+      </div>
+      <div class="dp-field">
+        <label>Plan Date</label>
+        <input id="dp-date" type="date">
+      </div>
+      <div class="dp-field">
+        <label>Department</label>
+        <select id="dp-department">
+          <option value="All">All Departments</option>
+          <option value="QC">QC</option>
+          <option value="Assembly">Assembly</option>
+          <option value="Testing">Testing</option>
+          <option value="Packaging">Packaging</option>
+        </select>
+      </div>
+      <div class="dp-field">
+        <label>Product Family</label>
+        <select id="dp-product">
+          <option value="All">All Products</option>
+          <option value="LA">LA - Locking Assembly</option>
+          <option value="TNS">TNS - Tensioner Nut</option>
+          <option value="Clutch">Clutch</option>
+        </select>
+      </div>
+      <div class="dp-field dp-search-field">
+        <label>Search</label>
+        <input id="dp-search" placeholder="Customer, SO, WO, model...">
+      </div>
+      <button id="dp-refresh" type="button" class="dp-btn dp-secondary">
+        <i class="fa fa-refresh" aria-hidden="true"></i> Refresh
+      </button>
+    </div>
+  </section>
+
+  <div id="dp-message" class="dp-message" role="status"></div>
+
+  <div class="dp-stats">
+    <div class="dp-stat"><span>Department Tasks</span><strong id="dp-total-tasks">-</strong></div>
+    <div class="dp-stat"><span>Unique FG Groups</span><strong id="dp-total-products">-</strong></div>
+    <div class="dp-stat"><span>Quantity Verification</span><strong id="dp-qty-warning">-</strong></div>
+    <div class="dp-stat"><span>Planning Window</span><strong id="dp-window">-</strong></div>
+  </div>
+
+  <section class="dp-panel dp-table-panel">
+    <div class="dp-table-header">
+      <h2>Department-wise Planned Workload</h2>
+      <span id="dp-count">0 records</span>
+    </div>
+    <div class="dp-table-scroll">
+      <table class="dp-table">
+        <thead>
+          <tr>
+            <th>Sr.</th><th>Target Date</th><th>Department</th>
+            <th>Customer</th><th>SO No.</th><th>WO No.</th>
+            <th>Product</th><th>Assembly / Model</th>
+            <th>Parent Code</th><th>FG Qty</th>
+            <th>Delivery Date</th><th>Lead Days</th>
+          </tr>
+        </thead>
+        <tbody id="dp-tbody"><tr><td colspan="12">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+  <p class="dp-footnote">
+    FG Qty represents planned FG capacity, not actual completed or dispatch-ready quantity.
+    Planning dates are calculated using calendar-day offsets.
+  </p>
+</div>
+<script src="{{ url_for('static', filename='js/department_planning.js') }}"></script>
+{% endblock %}

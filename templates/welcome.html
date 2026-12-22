@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>NMTG MES</title>
+
+    <link
+        rel="icon"
+        type="image/jpeg"
+        href="{{ url_for('static', filename='img/nmtg_logo_color_back.jpg') }}"
+    >
+
+    <link
+        href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+    >
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/welcome.css') }}"
+    >
+    <link
+        rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css"
+    >
+</head>
+
+<body>
+
+<header class="welcome-topbar">
+
+    <!-- LEFT: NMTG LOGO -->
+    <div class="topbar-left">
+        <a href="{{ url_for('pages.welcome') }}" class="welcome-brand">
+            <img
+                src="{{ url_for('static', filename='img/image.png') }}"
+                alt="NMTG"
+            >
+        </a>
+    </div>
+
+
+    <!-- CENTER: SEARCH -->
+    <button
+        type="button"
+        class="topbar-search"
+        id="welcome-search-trigger"
+        aria-label="Search modules"
+    >
+        <span class="search-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="M16.5 16.5L21 21"></path>
+            </svg>
+        </span>
+
+        <span class="search-text">Search</span>
+
+        <span class="search-shortcut">Ctrl+K</span>
+    </button>
+
+
+    <!-- RIGHT: USER -->
+    <div class="topbar-right">
+
+        <!-- <button
+            type="button"
+            class="notification-btn"
+            title="Notifications"
+            aria-label="Notifications"
+        >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
+                <path d="M10 21h4"></path>
+            </svg>
+        </button> -->
+
+        <div class="user-area">
+
+            <div class="user-details">
+                <div class="user-name">
+                    {{ session.get("full_name") or session.get("username") }}
+                </div>
+
+                <div class="user-role">
+                    {{ session.get("role")|capitalize }}
+                </div>
+            </div>
+
+            <div class="user-avatar">
+                {{ (session.get("full_name") or session.get("username") or "U")[0:2]|upper }}
+            </div>
+
+        </div>
+
+    </div>
+
+</header>
+
+
+<!-- =========================================================
+     MODULE LAUNCHER
+========================================================= -->
+
+<main class="welcome-main">
+
+    {% if is_zone_login %}
+
+    <div class="module-grid module-grid--zone">
+
+        <!-- OEE -->
+        <a class="module" href="/oee-machine/operator"
+            data-search="OEE Overall Equipment Effectiveness CNC VMC Machine"
+        >
+            <div class="module-icon">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="8"></circle>
+                    <path d="M12 12l4-4"></path>
+                    <path d="M12 6v2"></path>
+                    <path d="M18 12h-2"></path>
+                    <path d="M6 12h2"></path>
+                </svg>
+            </div>
+            <div class="module-name">OEE</div>
+        </a>
+
+        <!-- OEE Summary (secondary — coming soon) -->
+        <a class="module module--disabled" href="#"
+            title="Coming Soon"
+            data-search="OEE Summary Record History"
+        >
+            <div class="module-icon">
+                <svg viewBox="0 0 24 24">
+                    <rect x="4" y="5" width="16" height="14" rx="2"></rect>
+                    <path d="M4 10h16"></path>
+                    <path d="M9 10v9"></path>
+                    <circle cx="18" cy="7" r="3" fill="currentColor" opacity=".4"></circle>
+                </svg>
+            </div>
+            <div class="module-name">OEE Summary</div>
+        </a>
+
+    </div>
+
+    {% else %}
+
+    <!-- NMTG_WELCOME_EFFECTIVE_PAGE_RIGHTS_V1 -->
+    <div class="module-grid">
+
+        {% for page in welcome_pages if page.url and page.url != '#' %}
+        {% set module_name = (page.label or '')|lower %}
+
+        <a
+            class="module"
+            href="{{ page.url }}"
+            data-search="{{ page.label }} {{ page.group_name }} {{ page.page_key }}"
+        >
+            <div class="module-icon">
+                {% if 'dispatch' in module_name and 'trace' in module_name %}
+                <i class="fa fa-random" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'dispatch' in module_name %}
+                <i class="fa fa-truck" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'process' in module_name %}
+                <i class="fa fa-cogs" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'attendance' in module_name %}
+                <i class="fa fa-calendar-check-o" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'traceability' in module_name %}
+                <i class="fa fa-random" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'dashboard' in module_name or 'analytics' in module_name %}
+                <i class="fa fa-line-chart" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'summary' in module_name or 'report' in module_name %}
+                <i class="fa fa-bar-chart" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'employee' in module_name or 'user' in module_name %}
+                <i class="fa fa-users" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'rights' in module_name %}
+                <i class="fa fa-shield" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'tool' in module_name %}
+                <i class="fa fa-wrench" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'data view' in module_name %}
+                <i class="fa fa-table" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% elif 'ppc' in module_name %}
+                <i class="fa fa-list-alt" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% else %}
+                <i class="fa fa-th-large" aria-hidden="true"
+                   style="font-size:24px;color:white;"></i>
+                {% endif %}
+            </div>
+
+            <div class="module-name">{{ page.label }}</div>
+        </a>
+
+        {% else %}
+        <p style="text-align:center;color:#667085;padding:20px;">
+            No pages have been assigned to your account.
+            Please contact your administrator.
+        </p>
+        {% endfor %}
+
+    </div>
+
+    {% endif %}
+
+</main>
+
+
+<!-- =========================================================
+     SEARCH / COMMAND PALETTE
+========================================================= -->
+
+<div
+    class="command-overlay"
+    id="command-overlay"
+    aria-hidden="true"
+>
+
+    <div
+        class="command-palette"
+        id="command-palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search NMTG MES"
+    >
+
+        <div class="command-search-row">
+
+            <svg
+                class="command-search-icon"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+            >
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="M16.5 16.5L21 21"></path>
+            </svg>
+
+            <input
+                type="text"
+                id="command-search-input"
+                class="command-search-input"
+                placeholder="Search or type a command"
+                autocomplete="off"
+                spellcheck="false"
+            >
+
+        </div>
+
+
+        <div
+            class="command-results"
+            id="command-results"
+        ></div>
+
+
+        <div class="command-footer">
+
+            <div class="command-hint">
+                <kbd>↑</kbd>
+                <kbd>↓</kbd>
+                <span>to navigate</span>
+            </div>
+
+            <div class="command-hint">
+                <kbd>↵</kbd>
+                <span>to select</span>
+            </div>
+
+            <div class="command-hint">
+                <kbd>esc</kbd>
+                <span>to close</span>
+            </div>
+
+        </div>
+
+    </div>
+
+</div>
+
+
+<script src="{{ url_for('static', filename='js/welcome.js') }}"></script>
+
+</body>
+</html>

@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% set active_page = "attendance" %}
+
+{% block title %}
+Daily Attendance | NMTG JMS
+{% endblock %}
+
+{% block extra_head %}
+{{ super() }}
+
+<link
+  rel="stylesheet"
+  href="{{ url_for('static', filename='vue/attendance/attendance.css') }}?v=attendance-universal-calendar-v1"
+>
+{% endblock %}
+
+{% block content %}
+
+<div id="attendance-vue">
+  <div style="padding:24px;color:#52677c;font-size:14px;">
+    Loading Vue Attendance...
+  </div>
+</div>
+
+<noscript>
+  JavaScript is required to use Daily Attendance.
+</noscript>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<!-- NMTG_ATTENDANCE_UNIVERSAL_DATE_SYNC_V1 -->
+<script>
+(function () {
+    "use strict";
+
+    // The shared JMS date picker creates a visible text
+    // control beside the native Vue date input.
+    // Keep its disabled state synchronized with Vue.
+    function syncAttendanceDatePicker() {
+        const native = document.querySelector(
+            'input[type="date"][aria-label="Attendance date"]'
+        );
+
+        if (!native) return;
+
+        const display = native.nextElementSibling;
+
+        if (!display ||
+            !display.classList.contains("erp-dp-field")) {
+            return;
+        }
+
+        if (display.disabled !== native.disabled) {
+            display.disabled = native.disabled;
+        }
+    }
+
+    function initialize() {
+        syncAttendanceDatePicker();
+
+        const observer = new MutationObserver(
+            syncAttendanceDatePicker
+        );
+
+        observer.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["disabled"]
+        });
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener(
+            "DOMContentLoaded",
+            initialize,
+            { once: true }
+        );
+    } else {
+        initialize();
+    }
+})();
+</script>
+{{ super() }}
+
+<script
+  type="module"
+  src="{{ url_for('static', filename='vue/attendance/attendance.js') }}?v=attendance-layout-38"
+></script>
+
+{% endblock %}

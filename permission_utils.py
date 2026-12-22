@@ -1,5 +1,9 @@
+from flask import session
+
 PAGE5_PPC = "page5_ppc"
 PAGE3_TRACEABILITY = "page3_traceability"
+PAGE_RAW_MATERIAL_PLANNING = "raw_material_shortage"
+PAGE_SUBCONTRACTING_PLANNING = "subcontracting_planning"
 
 PAGE5_BASE_FIELDS = {
     "job_card_no",
@@ -11,6 +15,7 @@ PAGE5_BASE_FIELDS = {
     "item_name",
     "material",
     "so_qty",
+    "is_priority",
 }
 
 PROCESS_FIELDS = {
@@ -19,6 +24,23 @@ PROCESS_FIELDS = {
     "vendor_name",
     "subcontractor_name",
 }
+
+
+def is_gaurang_special_identity(user_id=None, username=None):
+    try:
+        if str(user_id or "").strip() == "5":
+            return True
+    except Exception:
+        pass
+    return (username or "").strip().lower() == "gaurang"
+
+
+def is_gaurang_special_user():
+    """Special operational access for gaurang user_id=5; excludes user management."""
+    return is_gaurang_special_identity(
+        session.get("user_id"),
+        session.get("username"),
+    )
 
 
 def ensure_permission_tables(cursor):
@@ -76,6 +98,8 @@ def seed_default_permissions(cursor):
 
 
 def has_process_access(cursor, user_id, process_name):
+    if is_gaurang_special_identity(user_id):
+        return True
     cursor.execute("""
         SELECT 1
         FROM supervisor_process_access
@@ -85,6 +109,33 @@ def has_process_access(cursor, user_id, process_name):
     """, (user_id, process_name or ""))
     return cursor.fetchone() is not None
 
+
+def has_page_access(cursor, role, user_id, page_name):
+    """
+    User-wise page access.
+
+    Admin, Plant Head and special Gaurang identity retain access.
+    Other users require an explicit enabled row in
+    user_page_permissions.
+    """
+    role = (role or "").strip().lower()
+
+    if role in {"admin", "plant_head"} or is_gaurang_special_identity(user_id):
+        return True
+
+    if not user_id or not page_name:
+        return False
+
+    cursor.execute("""
+        SELECT 1
+        FROM user_page_permissions
+        WHERE user_id = %s
+          AND page_name = %s
+          AND can_access = 1
+        LIMIT 1
+    """, (user_id, page_name))
+
+    return cursor.fetchone() is not None
 
 def has_field_edit_access(cursor, user_id, page_name, field_name):
     cursor.execute("""
@@ -99,10 +150,36 @@ def has_field_edit_access(cursor, user_id, page_name, field_name):
     return cursor.fetchone() is not None
 
 
+def has_field_view_access(cursor, user_id, page_name, field_name):
+    cursor.execute("""
+        SELECT 1
+        FROM user_field_permissions
+        WHERE user_id = %s
+          AND page_name = %s
+          AND field_name = %s
+          AND (can_view = 1 OR can_edit = 1)
+        LIMIT 1
+    """, (user_id, page_name, field_name))
+    return cursor.fetchone() is not None
+
+
+def can_user_view_field(cursor, role, user_id, page_name, field_name):
+    role = (role or "").strip().lower()
+    if role in {"admin", "plant_head"} or is_gaurang_special_identity(user_id):
+        return True
+    if role == "operator":
+        return False
+    if role == "supervisor":
+        return has_field_view_access(cursor, user_id, page_name, field_name)
+    return False
+
+
 def can_user_edit_field(cursor, role, user_id, page_name, field_name):
     role = (role or "").strip().lower()
-    if role == "admin":
+    if role == "admin" or is_gaurang_special_identity(user_id):
         return True
+    if role == "plant_head":
+        return False
     if role == "operator":
         return False
     if role == "supervisor":

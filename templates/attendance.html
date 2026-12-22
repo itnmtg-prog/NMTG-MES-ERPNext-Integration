@@ -1,0 +1,678 @@
+{% extends "base.html" %}
+{% set active_page = "attendance" %}
+
+{% block title %}
+Daily Attendance | NMTG JMS
+{% endblock %}
+
+{% block extra_head %}
+{{ super() }}
+
+<link
+  rel="stylesheet"
+  href="{{ url_for('static', filename='vue/attendance/attendance.css') }}?v=attendance-late-clock-v3"
+>
+{% endblock %}
+
+{% block content %}
+
+<div id="attendance-vue">
+  <div style="padding:24px;color:#52677c;font-size:14px;">
+    Loading Vue Attendance...
+  </div>
+</div>
+
+<noscript>
+  JavaScript is required to use Daily Attendance.
+</noscript>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<!-- NMTG_ATTENDANCE_UNIVERSAL_DATE_SYNC_V1 -->
+<script>
+(function () {
+    "use strict";
+
+    // The shared JMS date picker creates a visible text
+    // control beside the native Vue date input.
+    // Keep its disabled state synchronized with Vue.
+    function syncAttendanceDatePicker() {
+        const native = document.querySelector(
+            'input[type="date"][aria-label="Attendance date"]'
+        );
+
+        if (!native) return;
+
+        const display = native.nextElementSibling;
+
+        if (!display ||
+            !display.classList.contains("erp-dp-field")) {
+            return;
+        }
+
+        if (display.disabled !== native.disabled) {
+            display.disabled = native.disabled;
+        }
+    }
+
+    function initialize() {
+        syncAttendanceDatePicker();
+
+        const observer = new MutationObserver(
+            syncAttendanceDatePicker
+        );
+
+        observer.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["disabled"]
+        });
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener(
+            "DOMContentLoaded",
+            initialize,
+            { once: true }
+        );
+    } else {
+        initialize();
+    }
+})();
+</script>
+{{ super() }}
+
+<script
+  type="module"
+  src="{{ url_for('static', filename='vue/attendance/attendance.js') }}?v=attendance-late-clock-v3"
+></script>
+
+
+<style>
+/* NMTG_ATTENDANCE_MULTIDAY_XLSX_UI_V1 */
+
+.am-range-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 39px;
+  padding: 0 13px;
+  border-radius: 7px;
+  border: 1px solid #1777ad;
+  background: #edf7ff;
+  color: #146991;
+  font: 700 12px 'IBM Plex Sans', sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.am-range-trigger:hover {
+  background: #e0f0fb;
+}
+
+.am-range-overlay[hidden] {
+  display: none !important;
+}
+
+.am-range-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 8200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 15px;
+  background: rgba(19, 36, 54, .48);
+}
+
+.am-range-panel {
+  box-sizing: border-box;
+  width: min(510px, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 20px 65px rgba(15,33,49,.27);
+  color: #243d53;
+  font-family: 'IBM Plex Sans', sans-serif;
+}
+
+.am-range-heading {
+  padding: 20px 22px 13px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid #e6edf3;
+}
+
+.am-range-heading h2 {
+  font-size: 19px;
+  margin: 0 0 5px;
+  color: #153e60;
+}
+
+.am-range-heading p {
+  margin: 0;
+  font-size: 12px;
+  color: #74869a;
+}
+
+.am-range-close {
+  border: 1px solid #dce4ed;
+  border-radius: 7px;
+  background: #fff;
+  width: 32px;
+  height: 32px;
+  font-size: 23px;
+  cursor: pointer;
+}
+
+.am-range-panel form {
+  padding: 20px 22px;
+}
+
+.am-range-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.am-range-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.am-range-field > span {
+  font-size: 12px;
+  font-weight: 700;
+  color: #496075;
+}
+
+.am-range-field input.erp-dp-field,
+.am-range-field input[type=date]:not(.erp-dp-native) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 41px;
+  border: 1px solid #d8e3ed;
+  border-radius: 7px;
+  background: #fff;
+  padding: 9px 10px;
+  color: #23465d;
+  font: 500 13px 'IBM Plex Sans', sans-serif;
+  cursor: pointer;
+}
+
+.am-range-field input.erp-dp-native {
+  display: none !important;
+}
+
+.am-range-help {
+  margin: 12px 0 0;
+  line-height: 1.5;
+  font-size: 11px;
+  color: #77899b;
+}
+
+.am-range-error {
+  min-height: 18px;
+  color: #c34348;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 12px 0 0;
+}
+
+.am-range-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 10px;
+}
+
+.am-range-cancel,
+.am-range-download {
+  min-height: 39px;
+  padding: 0 15px;
+  border-radius: 7px;
+  font: 700 12px 'IBM Plex Sans', sans-serif;
+  cursor: pointer;
+}
+
+.am-range-cancel {
+  background: #fff;
+  border: 1px solid #d7e1ec;
+  color: #576c7f;
+}
+
+.am-range-download {
+  background: #0b9675;
+  color: #fff;
+  border: 1px solid #0b9675;
+}
+
+.am-range-download:disabled {
+  opacity: .6;
+  cursor: progress;
+}
+
+/* Shared JMS calendar above the export dialog */
+.am-range-open .erp-dp-pop {
+  z-index: 8300 !important;
+}
+
+@media (max-width: 520px) {
+  .am-range-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .am-range-panel form,
+  .am-range-heading {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+</style>
+<script>
+(function () {
+  'use strict';
+
+  const ROOT_ID = 'attendance-vue';
+  const ENDPOINT = '/api/attendance/export.xlsx';
+
+  let overlay = null;
+  let pending = false;
+
+  function pad(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function isoLocal(d) {
+    return (
+      d.getFullYear() + '-' +
+      pad(d.getMonth() + 1) + '-' +
+      pad(d.getDate())
+    );
+  }
+
+  function initialDates() {
+    const native = document.querySelector(
+      '#' + ROOT_ID + ' input[aria-label="Attendance date"]'
+    );
+
+    const raw = native &&
+      /^\d{4}-\d{2}-\d{2}$/.test(native.value)
+        ? native.value
+        : isoLocal(new Date());
+
+    const ending = new Date(raw + 'T12:00:00');
+    const start = new Date(ending);
+
+    start.setDate(start.getDate() - 29);
+
+    return {
+      from: isoLocal(start),
+      to: isoLocal(ending)
+    };
+  }
+
+  function openDialog() {
+    if (!overlay) return;
+
+    const dates = initialDates();
+
+    overlay.querySelector('[data-range-from]').value =
+      dates.from;
+
+    overlay.querySelector('[data-range-to]').value =
+      dates.to;
+
+    overlay.querySelector('[data-range-error]').textContent =
+      '';
+
+    overlay.hidden = false;
+
+    document.body.classList.add('am-range-open');
+
+    // Attach the existing JMS calendar to both date fields.
+    if (typeof window.ERP_DP_SCAN === 'function') {
+      window.ERP_DP_SCAN();
+    }
+
+    overlay.querySelector('[data-range-close]').focus();
+  }
+
+  function closeDialog() {
+    if (!overlay || pending) return;
+
+    overlay.hidden = true;
+    document.body.classList.remove('am-range-open');
+  }
+
+  function daysBetween(start, end) {
+    function parse(value) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return NaN;
+      }
+
+      const parts = value.split('-').map(Number);
+
+      const timestamp = Date.UTC(
+        parts[0], parts[1] - 1, parts[2]
+      );
+
+      const parsed = new Date(timestamp);
+
+      if (
+        parsed.getUTCFullYear() !== parts[0] ||
+        parsed.getUTCMonth() !== parts[1] - 1 ||
+        parsed.getUTCDate() !== parts[2]
+      ) {
+        return NaN;
+      }
+
+      return timestamp;
+    }
+
+    return Math.round(
+      (parse(end) - parse(start)) / 86400000
+    ) + 1;
+  }
+
+  async function exportWorkbook(event) {
+    event.preventDefault();
+
+    if (pending) return;
+
+    const start = overlay.querySelector(
+      '[data-range-from]'
+    ).value;
+
+    const end = overlay.querySelector(
+      '[data-range-to]'
+    ).value;
+
+    const error = overlay.querySelector(
+      '[data-range-error]'
+    );
+
+    const days = daysBetween(start, end);
+
+    error.textContent = '';
+
+    if (
+      !Number.isFinite(days) ||
+      days < 1 ||
+      days > 366
+    ) {
+      error.textContent =
+        'Choose a valid date range of 1 to 366 days.';
+      return;
+    }
+
+    const button = overlay.querySelector(
+      '[data-range-download]'
+    );
+
+    pending = true;
+    button.disabled = true;
+    button.textContent = 'Preparing Excel...';
+
+    try {
+      const params = new URLSearchParams({
+        from: start,
+        to: end
+      });
+
+      const response = await fetch(
+        ENDPOINT + '?' + params.toString(),
+        {
+          credentials: 'same-origin',
+          cache: 'no-store'
+        }
+      );
+
+      if (!response.ok) {
+        const result = await response.json().catch(
+          () => null
+        );
+
+        throw new Error(
+          result?.error ||
+          'Excel export failed (HTTP ' +
+          response.status + ')'
+        );
+      }
+
+      const blob = await response.blob();
+
+      if (!blob.size) {
+        throw new Error('Excel export was empty.');
+      }
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+
+      link.href = url;
+
+      link.download =
+        'JMS_Attendance_' +
+        start.replace(/-/g, '') +
+        '_to_' +
+        end.replace(/-/g, '') +
+        '.xlsx';
+
+      document.body.appendChild(link);
+
+      link.click();
+      link.remove();
+
+      setTimeout(
+        () => URL.revokeObjectURL(url),
+        15000
+      );
+
+      overlay.hidden = true;
+      document.body.classList.remove('am-range-open');
+
+    } catch (exc) {
+      error.textContent =
+        exc?.message || 'Unable to export Excel.';
+
+    } finally {
+      pending = false;
+      button.disabled = false;
+      button.textContent = 'Download Excel';
+    }
+  }
+
+  function install() {
+    const root = document.getElementById(ROOT_ID);
+
+    if (!root) return;
+
+    const header = root.querySelector(
+      '.am-heading-actions'
+    );
+
+    if (
+      !header ||
+      header.querySelector('[data-attendance-excel]')
+    ) {
+      return;
+    }
+
+    if (!overlay) {
+      overlay = document.createElement('div');
+
+      overlay.className = 'am-range-overlay';
+      overlay.hidden = true;
+
+      overlay.innerHTML = `
+        <section class="am-range-panel"
+                 role="dialog"
+                 aria-modal="true"
+                 aria-labelledby="am-range-title">
+
+          <div class="am-range-heading">
+            <div>
+              <h2 id="am-range-title">
+                Export Attendance Excel
+              </h2>
+
+              <p>
+                Select a date range to export attendance.
+              </p>
+            </div>
+
+            <button type="button"
+                    class="am-range-close"
+                    data-range-close
+                    aria-label="Close">×</button>
+          </div>
+
+          <form data-range-form>
+            <div class="am-range-fields">
+
+              <label class="am-range-field">
+                <span>From Date</span>
+                <input type="date"
+                       data-range-from
+                       aria-label="Export From Date"
+                       required>
+              </label>
+
+              <label class="am-range-field">
+                <span>To Date</span>
+                <input type="date"
+                       data-range-to
+                       aria-label="Export To Date"
+                       required>
+              </label>
+
+            </div>
+
+            <p class="am-range-help">
+              Maximum 366 days. The workbook includes
+              Daily Attendance, Employee Summary,
+              Date Matrix and Read Me.
+            </p>
+
+            <p class="am-range-help">
+              Unrecorded means no saved attendance.
+              It does not mean Absent.
+            </p>
+
+            <p class="am-range-error"
+               data-range-error
+               role="alert"></p>
+
+            <div class="am-range-actions">
+              <button type="button"
+                      class="am-range-cancel"
+                      data-range-cancel>
+                Cancel
+              </button>
+
+              <button type="submit"
+                      class="am-range-download"
+                      data-range-download>
+                Download Excel
+              </button>
+            </div>
+          </form>
+        </section>
+      `;
+
+      document.body.appendChild(overlay);
+
+      overlay.querySelector(
+        '[data-range-close]'
+      ).addEventListener('click', closeDialog);
+
+      overlay.querySelector(
+        '[data-range-cancel]'
+      ).addEventListener('click', closeDialog);
+
+      overlay.querySelector(
+        '[data-range-form]'
+      ).addEventListener('submit', exportWorkbook);
+
+      overlay.addEventListener('mousedown', event => {
+        if (event.target === overlay) {
+          closeDialog();
+        }
+      });
+
+      document.addEventListener('keydown', event => {
+        if (
+          event.key === 'Escape' &&
+          !overlay.hidden
+        ) {
+          closeDialog();
+        }
+      });
+    }
+
+    const button = document.createElement('button');
+
+    button.type = 'button';
+    button.className = 'am-range-trigger';
+
+    button.setAttribute(
+      'data-attendance-excel', '1'
+    );
+
+    button.innerHTML =
+      '<i class="pi pi-file-excel"></i> Export Excel';
+
+    button.addEventListener(
+      'click', openDialog
+    );
+
+    const dateField = header.querySelector(
+      '.am-date-field'
+    );
+
+    if (dateField) {
+      dateField.insertAdjacentElement(
+        'afterend', button
+      );
+    } else {
+      header.insertBefore(
+        button, header.firstChild
+      );
+    }
+  }
+
+  function initialize() {
+    const root = document.getElementById(ROOT_ID);
+
+    if (!root) return;
+
+    const observer = new MutationObserver(install);
+
+    observer.observe(root, {
+      childList: true,
+      subtree: true
+    });
+
+    install();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener(
+      'DOMContentLoaded',
+      initialize,
+      { once: true }
+    );
+  } else {
+    initialize();
+  }
+
+})();
+</script>
+{% endblock %}

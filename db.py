@@ -13,6 +13,9 @@ DB_CONFIG = {
     "user": os.environ.get("DB_USER", "root"),
     "password": os.environ["DB_PASSWORD"],
     "connection_timeout": 10,
+    "charset": "utf8mb4",
+    "collation": "utf8mb4_unicode_ci",
+    "use_unicode": True,
     "auth_plugin": "mysql_native_password",
 }
 
@@ -25,6 +28,6 @@ if DB_SSL_CA:
 
 
 def get_connection():
-    conn = mysql.connector.connect(**DB_CONFIG)
+    conn = mysql.connector.connect(use_pure=True, **DB_CONFIG)
     conn.autocommit = False
     return conn
