@@ -3974,6 +3974,93 @@ def api_oee_dashboard_production_v1():
             s["ar_loss_min"] = s.get("ar_loss_min", 0.0) + float(e["ar_min"])
             s["pr_loss_min"] = s.get("pr_loss_min", 0.0) + float(e["pr_min"])
 
+        # OEE_HEAT_ACTIVITY_TIME_V1
+        # Development / Tool Room time for the Machine Performance Heatmap only
+        # (returned as activity_stints; KPIs, OEE and the other charts are not
+        # touched). Same date / zone / machine / operator / shift filters as the
+        # production entries. Saved minutes are used as recorded, never changed.
+        # No double counting: entries on one machine and shift that share the same
+        # start and end are one run (its largest recorded utilization, with that
+        # entry's losses), and a machine-shift's activity minutes never exceed the
+        # activity wall-clock time not already covered by production entries.
+        act_where = [c for c in where if c != "activity_type IS NULL"]
+        act_where.append("UPPER(TRIM(activity_type)) IN ('DEVELOPMENT','TOOL_ROOM')")
+        cur.execute(
+            "SELECT id, entry_date, shift_name, operator_name, machine_no, machine_name, "
+            "UPPER(TRIM(activity_type)) AS activity_type, start_time, end_time, "
+            "COALESCE(utilization_minutes,0) AS util_min, "
+            "COALESCE(ar_loss_minutes,0) AS ar_min, "
+            "COALESCE(pr_loss_minutes,0) AS pr_min "
+            "FROM oee_entries WHERE " + " AND ".join(act_where), tuple(params)
+        )
+        act_entries = cur.fetchall() or []
+
+        def _act_win(row):
+            sm, em = _tmin(row.get("start_time")), _tmin(row.get("end_time"))
+            if sm is None or em is None or em == sm:
+                return None
+            return (sm, em + 1440 if em < sm else em)
+
+        def _act_merge(wins):
+            merged = []
+            for ws, we in sorted(wins):
+                if merged and ws <= merged[-1][1]:
+                    merged[-1][1] = max(merged[-1][1], we)
+                else:
+                    merged.append([ws, we])
+            return merged
+
+        prod_wins = defaultdict(list)
+        for e in entries:
+            pw = _act_win(e)
+            if pw:
+                prod_wins[(_mkey(e), str(e["entry_date"]),
+                           str(e.get("shift_name") or "").strip() or "-")].append(pw)
+
+        act_groups = defaultdict(dict)
+        for e in act_entries:
+            gk = (_mkey(e), str(e["entry_date"]), str(e.get("shift_name") or "").strip() or "-")
+            aw = _act_win(e)
+            rk = aw if aw else ("entry", e["id"])
+            run = act_groups[gk].get(rk)
+            if run is None:
+                act_groups[gk][rk] = {"best": e, "win": aw, "entries": 1}
+            else:
+                run["entries"] += 1
+                b0 = run["best"]
+                if (float(e["util_min"]), float(e["ar_min"]) + float(e["pr_min"])) > \
+                        (float(b0["util_min"]), float(b0["ar_min"]) + float(b0["pr_min"])):
+                    run["best"] = e
+
+        act_stint = defaultdict(lambda: defaultdict(
+            lambda: {"entries": 0, "runs": 0, "util": 0.0, "ar": 0.0, "pr": 0.0, "types": set()}
+        ))
+        for gk, runs in act_groups.items():
+            runs = list(runs.values())
+            t_util = sum(max(0.0, float(r["best"]["util_min"])) for r in runs)
+            t_loss = sum(max(0.0, float(r["best"]["ar_min"])) + max(0.0, float(r["best"]["pr_min"]))
+                         for r in runs)
+            avail = None
+            if all(r["win"] for r in runs):
+                avail = 0
+                cover = _act_merge(prod_wins.get(gk, []))
+                for ws, we in _act_merge([r["win"] for r in runs]):
+                    covered = sum(max(0, min(we, ce) - max(ws, cs)) for cs, ce in cover)
+                    avail += (we - ws) - covered
+            uf = min(1.0, avail / t_util) if avail is not None and t_util > 0 else 1.0
+            left = (avail - t_util * uf) if avail is not None else None
+            lf = min(1.0, max(0.0, left) / t_loss) if left is not None and t_loss > 0 else 1.0
+            for r in runs:
+                e = r["best"]
+                sk = (e.get("operator_name") or "Unknown", gk[2])
+                st = act_stint[gk[0]][sk]
+                st["entries"] += r["entries"]
+                st["runs"] += 1
+                st["util"] += max(0.0, float(e["util_min"])) * uf
+                st["ar"] += max(0.0, float(e["ar_min"])) * lf
+                st["pr"] += max(0.0, float(e["pr_min"])) * lf
+                st["types"].add(e["activity_type"])
+
         def _rates(p, u, r, ok, rj):
             a = (u / p * 100.0) if p > 0 else 0.0
             pf = (r / u * 100.0) if u > 0 else 0.0
@@ -4046,6 +4133,21 @@ def api_oee_dashboard_production_v1():
                 key=lambda r: (r["shift"], -r["time_min"])
             )
 
+            # OEE_HEAT_ACTIVITY_TIME_V1
+            act_rows = sorted([
+                {
+                    "operator": aop,
+                    "shift": ash,
+                    "activity": ", ".join(sorted(ad["types"])),
+                    "entries": ad["entries"],
+                    "runs": ad["runs"],
+                    "time_min": round(ad["util"], 1),
+                    "ar_loss_min": round(ad["ar"], 1),
+                    "pr_loss_min": round(ad["pr"], 1),
+                }
+                for (aop, ash), ad in act_stint.get(key, {}).items()
+            ], key=lambda r: (r["shift"], -r["time_min"]))
+
             a, pf, q, o = _rates(tp, tu, tr, tok, trj)
 
             losses = sorted(
@@ -4063,6 +4165,7 @@ def api_oee_dashboard_production_v1():
                 "zone": meta.get("zone") or "",
                 "operators": op_rows,
                 "stints": stint_rows,
+                "activity_stints": act_rows,
                 "operator_count": len(op_rows),
                 "jobs": len(tjobs),
                 "entries": sum(r["entries"] for r in op_rows),
@@ -4097,7 +4200,8 @@ def api_oee_dashboard_production_v1():
         # Unmapped entry machines are included only for All Zones.
         # A zone-specific view must use verified master membership.
         if not f_zone:
-            for key in mp_map.keys():
+            # OEE_HEAT_ACTIVITY_TIME_V1: activity-only machines too
+            for key in list(mp_map.keys()) + [k for k in act_stint if k not in mp_map]:
                 if key in seen_keys:
                     continue
                 machine_rows.append(_machine_row(key, {"machine_no": key}))

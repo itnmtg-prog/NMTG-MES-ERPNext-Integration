@@ -1,5 +1,8 @@
 ﻿{% if session.get('role') != 'plant_head' %}
-<div id="ppc-jobwork"></div>
+<div style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:20px;margin:0 0 24px;box-shadow:0 1px 3px rgba(0,0,0,0.08)"><!-- JOBWORK_CARD_V1 -->
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid var(--border)"><div style="display:flex;align-items:center;gap:10px;min-width:0"><i class="fa fa-upload" aria-hidden="true" style="color:var(--header-bg);font-size:16px"></i><div><div style="font-size:12px;font-weight:700;color:var(--header-bg);text-transform:uppercase;letter-spacing:0.5px">Job Work Challan</div><div style="font-size:12px;color:#6b7280;margin-top:2px">Upload an Annexure II challan PDF to prepare a draft</div></div></div><a href="/ppc/job-work/history" target="_blank" rel="noopener" title="Open saved challans in a new tab" style="display:inline-flex;align-items:center;gap:6px;padding:5px 14px;border:1px solid var(--header-bg);border-radius:999px;background:var(--surface);color:var(--header-bg);font-size:13px;font-weight:600;line-height:1.4;text-decoration:none;white-space:nowrap;flex-shrink:0"><i class="fa fa-history" aria-hidden="true"></i>Challan history</a></div>
+<div id="ppc-jobwork" data-jobwork-signatory="{{ session.get('full_name') or '' }}"></div>
+</div>
 <link rel="stylesheet" href="{{ url_for('jobwork_challan.asset', filename='jobwork.css', v=version) }}">
 <script type="module" src="{{ url_for('jobwork_challan.asset', filename='jobwork.js', v=version) }}"></script>
 {% endif %}

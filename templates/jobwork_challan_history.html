@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Job Work Challan History | NMTG{% endblock %}
+{% block extra_head %}
+<!-- JOBWORK_CHALLAN_HISTORY_V1: read-only -->
+<style>
+  .jwh { padding: 20px 24px; }
+  .jwh h1 { margin: 0 0 4px; font-size: 22px; }
+  .jwh p.jwh-sub { margin: 0 0 16px; color: #5b6b7a; }
+  .jwh-card { background: #fff; border: 1px solid #d6dee6; border-radius: 8px; padding: 12px; margin-bottom: 18px; overflow-x: auto; }
+  .jwh-card h2 { margin: 0 0 10px; font-size: 16px; }
+  .jwh-card table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .jwh-card th, .jwh-card td { border-bottom: 1px solid #e3e9ef; padding: 6px 8px; text-align: left; white-space: nowrap; vertical-align: top; }
+  .jwh-card th { background: #eef3f7; font-weight: 600; }
+  .jwh-card td.num, .jwh-card th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .jwh-card td.wrap { white-space: normal; min-width: 180px; }
+  .jwh tr.jwh-selected td { background: #e8f1fb; }
+  .jwh a { color: #0b4d80; }
+  .jwh-empty { color: #5b6b7a; padding: 8px; }
+  .jwh-print { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border: 1px solid #0b4d80; border-radius: 999px; color: #0b4d80; background: #fff; font-size: 12px; font-weight: 600; text-decoration: none; }
+  .jwh-print:hover { background: #e8f1fb; }
+  /* JOBWORK_CHALLAN_HISTORY_VUE_V1: list rendered by the shared NMTG table */
+  .jwh-list h2 { margin: 0 0 10px; font-size: 16px; }
+</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/erp-grid.css') }}?v={{ version }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='vue/challan-history/challan-history.css') }}?v={{ version }}" />
+{% endblock %}
+{% block content %}
+<div class="main jwh">
+  <h1>Job Work Challan History</h1>
+  <p class="jwh-sub">Challans saved when their Excel was exported. Read only.</p>
+
+  {% if selected %}
+  <!-- JOBWORK_CHALLAN_LINES_PANEL_V1: lines rendered by the shared NMTG table (read only) -->
+  <div id="challan-lines-vue"></div>
+  <script type="application/json" id="challan-lines-data">{{ {"selected": selected, "columns": columns, "lines": lines}|tojson }}</script>
+  {% endif %}
+
+  <div class="jwh-list">
+    <h2>Saved challans</h2>
+    <div id="challan-history-vue"
+         data-url="/ppc/job-work/history/data"
+         data-excel-url="/ppc/job-work/history/excel"
+         data-selected="{{ selected.id if selected else '' }}"></div>
+  </div>
+</div>
+<script type="module" src="{{ url_for('static', filename='vue/challan-history/challan-history.js') }}?v={{ version }}"></script>
+{% endblock %}

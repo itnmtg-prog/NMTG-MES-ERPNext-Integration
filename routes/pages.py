@@ -65,9 +65,9 @@ def page3():
     # Job Work challan upload. Same checks as the challan API
     # (@api_required("page1") needs "full") and the former PPC panel
     # (hidden for Plant Head).
-    from auth_utils import current_access
-    role = (session.get("role") or "").strip().lower()
-    can_use_challan = role != "plant_head" and current_access("page1") == "full"
+    # JOBWORK_CHALLAN_ACCESS_V1: shared check, Supervisor included.
+    from routes.jobwork_challan import can_use_challan as _can_use_challan
+    can_use_challan = _can_use_challan()
     return render_template("page3.html", active_page="page3", can_use_challan=can_use_challan)
 
 

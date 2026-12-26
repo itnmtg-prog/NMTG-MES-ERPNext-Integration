@@ -3,7 +3,7 @@
 import re
 from collections import defaultdict
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from hashlib import sha256
 from io import BytesIO
 
@@ -22,12 +22,15 @@ HEADERS = (
     ("material", "Material", 28),
     ("rm_dia", "RM Dia (mm)", 12),
     ("cut_size_mm", "Cut Size (mm)", 12),
-    ("forging_size", "Forging Size", 32),
-    ("hrc", "HRC", 12),
+    ("forging_od", "OD (mm)", 10),
+    ("forging_id", "ID (mm)", 10),
+    ("forging_tl", "TL (mm)", 10),
     ("qty", "Qty", 12),
     ("weight_per_pc", "Weight / Pc (kg)", 19),
     ("total_weight", "Total Weight (kg)", 20),
     ("jobcard_no", "Jobcard No.", 20),
+    ("hrc", "HRC", 10),
+    ("challan_remark", "Remarks", 40),
 )
 REPORT_FIELDS = (
     ("party_name", "Party name", 200),
@@ -322,12 +325,10 @@ def extract_annexure(raw):
             warnings.append(f"{code}: check the quantity and Job Card number against the PDF.")
         details = "\n".join(continuations)
         fields = row_summary(description, details, process)
-        # CHALLAN_FORGING_SIZE_V1: Forging item blocks print the forging size
-        # on the SIZE line. Keep it as printed; it is not a raw material diameter.
-        if not fields["forging_size"] and any(
-            part.strip().casefold() == "forging" for part in process.split(",")
-        ):
-            fields["forging_size"] = label_value(details, r"Size")
+        # CHALLAN_FORGING_ODIDTL_V1: OD, ID and TL come only from Data View
+        # (filled in enrich_jobcards). Never from the PDF.
+        fields["forging_size"] = ""
+        fields.update(dict.fromkeys(FORGING_DIMENSION_KEYS, forging_size_blank(process)))
         rows.append(dict(fields, hrc=hardness_value(details), item_code=code, qty=qty, jobcard_no=card, mtc_no="", rm_dia="", cut_size_mm=""))
 
     for line in TABLE.sub("", sections[table.end():end.start()]).splitlines():
@@ -442,6 +443,247 @@ def cut_size_value(row, texts):
     return next(iter(texts)) if len(texts) == 1 else ""
 
 
+FORGING_SIZE_BLANK = "—"
+FORGING_DIMENSION_KEYS = ("forging_od", "forging_id", "forging_tl")
+# CHALLAN_ROUGH_TURNING_V1: processes that show the Forging columns.
+FORGING_COLUMN_PROCESSES = {"forging", "roughturning"}
+
+
+def forging_size_blank(process):
+    """Dash on Forging / Rough Turning challans so an unrecorded size reads as "not recorded"."""
+    forging = any(re.sub(r"\s+", "", part).casefold() in FORGING_COLUMN_PROCESSES for part in process.split(","))
+    return FORGING_SIZE_BLANK if forging else ""
+
+
+def forging_dimension_values(row, found, process):
+    """CHALLAN_FORGING_ODIDTL_V1: Data View OD, ID and TL, each on its own,
+    trailing zeros trimmed (202.000 -> 202, 12.500 -> 12.5). A column is blank
+    when that value is missing or matching items disagree on it. No fallback to
+    the PDF, description or Model Size."""
+    matching = [
+        record for record in found
+        if record["item_id"] is not None and (
+            not record["child_code"] or not row["item_code"]
+            or row["item_code"] == record["child_code"]
+        )
+    ]
+    values = {}
+    for key in FORGING_DIMENSION_KEYS:
+        stored = {record[key] for record in matching}
+        value = Decimal(str(stored.pop())) if len(stored) == 1 and None not in stored else None
+        if value is None or value <= 0:
+            values[key] = forging_size_blank(process)
+        else:
+            values[key] = format(value.normalize(), "f")
+    return values
+
+
+def data_view_text(row, found, column):
+    """CHALLAN_HT_HRC_REMARK_V1: one stored Data View text from the matching
+    active item(s). Blank when empty or when matching items disagree."""
+    stored = {
+        report_text(record[column])
+        for record in found
+        if record["item_id"] is not None and (
+            not record["child_code"] or not row["item_code"]
+            or row["item_code"] == record["child_code"]
+        )
+    }
+    return stored.pop() if len(stored) == 1 else ""
+
+
+def heat_treatment_challan(process):
+    """CHALLAN_HT_WEIGHT_V1: Heat Treatment, with Forging / Rough Turning taking
+    precedence exactly as in report_headers()."""
+    processes = {re.sub(r"\s+", "", part).casefold() for part in process.split(",")}
+    return "heattreatment" in processes and not processes & FORGING_COLUMN_PROCESSES
+
+
+def ht_weight_value(row, found):
+    """CHALLAN_HT_WEIGHT_V1: stored Heat Treatment Weight / Pc from Data View.
+    Blank when none is stored or matching items disagree. Never Round Bar."""
+    stored = {
+        record["ht_weight_per_pc"]
+        for record in found
+        if record["item_id"] is not None and (
+            not record["child_code"] or not row["item_code"]
+            or row["item_code"] == record["child_code"]
+        )
+    }
+    value = stored.pop() if len(stored) == 1 else None
+    if value is None or Decimal(str(value)) <= 0:
+        return ""
+    return format(Decimal(str(value)).normalize(), "f")
+
+
+THREE_PLACES = Decimal("0.001")
+DIMENSION_LIMIT = Decimal("1000000000")      # DECIMAL(12,3)
+QUANTITY_LIMIT = Decimal("100000000000")     # DECIMAL(14,3)
+SAVED_TEXT = (("mtc_no", 50), ("model_size", 255), ("part", 100), ("material", 255),
+              ("hrc", 30), ("challan_remark", 255))
+SAVED_DECIMAL = ("rm_dia", "cut_size_mm", "forging_od", "forging_id", "forging_tl")
+
+
+def stored_decimal(value, pattern, limit):
+    """JOBWORK_CHALLAN_SAVE_V1: a posted number as DECIMAL(..,3), else None."""
+    text = report_text(value)
+    if not re.fullmatch(pattern, text):
+        return None
+    number = quantity(text).quantize(THREE_PLACES, rounding=ROUND_HALF_UP)
+    return number if number < limit else None
+
+
+def stored_date(value):
+    for layout in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(value, layout).date()
+        except ValueError:
+            continue
+    return None
+
+
+def save_challan(connection, draft, user_id):
+    """JOBWORK_CHALLAN_SAVE_V1: store the exported challan and write HT Weight / Pc
+    and Remarks back to the matched Job Card items, all in one transaction.
+    Only ht_weight_per_pc and challan_remark are ever written to job_card_items;
+    blanks are skipped, never written as NULL."""
+    header = {key: report_text(draft["header"].get(key)) for key, _, _ in REPORT_FIELDS}
+    challan_no = one_line(header["challan_no"])
+    if not challan_no or len(challan_no) > 30:
+        raise ValueError("Challan number is missing or longer than 30 characters.")
+    process = header["processing_type"]
+    visible = {key for key, _, _ in report_headers(process)}
+    heat_treatment = heat_treatment_challan(process)
+    gstin = report_text(draft["header"].get("gstin")).upper()
+
+    lines = []
+    total_qty = total_weight = None
+    for row in draft["rows"]:
+        qty = stored_decimal(row.get("qty"), QUANTITY, QUANTITY_LIMIT)
+        piece = stored_decimal(row.get("weight_per_pc"), PIECE_WEIGHT, DIMENSION_LIMIT)
+        weight = None
+        if qty is not None and piece is not None:
+            weight = (qty * piece).quantize(THREE_PLACES, rounding=ROUND_HALF_UP)
+            weight = weight if weight < QUANTITY_LIMIT else None
+        if qty is not None:
+            total_qty = (total_qty or 0) + qty
+        if weight is not None:
+            total_weight = (total_weight or 0) + weight
+        line = {
+            "job_card_no": report_text(row.get("jobcard_no"))[:30] or None,
+            "child_code": report_text(row.get("item_code"))[:100] or None,
+            "qty": qty, "weight_per_pc": piece, "total_weight": weight,
+        }
+        # The saved line mirrors the printed challan: hidden columns stay NULL.
+        for key, size in SAVED_TEXT:
+            text = report_text(row.get(key)) if key in visible else ""
+            line[key] = text[:size] or None
+        for key in SAVED_DECIMAL:
+            line[key] = stored_decimal(row.get(key), PIECE_WEIGHT, DIMENSION_LIMIT) if key in visible else None
+        lines.append(line)
+    if total_qty is not None and total_qty >= QUANTITY_LIMIT:
+        total_qty = None
+    if total_weight is not None and total_weight >= QUANTITY_LIMIT:
+        total_weight = None
+
+    try:
+        connection.start_transaction()
+        with connection.cursor(dictionary=True) as cursor:
+            challan = (
+                stored_date(header["date"]), process[:100] or None,
+                header["party_name"][:255] or None, header["party_address"][:500] or None,
+                gstin if GSTIN.fullmatch(gstin) else None, total_qty, total_weight,
+            )
+            cursor.execute(
+                """
+                INSERT INTO jobwork_challan
+                    (challan_no, challan_date, processing_type, party_name, party_address,
+                     party_gstin, total_qty, total_weight, created_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id),
+                    challan_date = %s, processing_type = %s, party_name = %s, party_address = %s,
+                    party_gstin = %s, total_qty = %s, total_weight = %s
+                """,
+                (challan_no, *challan, user_id, *challan),
+            )
+            challan_id = cursor.lastrowid
+
+            cards = sorted({line["job_card_no"] for line in lines if line["job_card_no"]})
+            items = defaultdict(list)
+            for start in range(0, len(cards), 500):
+                batch = cards[start:start + 500]
+                cursor.execute(
+                    f"""
+                    SELECT ji.id, ji.job_card_no, jc.child_code
+                    FROM job_card_items AS ji
+                    JOIN job_cards AS jc ON jc.job_card_no = ji.job_card_no
+                    WHERE ji.job_card_no IN ({", ".join(["%s"] * len(batch))})
+                      AND COALESCE(ji.is_deleted, 0) = 0
+                    """,
+                    tuple(batch),
+                )
+                for record in cursor.fetchall():
+                    items[record["job_card_no"]].append(record)
+
+            matches = []
+            for line in lines:
+                matched = [
+                    record for record in items.get(line["job_card_no"], ())
+                    if not record["child_code"] or not line["child_code"]
+                    or line["child_code"] == record["child_code"]
+                ]
+                children = {(record["child_code"] or "").strip() for record in matched}
+                if not line["child_code"] and len(children) == 1 and "" not in children:
+                    line["child_code"] = next(iter(children))[:100]
+                matches.append((matched, children))
+
+            cursor.execute("DELETE FROM jobwork_challan_item WHERE challan_id = %s", (challan_id,))
+            if lines:
+                cursor.executemany(
+                    """
+                    INSERT INTO jobwork_challan_item
+                        (challan_id, line_no, job_card_no, child_code, mtc_no, model_size, part,
+                         material, rm_dia, cut_size_mm, forging_od, forging_id, forging_tl, hrc,
+                         qty, weight_per_pc, total_weight, challan_remark)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    [
+                        (challan_id, number, line["job_card_no"], line["child_code"], line["mtc_no"],
+                         line["model_size"], line["part"], line["material"], line["rm_dia"],
+                         line["cut_size_mm"], line["forging_od"], line["forging_id"], line["forging_tl"],
+                         line["hrc"], line["qty"], line["weight_per_pc"], line["total_weight"],
+                         line["challan_remark"])
+                        for number, line in enumerate(lines, start=1)
+                    ],
+                )
+
+            for line, (matched, children) in zip(lines, matches):
+                # Heat Treatment Weight / Pc is shared by Child Code, like forging dimensions.
+                if heat_treatment and line["weight_per_pc"] is not None and line["weight_per_pc"] > 0 and matched:
+                    if len(children) == 1 and "" not in children:
+                        cursor.execute(
+                            """
+                            UPDATE job_card_items AS ji
+                            JOIN job_cards AS jc ON jc.job_card_no = ji.job_card_no
+                            SET ji.ht_weight_per_pc = %s
+                            WHERE jc.child_code = %s AND COALESCE(ji.is_deleted, 0) = 0
+                            """,
+                            (line["weight_per_pc"], next(iter(children))),
+                        )
+                    elif len(matched) == 1:
+                        cursor.execute("UPDATE job_card_items SET ht_weight_per_pc = %s WHERE id = %s",
+                                       (line["weight_per_pc"], matched[0]["id"]))
+                # Remarks belong to the matched item only.
+                if line["challan_remark"] and len(matched) == 1:
+                    cursor.execute("UPDATE job_card_items SET challan_remark = %s WHERE id = %s",
+                                   (line["challan_remark"], matched[0]["id"]))
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    return challan_id
+
+
 def enrich_jobcards(connection, drafts):
     """Fill only blanks using exact Job Card and linked child item records."""
     ids = sorted({
@@ -465,6 +707,8 @@ def enrich_jobcards(connection, drafts):
                        ji.size AS card_size, ji.remarks,
                        i.item_description, i.material AS item_material, i.size AS item_size,
                        ji.id AS item_id, ji.cutting_size AS cut_size, ji.dia,
+                       ji.forging_od, ji.forging_id, ji.forging_tl,
+                       ji.hrc AS dv_hrc, ji.challan_remark, ji.ht_weight_per_pc,
                        {WEIGHT_SELECT}
                 FROM job_cards AS j
                 LEFT JOIN job_card_items AS ji
@@ -481,6 +725,9 @@ def enrich_jobcards(connection, drafts):
         matches = 0
         for row in draft["rows"]:
             found = records.get(row["jobcard_no"], ())
+            # CHALLAN_HT_HRC_REMARK_V1: HRC and Remarks come only from Data View.
+            row["hrc"] = data_view_text(row, found, "dv_hrc")
+            row["challan_remark"] = data_view_text(row, found, "challan_remark")
             if not found:
                 continue
             matches += 1
@@ -489,7 +736,7 @@ def enrich_jobcards(connection, drafts):
                 for record in found
                 if not record["child_code"] or not row["item_code"] or row["item_code"] == record["child_code"]
             ]
-            for field in ("material_source", "forging_size", "weight_per_pc", "model_name", "component_size"):
+            for field in ("material_source", "weight_per_pc", "model_name", "component_size"):
                 if report_text(row[field]):
                     continue
                 values = {report_text(detail[field]) for detail in candidates}
@@ -498,6 +745,11 @@ def enrich_jobcards(connection, drafts):
                     row[field] = values.pop()
             row["model_size"] = model_and_size(row["model_name"], row["component_size"])
             row["material"] = display_material(row["material_source"], draft["header"]["processing_type"])
+            row.update(forging_dimension_values(row, found, draft["header"]["processing_type"]))
+            # CHALLAN_HT_WEIGHT_V1: Heat Treatment uses the stored HT weight (blank
+            # the first time), never the Round Bar calculation. None = not HT.
+            ht_weight = (ht_weight_value(row, found)
+                         if heat_treatment_challan(draft["header"]["processing_type"]) else None)
             # CHALLAN_ROUND_BAR_WEIGHT_V1
             # Verified Data View weight inputs, one value set per active item.
             # Items that disagree leave every weight field blank.
@@ -514,7 +766,7 @@ def enrich_jobcards(connection, drafts):
                 row["jobcard_lookup_status"] = "ambiguous_items"
                 row.update(dict.fromkeys(ROUND_BAR_KEYS[:3]))
                 row.update(round_bar_eligible=False, round_bar_status="ambiguous_items")
-                row["weight_per_pc"] = ""
+                row["weight_per_pc"] = "" if ht_weight is None else ht_weight
                 row["cut_size_mm"] = ""
                 continue
             row.update(zip(ROUND_BAR_KEYS, value_sets.pop() if value_sets else (None,) * len(ROUND_BAR_KEYS)))
@@ -522,7 +774,7 @@ def enrich_jobcards(connection, drafts):
             # CHALLAN_WEIGHT_PER_PC_V1
             # Weight / Pc comes only from the verified Round Bar calculation.
             # Anything else is left blank, never zero.
-            row["weight_per_pc"] = piece_weight_from_data_view(row)
+            row["weight_per_pc"] = piece_weight_from_data_view(row) if ht_weight is None else ht_weight
             row["rm_dia"] = rm_dia_value(row)
             row["cut_size_mm"] = cut_size_value(row, {
                 report_text(record["cut_size"]) for record in found
@@ -535,11 +787,16 @@ def enrich_jobcards(connection, drafts):
 
 
 def report_headers(process):
-    processes = {part.strip().casefold() for part in process.split(",")}
-    if "forging" in processes:
-        return HEADERS
-    # CHALLAN_HT_HRC_V1: Heat Treatment shows an operator-editable HRC column.
-    hidden = {"forging_size", "rm_dia", "cut_size_mm"} if "heat treatment" in processes else {"forging_size", "rm_dia", "cut_size_mm", "hrc"}
+    # CHALLAN_ROUGH_TURNING_V1: whitespace-free match ("Ro u g h Tu r n i n g").
+    processes = {re.sub(r"\s+", "", part).casefold() for part in process.split(",")}
+    # CHALLAN_HRC_HIDDEN_V1 / CHALLAN_HT_HRC_REMARK_V1: HRC and Remarks show
+    # on Heat Treatment only. Forging / Rough Turning take precedence.
+    if processes & FORGING_COLUMN_PROCESSES:
+        hidden = {"hrc", "challan_remark"}
+    elif "heattreatment" in processes:
+        hidden = {"forging_od", "forging_id", "forging_tl", "rm_dia", "cut_size_mm"}
+    else:
+        hidden = {"forging_od", "forging_id", "forging_tl", "rm_dia", "cut_size_mm", "hrc", "challan_remark"}
     return tuple(column for column in HEADERS if column[0] not in hidden)
 
 
@@ -558,6 +815,10 @@ def report_data(draft):
         if not isinstance(row, dict):
             raise ValueError(f"Row {index} is invalid.")
         values = {key: report_text(row.get(key)) for key, _, _ in columns}
+        # CHALLAN_FORGING_ODIDTL_V1: the on-screen dash is an empty Excel cell.
+        for key in FORGING_DIMENSION_KEYS:
+            if values.get(key) == FORGING_SIZE_BLANK:
+                values[key] = ""
         for key, pattern in (("qty", QUANTITY), ("weight_per_pc", PIECE_WEIGHT)):
             if re.fullmatch(pattern, values[key]):
                 values[key] = quantity(values[key])

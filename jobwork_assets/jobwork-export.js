@@ -15,15 +15,21 @@ const printStyles = `
   .brand-section { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .nmtg-logo { flex: none; width: 64px; height: 36px; object-fit: contain; }
   .company-copy { min-width: 0; overflow-wrap: anywhere; }
-  .company-name { font-size: 12pt; font-weight: 700; }
-  .company-location { font-size: 8pt; }
-  .document-title { flex: 0 0 auto; }
+  .company-name { font-size: 12pt; font-weight: 700; white-space: nowrap; }
+  .company-location { font-size: 7.5pt; color: #5b6b78; }
+  .document-title { flex: 0 0 auto; text-align: right; }
   .document-title h1 { font-size: 13pt; margin: 0; }
-  .batch-summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px 12px; margin: 3px 0; padding: 2px 0; border-bottom: 1px solid #abb5bd; }
-  .summary-party { grid-column: 1; }
-  .summary-address { grid-column: 2 / -1; }
-  .summary-label { font-size: 8pt; font-weight: 700; color: #384c5b; }
+  .document-subtitle { font-size: 8pt; color: #6b7b88; }
+  .batch-summary { display: grid; grid-template-columns: 2.2fr 1.4fr 1fr; margin: 0 0 4px; border-bottom: 1px solid #abb5bd; }
+  .summary-item { min-width: 0; padding: 3px 8px; }
+  .summary-item:nth-child(3n+1) { padding-left: 0; }
+  .summary-item:nth-child(3n+2), .summary-item:nth-child(3n) { border-left: 1px solid #c9d2d9; }
+  .summary-item:nth-child(-n+3) { border-bottom: 1px solid #c9d2d9; }
+  .summary-label { font-size: 7pt; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #6b7b88; }
   .summary-value, .print-note { white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 400; }
+  .summary-party .summary-value, .summary-challan .summary-value { font-size: 11pt; font-weight: 700; line-height: 1.2; color: #0f1d27; }
+  .document-copy { margin-top: 1px; font-size: 8pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #172630; }
+  .signature-name { display: flex; align-items: flex-end; justify-content: center; padding-bottom: 2px; font-weight: 600; }
   .cutting-plan-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 8pt; }
   .cutting-plan-table th, .cutting-plan-table td { border: 1px solid #abb5bd; padding: 3px 4px; text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
   .cutting-plan-table th { background: #e9eef1; font-weight: 700; }
@@ -45,7 +51,8 @@ function sheet(data) {
   const cell = (tag, value) => '<' + tag + '>' + escape(value) + '</' + tag + '>';
   const item = (label, value) => {
     const isAddress = /^(?:party )?address$/i.test(label);
-    const style = isAddress ? ' summary-address' : /^party name$/i.test(label) ? ' summary-party' : '';
+    const style = isAddress ? ' summary-address' : /^party name$/i.test(label) ? ' summary-party'
+      : /^challan no$/i.test(label) ? ' summary-challan' : '';
     const displayValue = isAddress
       ? String(value ?? '').split(/\r\n|[\r\n\u2028\u2029]/).map(part => part.trim()).filter(Boolean)
         .reduce((address, part) => address + (address ? (address.endsWith(',') ? ' ' : ', ') : '') + part, '')
@@ -55,29 +62,53 @@ function sheet(data) {
   };
   const widths = data.columnWidths.reduce((sum, width) => sum + width, 0);
   const columns = data.columnWidths.map(width => '<col style="width:' + (100 * width / widths) + '%">').join('');
-  const metadata = [...data.metadata, ['Date', data.date], ['Total Quantity', data.totalQty]];
-  if (data.weightSummary?.value) metadata.push([data.weightSummary.label, data.weightSummary.value + ' kg']);
+  // JOBWORK_PRINT_HEADER_V2: 3 x 2 grid, date DD-MM-YYYY, Total qty carries qty and weight.
+  const field = Object.fromEntries(data.metadata);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(data.date ?? '').trim());
+  const totals = [data.totalQty ? data.totalQty + ' Nos' : '',
+    data.weightSummary?.value ? data.weightSummary.value + ' kg'
+      + (data.weightSummary.label === 'Total weight' ? '' : ' (partial)') : ''].filter(Boolean).join(' \u00b7 ');
+  const metadata = [
+    ['Party name', field['Party name']], ['Challan no', field['Original challan number']],
+    ['Date', iso ? iso[3] + '-' + iso[2] + '-' + iso[1] : data.date],
+    ['Address', field['Address']], ['Process type', field['Processing type']], ['Total qty', totals],
+  ];
   return '<article class="print-sheet">'
     + '<header class="document-header"><div class="brand-section"><img class="nmtg-logo" alt="NMTG" src="'
     + escape(data.logo) + '"><div class="company-copy"><div><div class="company-name">'
     + escape(data.company.displayName) + '</div><div class="company-location">'
     + escape(data.company.registeredAddress) + '</div><div class="company-location">GSTIN '
     + escape(data.company.gstin) + '</div></div></div></div><div class="document-title"><h1>'
-    + escape(data.title) + '</h1></div></header>'
+    + escape(data.title) + '</h1><div class="document-subtitle">Annexure II</div><div class="document-copy">'
+    + escape(copyLabel(data)) + '</div></div></header>'
     + '<div class="batch-summary">' + metadata.map(([label,value]) => item(label,value)).join('') + '</div>'
     + '<section class="table-section"><table class="cutting-plan-table"><colgroup>' + columns
     + '</colgroup><thead><tr>' + data.headers.map(value => cell('th',value)).join('') + '</tr></thead><tbody>'
     + '</tbody></table></section></article>';
 }
 
-function documentEnding(doc, remark) {
+// JOBWORK_PRINT_COPY_SIGNATORY_V1: copy word under Annexure II (live print is ORIGINAL);
+// signatory name from data (reprint) or the challan mount's data attribute (live print).
+function copyLabel(data) {
+  return String(data.copyLabel || 'Original').trim().toUpperCase();
+}
+
+function signatoryName(data) {
+  if (data.signatory != null) return String(data.signatory).trim();
+  const mount = typeof document === 'undefined' ? null : document.querySelector('[data-jobwork-signatory]');
+  return mount ? String(mount.dataset.jobworkSignatory || '').trim() : '';
+}
+
+function documentEnding(doc, remark, signatory) {
   const ending = doc.createElement('div');
   ending.className = 'document-ending';
   ending.innerHTML = (remark ? '<p class="print-note"><strong>Remark</strong> ' + escape(remark) + '</p>' : '')
     + '<section class="signature-section">'
     + ['Prepared by', 'Checked by', 'Authorized Signatory', "Receiver's Sign"].map(label =>
-      '<div class="signature-box"><div class="signature-space"></div><div class="signature-line"></div><strong>'
-      + escape(label) + '</strong></div>').join('') + '</section>';
+      '<div class="signature-box">' + (label === 'Authorized Signatory' && signatory
+        ? '<div class="signature-space signature-name">' + escape(signatory) + '</div>'
+        : '<div class="signature-space"></div>')
+      + '<div class="signature-line"></div><strong>' + escape(label) + '</strong></div>').join('') + '</section>';
   return ending;
 }
 
@@ -112,7 +143,7 @@ function layoutPages(doc, data) {
     if (page.offsetHeight > limit) throw new Error('A Job Card row is too tall for an A4 landscape page.');
   }
 
-  const ending = documentEnding(doc, data.remark);
+  const ending = documentEnding(doc, data.remark, signatoryName(data));
   page.append(ending);
   if (page.offsetHeight > limit && data.rows.length) {
     page = appendPage();
@@ -165,6 +196,21 @@ export async function printChallan(data) {
   }
   doc.getElementById('jobwork-print').addEventListener('click', print);
   if (!popup.closed) print();
+}
+
+// JOBWORK_CHALLAN_REPRINT_V1: lay the challan out in the current page, same styles and pagination.
+export async function renderChallan(doc, data) {
+  let style = doc.getElementById('jobwork-print-styles');
+  if (!style) {
+    style = doc.createElement('style');
+    style.id = 'jobwork-print-styles';
+    style.textContent = printStyles;
+    doc.head.append(style);
+  }
+  doc.getElementById('jobwork-document').replaceChildren();
+  const pages = layoutPages(doc, data);
+  await waitForArtwork(doc);
+  return pages;
 }
 
 function loadScript(doc, filename) {

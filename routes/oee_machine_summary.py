@@ -1453,7 +1453,9 @@ def api_oee_machine_summary_flat_v129():
             "  e.machine_no, e.machine_name, e.operator_name, "
             "  e.start_time, e.end_time, "
             "  e.planned_minutes, e.utilization_minutes, "
-            "  e.ar_loss_minutes, e.pr_loss_minutes, e.remarks "
+            "  e.ar_loss_minutes, e.pr_loss_minutes, e.remarks, "
+            # OEE_ACTIVITY_QTY_V1  display only, NULL stays blank
+            "  e.item_qty "
             "FROM oee_entries e "
             "WHERE " + " AND ".join(aw) + " "
             "ORDER BY e.entry_date DESC, e.shift_name, e.start_time, e.id",
@@ -1791,6 +1793,7 @@ def api_oee_machine_summary_flat_v129():
                 "ar_loss_minutes":     round(_f(r["ar_loss_minutes"]), 2),
                 "pr_loss_minutes":     round(_f(r["pr_loss_minutes"]), 2),
                 "remarks":             r["remarks"] or "",
+                "item_qty":            int(r["item_qty"]) if r["item_qty"] is not None else None,
                 "losses":              losses_by_entry.get(r["entry_id"], []),
                 "tools":               tools_by_entry.get(r["entry_id"], []),
             })

@@ -1054,9 +1054,14 @@ def permission_master():
 
         cursor.execute("""
             SELECT process_name
-            FROM process_default_days
+            FROM (
+                SELECT id, process_name FROM process_default_days
+                UNION ALL
+            SELECT id + 1000000, process_name FROM processes
+            ) AS p
             WHERE process_name IS NOT NULL AND TRIM(process_name) != ''
-            ORDER BY id
+            GROUP BY process_name
+            ORDER BY MIN(id)
         """)
         processes = [r["process_name"] for r in cursor.fetchall()]
 

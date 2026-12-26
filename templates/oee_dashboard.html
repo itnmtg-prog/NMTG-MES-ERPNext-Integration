@@ -2553,7 +2553,8 @@ content %}
         const ops = {};
 
         // OEE_SHIFT_LOSS_ROW_DATA_V1
-        (m.stints || []).forEach(function (s) {
+        // OEE_HEAT_ACTIVITY_TIME_V1: Development / Tool Room time counts too.
+        (m.stints || []).concat(m.activity_stints || []).forEach(function (s) {
           if (normalizeOeeDashboardShift(s.shift) !== shiftName) {
             return;
           }
@@ -3983,7 +3984,8 @@ content %}
     function opShiftRowsV1(mp, shiftName) {
       var map = {};
       ((mp && mp.machines) || []).forEach(function (m) {
-        (m.stints || []).forEach(function (s) {
+        // OEE_HEAT_ACTIVITY_TIME_V1: Development / Tool Room time counts too.
+        (m.stints || []).concat(m.activity_stints || []).forEach(function (s) {
           if (normalizeOeeDashboardShift(s.shift) !== shiftName) { return; }
           var op = String(s.operator || "").replace(/\s+/g, " ").trim() || "Unknown";
           var e = map[op];

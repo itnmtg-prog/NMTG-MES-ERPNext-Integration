@@ -1,0 +1,6 @@
+﻿{% if can_use_challan %}
+<div style="display:flex;justify-content:flex-end;margin:8px 0 10px"><a href="/ppc/job-work/history" target="_blank" rel="noopener" title="Open saved challans in a new tab" style="display:inline-flex;align-items:center;gap:6px;padding:5px 14px;border:1px solid #0b4d80;border-radius:999px;background:#fff;color:#0b4d80;font-size:13px;font-weight:600;line-height:1.4;text-decoration:none;white-space:nowrap"><i class="fa fa-history" aria-hidden="true"></i>Challan history</a></div>
+<div id="ppc-jobwork"></div>
+<link rel="stylesheet" href="{{ url_for('jobwork_challan.asset', filename='jobwork.css', v=version) }}">
+<script type="module" src="{{ url_for('jobwork_challan.asset', filename='jobwork.js', v=version) }}"></script>
+{% endif %}

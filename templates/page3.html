@@ -30,6 +30,7 @@
       </button>
     </div>
   </div>
+  {% include 'traceability_jobwork.html' %}
   <div id="operator-view"></div>
   <div class="placeholder" id="placeholder">
     <div class="icon">
@@ -650,7 +651,6 @@
     </div>
   </div>
 </div>
-{% include 'traceability_jobwork.html' %}
 {% endblock %} {% block extra_scripts %}
 <script>
   window.JMS_USER_ROLE = "{{ session.get('role') }}";
