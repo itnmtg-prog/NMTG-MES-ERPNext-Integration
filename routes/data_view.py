@@ -5171,7 +5171,7 @@ def get_delivery_change_notifications():
                 changed_by,
                 reason,
                 DATE_FORMAT(
-                    CONVERT_TZ(changed_at, '+00:00', '+05:30'),
+                    changed_at,
                     '%d-%m-%Y %h:%i %p'
                 ) AS changed_at
             FROM delivery_date_change_log
