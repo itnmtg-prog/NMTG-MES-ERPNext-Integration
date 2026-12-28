@@ -9,3 +9,4 @@ openpyxl
 pandas
 pdfplumber
 pypdf
+gunicorn
