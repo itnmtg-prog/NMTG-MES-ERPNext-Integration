@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% set active_page = "oee_loss_settlement" %}
+
+{% block title %}Loss Settlement | NMTG{% endblock %}
+
+{% block extra_head %}
+<style>
+  :root{--lsx-card:#fff;--lsx-soft:#5c6778;--lsx-line:#e2e8f0;--lsx-field:#f8fafc;--lsx-brand:#1d4ed8;--lsx-teal:#0e8c7d;--lsx-amber:#b45309;--lsx-danger:#c0392b}
+  html.jms-dark-theme{--lsx-card:#111b2b;--lsx-soft:#9aa7ba;--lsx-line:#223248;--lsx-field:#0e1826;--lsx-brand:#3b82f6;--lsx-teal:#1aa897;--lsx-amber:#d1943a;--lsx-danger:#e26d5e}
+  .lsx-page{--lsx-card:#fff;--lsx-soft:#5c6778;--lsx-line:#e2e8f0;--lsx-field:#f8fafc;--lsx-brand:#1d4ed8;--lsx-teal:#0e8c7d;--lsx-amber:#b45309;--lsx-danger:#c0392b;max-width:1120px;margin:0 auto;padding:6px 2px 60px}
+  html.jms-dark-theme .lsx-page{--lsx-card:#111b2b;--lsx-soft:#9aa7ba;--lsx-line:#223248;--lsx-field:#0e1826;--lsx-brand:#3b82f6;--lsx-teal:#1aa897;--lsx-amber:#d1943a;--lsx-danger:#e26d5e}
+  .lsx-page h1{font-size:1.5rem;margin:0 0 4px}
+  .lsx-sub{color:var(--lsx-soft);margin:0 0 20px}
+  .lsx-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;background:var(--lsx-card);border:1px solid var(--lsx-line);border-radius:12px;padding:14px 16px;margin-bottom:18px}
+  .lsx-fld{display:flex;flex-direction:column;gap:5px}
+  .lsx-fld label{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--lsx-soft)}
+  .lsx-page input,.lsx-page select{font:inherit;color:inherit;background:var(--lsx-field);border:1.5px solid var(--lsx-line);border-radius:8px;padding:.5rem .7rem}
+  .lsx-page input:focus,.lsx-page select:focus{outline:none;border-color:var(--lsx-brand)}
+  .lsx-btn{font:inherit;font-weight:600;border:0;border-radius:8px;padding:.56rem 1.1rem;cursor:pointer}
+  .lsx-btn.primary{background:var(--lsx-brand);color:#fff}
+  .lsx-btn.ghost{background:var(--lsx-field);color:inherit;border:1px solid var(--lsx-line)}
+  .lsx-btn.teal{background:var(--lsx-teal);color:#fff}
+  .lsx-btn:disabled{opacity:.5;cursor:not-allowed}
+  .lsx-page table{width:100%;border-collapse:collapse;background:var(--lsx-card);border:1px solid var(--lsx-line);border-radius:12px;overflow:hidden}
+  .lsx-page th,.lsx-page td{padding:10px 12px;border-bottom:1px solid var(--lsx-line);text-align:left;white-space:nowrap}
+  .lsx-page th{font-size:.72rem;text-transform:uppercase;letter-spacing:.03em;color:var(--lsx-soft);background:var(--lsx-field)}
+  .lsx-page td.num,.lsx-page th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .lsx-pill{display:inline-block;padding:2px 9px;border-radius:999px;font-weight:700;font-size:.8rem}
+  .lsx-pill.z{background:#dcfce7;color:#166534}.lsx-pill.w{background:#fef3c7;color:#92400e}
+  .lsx-muted{color:var(--lsx-soft)}
+  .lsx-ov{position:fixed;inset:0;background:rgba(15,23,42,.5);display:none;align-items:stretch;justify-content:flex-end;z-index:99999}
+  .lsx-ov.open{display:flex}
+  .lsx-drawer{width:min(560px,100%);height:100%;background:var(--lsx-card);overflow:auto;box-shadow:-10px 0 40px -20px rgba(0,0,0,.5)}
+  .lsx-dh{position:sticky;top:0;background:var(--lsx-card);border-bottom:1px solid var(--lsx-line);padding:16px 18px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;z-index:2}
+  .lsx-dh h2{margin:0;font-size:1.15rem}
+  .lsx-x{border:0;background:var(--lsx-field);border-radius:8px;width:34px;height:34px;cursor:pointer;font-size:1.1rem;color:inherit}
+  .lsx-db{padding:16px 18px}
+  .lsx-cap{display:flex;gap:4px;height:14px;border-radius:7px;overflow:hidden;margin:6px 0 4px;background:var(--lsx-field)}
+  .lsx-cap i{display:block;height:100%}.lsx-cap .u{background:var(--lsx-teal)}.lsx-cap .r{background:#6c9a82}.lsx-cap .un{background:var(--lsx-amber)}
+  .lsx-caplbl{display:flex;gap:14px;font-size:.78rem;color:var(--lsx-soft);margin-bottom:14px;flex-wrap:wrap}
+  .lsx-caplbl b{color:inherit}
+  .lsx-remain{position:sticky;top:70px;background:var(--lsx-field);border:1px solid var(--lsx-line);border-radius:10px;padding:10px 12px;margin-bottom:14px;display:flex;justify-content:space-between;font-weight:700;z-index:1}
+  .lsx-remain.bad{border-color:var(--lsx-danger);color:var(--lsx-danger)}
+  .lsx-grp{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--lsx-soft);margin:14px 0 6px}
+  .lsx-lrow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--lsx-line)}
+  .lsx-lrow .code{font-weight:700;width:38px;flex:none}
+  .lsx-lrow .nm{flex:1;min-width:0;font-size:.86rem;color:var(--lsx-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lsx-lrow input{width:84px;text-align:right}
+  .lsx-tag{font-size:.72rem;padding:1px 7px;border-radius:5px;font-weight:700}
+  .lsx-tag.AR{background:#e0ecff;color:#1e40af}.lsx-tag.PR{background:#fde8e8;color:#991b1b}
+  .lsx-msg{padding:10px 12px;border-radius:8px;margin:12px 0;font-size:.88rem;display:none}
+  .lsx-msg.err{background:#fde8e8;color:#991b1b;display:block}.lsx-msg.ok{background:#dcfce7;color:#166534;display:block}
+  .lsx-scroll{overflow-x:auto}
+  .lsx-empty{padding:30px;text-align:center;color:var(--lsx-soft)}
+  /* drawer polish + forced backdrop */
+  .lsx-ov{background:rgba(2,6,23,.55) !important}
+  .lsx-drawer{box-shadow:-16px 0 54px -26px rgba(0,0,0,.6)}
+  .lsx-dh{box-shadow:0 1px 0 var(--lsx-line);z-index:3}
+  .lsx-dh h2{font-size:1.08rem}
+  .lsx-db{padding:14px 18px 22px}
+  .lsx-lrow{padding:7px 2px;gap:12px;border-bottom:1px solid var(--lsx-line)}
+  .lsx-lrow:hover{background:rgba(29,78,216,.04)}
+  .lsx-lrow .code{width:34px;font-size:.82rem;color:var(--lsx-soft)}
+  .lsx-lrow .nm{font-size:.84rem;color:var(--lsx-soft)}
+  .lsx-lrow input{width:70px;padding:.32rem .5rem;text-align:right}
+  .lsx-cap{height:12px}
+  .lsx-tag{min-width:26px;text-align:center}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="lsx-page">
+  <h1>Loss Settlement</h1>
+  <p class="lsx-sub">Assign a shift's unaccounted minutes to loss categories. OEE is not changed.</p>
+  <div class="lsx-bar">
+    <div class="lsx-fld"><label>Date</label><input type="date" id="f-date"></div>
+    <div class="lsx-fld"><label>Shift</label><select id="f-shift"><option>Shift 1</option><option>Shift 2</option></select></div>
+    <button class="lsx-btn primary" id="f-load">Load</button>
+    <span class="lsx-muted" id="f-info" style="margin-left:auto"></span>
+  </div>
+  <div class="lsx-scroll" id="list"></div>
+</div>
+
+<div class="lsx-ov" id="ov"><div class="lsx-drawer">
+  <div class="lsx-dh"><div><h2 id="d-title">Settle</h2><div class="lsx-muted" id="d-sub"></div></div><button class="lsx-x" id="d-close">&times;</button></div>
+  <div class="lsx-db">
+    <div class="lsx-cap" id="d-cap"></div>
+    <div class="lsx-caplbl" id="d-caplbl"></div>
+    <div class="lsx-fld" style="margin-bottom:12px"><label>Attribute to operator (optional)</label><select id="d-op"></select></div>
+    <div class="lsx-fld" style="margin-bottom:12px"><label>Note (optional)</label><input type="text" id="d-note" placeholder="reason / remark"></div>
+    <div class="lsx-remain" id="d-remain"></div>
+    <div class="lsx-msg" id="d-msg"></div>
+    <div id="d-codes"></div>
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button class="lsx-btn teal" id="d-save">Save settlement</button>
+      <button class="lsx-btn ghost" id="d-clear">Clear all</button>
+    </div>
+  </div>
+</div></div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+var API="/api/oee/settlement";
+var ctx=null, cur=null, lossTypes=[];
+function $(id){return document.getElementById(id);}
+function pad(n){return String(n).padStart(2,"0");}
+function hm(m){m=Math.max(0,Math.round(m||0));return Math.floor(m/60)+"h "+pad(m%60)+"m";}
+function esc(s){s=String(s==null?"":s);return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+(function(){var d=new Date();$("f-date").value=d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());})();
+
+(function(){var o=$("ov");if(o&&o.parentNode!==document.body){document.body.appendChild(o);}})();
+$("f-load").onclick=load;
+function load(){
+  var date=$("f-date").value, shift=$("f-shift").value;
+  $("list").innerHTML='<div class="lsx-empty">Loading...</div>';
+  fetch(API+"/context?entry_date="+date+"&shift="+encodeURIComponent(shift))
+    .then(function(r){return r.json();})
+    .then(function(j){
+      if(!j.success){$("list").innerHTML='<div class="lsx-empty">'+esc(j.error||"Error")+'</div>';return;}
+      ctx=j; lossTypes=j.loss_types||[];
+      $("f-info").textContent=j.machines.length+" machines - shift capacity "+j.capacity+" min";
+      renderList();
+    }).catch(function(){$("list").innerHTML='<div class="lsx-empty">Request failed.</div>';});
+}
+function renderList(){
+  if(!ctx.machines.length){$("list").innerHTML='<div class="lsx-empty">No OEE entries for this date and shift.</div>';return;}
+  var h='<table><thead><tr><th>Machine</th><th class="num">Entries</th><th class="num">Utilized</th><th class="num">Recorded Loss</th><th class="num">Settled</th><th class="num">Unaccounted</th><th></th></tr></thead><tbody>';
+  ctx.machines.forEach(function(m,i){
+    var pill=m.unaccounted<=0?'<span class="lsx-pill z">'+hm(m.unaccounted)+'</span>':'<span class="lsx-pill w">'+hm(m.unaccounted)+'</span>';
+    h+='<tr><td><b>'+esc(m.machine_no)+'</b> <span class="lsx-muted">'+esc(m.machine_name||"")+'</span></td>'
+      +'<td class="num">'+m.entries+'</td><td class="num">'+hm(m.utilized)+'</td><td class="num">'+hm(m.recorded_loss)+'</td>'
+      +'<td class="num">'+hm(m.settled)+'</td><td class="num">'+pill+'</td>'
+      +'<td class="num"><button class="lsx-btn ghost" data-i="'+i+'">Settle</button></td></tr>';
+  });
+  h+='</tbody></table>';
+  $("list").innerHTML=h;
+  $("list").querySelectorAll("button[data-i]").forEach(function(b){b.onclick=function(){openSettle(ctx.machines[+this.getAttribute("data-i")]);};});
+}
+
+function openSettle(m){
+  cur=m;
+  $("d-title").textContent="Settle - "+m.machine_no;
+  $("d-sub").textContent=ctx.entry_date+" - "+ctx.shift+" - "+(m.machine_name||"");
+  var cap=m.capacity, u=m.utilized, r=m.recorded_loss, un=m.unaccounted;
+  $("d-cap").innerHTML='<i class="u" style="width:'+(u/cap*100)+'%"></i><i class="r" style="width:'+(r/cap*100)+'%"></i><i class="un" style="width:'+(un/cap*100)+'%"></i>';
+  $("d-caplbl").innerHTML='<span>Utilized <b>'+hm(u)+'</b></span><span>Recorded <b>'+hm(r)+'</b></span><span>Unaccounted <b>'+hm(un)+'</b></span><span>Capacity <b>'+hm(cap)+'</b></span>';
+  var ops='<option value="">Whole machine (unassigned)</option>';
+  (m.operators||[]).forEach(function(o){ if(o.operator_master_id) ops+='<option value="'+o.operator_master_id+'">'+esc(o.operator_name||("#"+o.operator_master_id))+'</option>';});
+  $("d-op").innerHTML=ops;
+  $("d-note").value=""; $("d-msg").className="lsx-msg"; $("d-msg").textContent="";
+  var ar=lossTypes.filter(function(l){return (l.loss_category||"").toUpperCase()!=="PR";});
+  var pr=lossTypes.filter(function(l){return (l.loss_category||"").toUpperCase()==="PR";});
+  var h='';
+  function rows(list){var s='';list.forEach(function(l){s+='<div class="lsx-lrow"><span class="code">'+esc(l.loss_code)+'</span><span class="lsx-tag '+((l.loss_category||"AR").toUpperCase())+'">'+((l.loss_category||"AR").toUpperCase())+'</span><span class="nm" title="'+esc(l.loss_name)+'">'+esc(l.loss_name)+'</span><input type="number" min="0" step="1" value="0" data-code="'+esc(l.loss_code)+'"></div>';});return s;}
+  h+='<div class="lsx-grp">Availability losses (AR)</div>'+rows(ar);
+  h+='<div class="lsx-grp">Performance losses (PR)</div>'+rows(pr);
+  $("d-codes").innerHTML=h;
+  $("d-codes").querySelectorAll("input").forEach(function(inp){inp.oninput=recalc;});
+  recalc();
+  $("ov").classList.add("open");
+}
+function recalc(){
+  var sum=0;
+  $("d-codes").querySelectorAll("input").forEach(function(inp){var v=parseInt(inp.value||"0",10);if(isNaN(v)||v<0)v=0;sum+=v;});
+  var un=cur.unaccounted, rem=un-sum;
+  var el=$("d-remain");
+  el.className="lsx-remain"+(rem<0?" bad":"");
+  el.innerHTML='<span>Assigned '+sum+' / '+un+' min</span><span>Remaining '+rem+' min</span>';
+  $("d-save").disabled=(sum<=0||rem<0);
+}
+$("d-clear").onclick=function(){$("d-codes").querySelectorAll("input").forEach(function(i){i.value="0";});recalc();};
+$("d-close").onclick=function(){$("ov").classList.remove("open");};
+$("ov").onclick=function(e){if(e.target===$("ov"))$("ov").classList.remove("open");};
+$("d-save").onclick=function(){
+  var allocs=[];
+  $("d-codes").querySelectorAll("input").forEach(function(inp){var v=parseInt(inp.value||"0",10);if(v>0)allocs.push({loss_code:inp.getAttribute("data-code"),minutes:v});});
+  if(!allocs.length)return;
+  $("d-save").disabled=true;
+  fetch(API+"/save",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+    entry_date:ctx.entry_date,shift:ctx.shift,machine_id:cur.machine_id,
+    operator_master_id:$("d-op").value||null,note:$("d-note").value,allocations:allocs
+  })}).then(function(r){return r.json();}).then(function(j){
+    var msg=$("d-msg");
+    if(!j.success){msg.className="lsx-msg err";msg.textContent=j.error||"Save failed";$("d-save").disabled=false;return;}
+    msg.className="lsx-msg ok";msg.textContent="Saved. "+j.settled_total+" min settled, "+j.unaccounted_now+" min still unaccounted.";
+    load();
+    setTimeout(function(){$("ov").classList.remove("open");},900);
+  }).catch(function(){$("d-msg").className="lsx-msg err";$("d-msg").textContent="Request failed.";$("d-save").disabled=false;});
+};
+</script>
+{% endblock %}

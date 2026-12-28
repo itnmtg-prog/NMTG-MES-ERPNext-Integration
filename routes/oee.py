@@ -4984,3 +4984,420 @@ def oee_entry_audit_read_v1():
 
 
 # AUTO_OEE_ENTRY_CRUD_V1_END
+
+
+# OEE_LOSS_SETTLEMENT_V1
+# User 40 (darshil) settles a shift's unaccounted minutes into
+# the 27 loss codes. Separate layer: never alters oee_entries or
+# OEE. Data lives in oee_loss_settlements.
+# ============================================================
+_OEE_SETTLE_USER_IDS = {40}
+_OEE_SHIFT_CAPACITY_MIN = 660
+
+
+def _oee_settle_guard():
+    try:
+        uid = int(session.get("user_id") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    role = str(session.get("role") or "").strip().lower()
+    return uid in _OEE_SETTLE_USER_IDS or role == "admin"
+
+
+def _oee_settle_ensure_table(cursor):
+    cursor.execute(
+        "CREATE TABLE IF NOT EXISTS oee_loss_settlements ("
+        "id BIGINT AUTO_INCREMENT PRIMARY KEY, "
+        "entry_date DATE NOT NULL, "
+        "shift_name VARCHAR(40) NOT NULL, "
+        "machine_id INT NOT NULL, "
+        "machine_no VARCHAR(50) NULL, "
+        "operator_master_id INT NULL, "
+        "oee_entry_id BIGINT NULL, "
+        "loss_code VARCHAR(10) NOT NULL, "
+        "loss_name VARCHAR(255) NULL, "
+        "loss_category VARCHAR(10) NULL, "
+        "loss_minutes INT NOT NULL DEFAULT 0, "
+        "note VARCHAR(500) NULL, "
+        "settled_by INT NOT NULL, "
+        "settled_by_name VARCHAR(190) NULL, "
+        "settled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
+        "INDEX idx_dsm (entry_date, shift_name, machine_id), "
+        "INDEX idx_op (operator_master_id), "
+        "INDEX idx_entry (oee_entry_id)"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    )
+
+
+@oee_bp.route("/api/oee/settlement/context", methods=["GET"])
+def oee_settlement_context():
+    if not _oee_settle_guard():
+        return _utf8_jsonify({"success": False, "error": "Loss settlement is restricted."}), 403
+    entry_date = (request.args.get("entry_date") or "").strip()
+    shift = (request.args.get("shift") or "").strip()
+    if not entry_date or not shift:
+        return _utf8_jsonify({"success": False, "error": "entry_date and shift are required."}), 400
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        _oee_settle_ensure_table(cursor)
+        cursor.execute(
+            "SELECT machine_id, "
+            "MAX(machine_no) AS machine_no, MAX(machine_name) AS machine_name, "
+            "SUM(COALESCE(utilization_minutes,0)) AS util, "
+            "SUM(COALESCE(ar_loss_minutes,0)) AS ar, "
+            "SUM(COALESCE(pr_loss_minutes,0)) AS pr, "
+            "COUNT(*) AS entries "
+            "FROM oee_entries "
+            "WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) "
+            "AND activity_type IS NULL AND COALESCE(record_status,'active')='active' "
+            "GROUP BY machine_id ORDER BY MAX(machine_no)",
+            (entry_date, shift),
+        )
+        rows = cursor.fetchall() or []
+
+        cursor.execute(
+            "SELECT machine_id, COALESCE(SUM(loss_minutes),0) AS settled "
+            "FROM oee_loss_settlements WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) "
+            "GROUP BY machine_id",
+            (entry_date, shift),
+        )
+        settled_map = {r["machine_id"]: int(r["settled"] or 0) for r in (cursor.fetchall() or [])}
+
+        cursor.execute(
+            "SELECT DISTINCT machine_id, operator_master_id, operator_name "
+            "FROM oee_entries WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) "
+            "AND activity_type IS NULL AND COALESCE(record_status,'active')='active'",
+            (entry_date, shift),
+        )
+        ops_map = {}
+        for r in cursor.fetchall() or []:
+            ops_map.setdefault(r["machine_id"], []).append(
+                {"operator_master_id": r["operator_master_id"], "operator_name": r["operator_name"]}
+            )
+
+        cap = _OEE_SHIFT_CAPACITY_MIN
+        machines = []
+        for r in rows:
+            mid = r["machine_id"]
+            util = int(round(float(r["util"] or 0)))
+            rec = int(round(float(r["ar"] or 0) + float(r["pr"] or 0)))
+            settled = int(settled_map.get(mid, 0))
+            unacc = cap - util - rec - settled
+            if unacc < 0:
+                unacc = 0
+            machines.append({
+                "machine_id": mid,
+                "machine_no": r["machine_no"],
+                "machine_name": r["machine_name"],
+                "entries": int(r["entries"] or 0),
+                "capacity": cap,
+                "utilized": util,
+                "recorded_loss": rec,
+                "settled": settled,
+                "unaccounted": unacc,
+                "operators": ops_map.get(mid, []),
+            })
+
+        cursor.execute(
+            "SELECT loss_code, loss_name, loss_category FROM oee_loss_types "
+            "WHERE is_active=1 ORDER BY display_order"
+        )
+        loss_types = cursor.fetchall() or []
+
+        return _utf8_jsonify({
+            "success": True,
+            "entry_date": entry_date,
+            "shift": shift,
+            "capacity": cap,
+            "machines": machines,
+            "loss_types": loss_types,
+        })
+    finally:
+        cursor.close()
+        conn.close()
+
+
+
+@oee_bp.route("/api/oee/settlement/save", methods=["POST"])
+def oee_settlement_save():
+    # OEE_LOSS_SETTLEMENT_V1
+    if not _oee_settle_guard():
+        return _utf8_jsonify({"success": False, "error": "Loss settlement is restricted."}), 403
+    data = request.get_json(silent=True) or {}
+    entry_date = str(data.get("entry_date") or "").strip()
+    shift = str(data.get("shift") or "").strip()
+    try:
+        machine_id = int(data.get("machine_id") or 0)
+    except (TypeError, ValueError):
+        machine_id = 0
+    if not entry_date or not shift or machine_id <= 0:
+        return _utf8_jsonify({"success": False, "error": "entry_date, shift and machine_id are required."}), 400
+
+    try:
+        operator_master_id = int(data.get("operator_master_id")) if data.get("operator_master_id") else None
+    except (TypeError, ValueError):
+        operator_master_id = None
+    try:
+        oee_entry_id = int(data.get("oee_entry_id")) if data.get("oee_entry_id") else None
+    except (TypeError, ValueError):
+        oee_entry_id = None
+    note = str(data.get("note") or "").strip()[:500]
+
+    raw = data.get("allocations") or []
+    allocations = []
+    for a in raw:
+        code = str((a or {}).get("loss_code") or "").strip().upper()
+        try:
+            mins = int(round(float((a or {}).get("minutes") or 0)))
+        except (TypeError, ValueError):
+            mins = 0
+        if code and mins > 0:
+            allocations.append((code, mins))
+
+    conn = get_connection()
+    conn.start_transaction()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        _oee_settle_ensure_table(cursor)
+
+        cursor.execute(
+            "SELECT MAX(machine_no) AS machine_no, "
+            "SUM(COALESCE(utilization_minutes,0)) AS util, "
+            "SUM(COALESCE(ar_loss_minutes,0)) AS ar, "
+            "SUM(COALESCE(pr_loss_minutes,0)) AS pr "
+            "FROM oee_entries WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) AND machine_id=%s "
+            "AND activity_type IS NULL AND COALESCE(record_status,'active')='active'",
+            (entry_date, shift, machine_id),
+        )
+        agg = cursor.fetchone() or {}
+        if agg.get("machine_no") is None:
+            conn.rollback()
+            return _utf8_jsonify({"success": False, "error": "No entries for this machine, shift and date."}), 404
+        util = int(round(float(agg.get("util") or 0)))
+        rec = int(round(float(agg.get("ar") or 0) + float(agg.get("pr") or 0)))
+        machine_no = agg.get("machine_no")
+        unaccounted = _OEE_SHIFT_CAPACITY_MIN - util - rec
+        if unaccounted < 0:
+            unaccounted = 0
+
+        total = sum(m for _, m in allocations)
+        if total > unaccounted:
+            conn.rollback()
+            return _utf8_jsonify({"success": False, "error": "Assigned %d min exceeds the unaccounted %d min." % (total, unaccounted)}), 400
+
+        cursor.execute(
+            "SELECT loss_code, loss_name, loss_category FROM oee_loss_types WHERE is_active=1"
+        )
+        meta = {}
+        for r in cursor.fetchall() or []:
+            meta[str(r["loss_code"]).upper()] = (r["loss_name"], r["loss_category"])
+
+        bad = [c for c, _ in allocations if c not in meta]
+        if bad:
+            conn.rollback()
+            return _utf8_jsonify({"success": False, "error": "Unknown loss code(s): " + ", ".join(bad)}), 400
+
+        cursor.execute(
+            "DELETE FROM oee_loss_settlements WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) AND machine_id=%s",
+            (entry_date, shift, machine_id),
+        )
+
+        uid = int(session.get("user_id") or 0)
+        uname = session.get("full_name") or session.get("username") or ("user %d" % uid)
+        for code, mins in allocations:
+            nm, cat = meta[code]
+            cursor.execute(
+                "INSERT INTO oee_loss_settlements "
+                "(entry_date, shift_name, machine_id, machine_no, operator_master_id, oee_entry_id, "
+                "loss_code, loss_name, loss_category, loss_minutes, note, settled_by, settled_by_name) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (entry_date, shift, machine_id, machine_no, operator_master_id, oee_entry_id,
+                 code, nm, cat, mins, note or None, uid, uname),
+            )
+        conn.commit()
+        return _utf8_jsonify({"success": True, "machine_id": machine_id, "settled_total": total,
+                              "unaccounted_now": unaccounted - total})
+    except Exception as exc:
+        try: conn.rollback()
+        except Exception: pass
+        return _utf8_jsonify({"success": False, "error": str(exc)}), 500
+    finally:
+        cursor.close()
+        conn.close()
+
+
+_OEE_SETTLE_PAGE_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loss Settlement - NMTG</title>
+<style>
+  :root{--bg:#eef2f7;--card:#fff;--ink:#16202e;--soft:#5c6778;--line:#d7dee8;--brand:#1d4ed8;--teal:#0e8c7d;--amber:#b45309;--danger:#c0392b;--field:#f8fafc}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+  .wrap{max-width:1120px;margin:0 auto;padding:22px 18px 60px}
+  h1{font-size:1.5rem;margin:0 0 4px}.sub{color:var(--soft);margin:0 0 20px}
+  .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:18px}
+  .fld{display:flex;flex-direction:column;gap:5px}.fld label{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--soft)}
+  input,select{font:inherit;color:var(--ink);background:var(--field);border:1.5px solid var(--line);border-radius:8px;padding:.5rem .7rem}
+  input:focus,select:focus{outline:none;border-color:var(--brand)}
+  .btn{font:inherit;font-weight:600;border:0;border-radius:8px;padding:.56rem 1.1rem;cursor:pointer}
+  .btn.primary{background:var(--brand);color:#fff}.btn.ghost{background:var(--field);color:var(--ink);border:1px solid var(--line)}
+  .btn.teal{background:var(--teal);color:#fff}.btn:disabled{opacity:.5;cursor:not-allowed}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  th{font-size:.72rem;text-transform:uppercase;letter-spacing:.03em;color:var(--soft);background:#f8fafc}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-weight:700;font-size:.8rem}
+  .pill.z{background:#dcfce7;color:#166534}.pill.w{background:#fef3c7;color:#92400e}
+  .muted{color:var(--soft)}
+  .ov{position:fixed;inset:0;background:rgba(15,23,42,.5);display:none;align-items:stretch;justify-content:flex-end;z-index:50}
+  .ov.open{display:flex}
+  .drawer{width:min(560px,100%);height:100%;background:var(--card);overflow:auto;box-shadow:-10px 0 40px -20px rgba(0,0,0,.5)}
+  .dh{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:16px 18px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+  .dh h2{margin:0;font-size:1.15rem}.x{border:0;background:var(--field);border-radius:8px;width:34px;height:34px;cursor:pointer;font-size:1.1rem}
+  .db{padding:16px 18px}
+  .cap{display:flex;gap:4px;height:14px;border-radius:7px;overflow:hidden;margin:6px 0 4px;background:#eef1f6}
+  .cap i{display:block;height:100%}.cap .u{background:var(--teal)}.cap .r{background:#6c9a82}.cap .un{background:var(--amber)}
+  .caplbl{display:flex;gap:14px;font-size:.78rem;color:var(--soft);margin-bottom:14px;flex-wrap:wrap}
+  .caplbl b{color:var(--ink)}
+  .remain{position:sticky;top:64px;background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:14px;display:flex;justify-content:space-between;font-weight:700}
+  .remain.bad{border-color:var(--danger);color:var(--danger)}
+  .grp{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--soft);margin:14px 0 6px}
+  .lrow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #eef1f6}
+  .lrow .code{font-weight:700;width:38px;flex:none}
+  .lrow .nm{flex:1;min-width:0;font-size:.86rem;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lrow input{width:78px;text-align:right}
+  .tag{font-size:.75rem;padding:1px 7px;border-radius:5px;font-weight:700}
+  .tag.AR{background:#e0ecff;color:#1e40af}.tag.PR{background:#fde8e8;color:#991b1b}
+  .msg{padding:10px 12px;border-radius:8px;margin:12px 0;font-size:.88rem;display:none}
+  .msg.err{background:#fde8e8;color:#991b1b;display:block}.msg.ok{background:#dcfce7;color:#166534;display:block}
+  .empty{padding:30px;text-align:center;color:var(--soft)}
+</style></head>
+<body><div class="wrap">
+  <h1>Loss Settlement</h1>
+  <p class="sub">Assign a shift's unaccounted minutes to loss categories. OEE is not changed.</p>
+  <div class="bar">
+    <div class="fld"><label>Date</label><input type="date" id="f-date"></div>
+    <div class="fld"><label>Shift</label><select id="f-shift"><option>Shift 1</option><option>Shift 2</option></select></div>
+    <button class="btn primary" id="f-load">Load</button>
+    <span class="muted" id="f-info" style="margin-left:auto"></span>
+  </div>
+  <div id="list"></div>
+</div>
+
+<div class="ov" id="ov"><div class="drawer">
+  <div class="dh"><div><h2 id="d-title">Settle</h2><div class="muted" id="d-sub"></div></div><button class="x" id="d-close">&times;</button></div>
+  <div class="db">
+    <div class="cap" id="d-cap"></div>
+    <div class="caplbl" id="d-caplbl"></div>
+    <div class="fld" style="margin-bottom:12px"><label>Attribute to operator (optional)</label><select id="d-op"></select></div>
+    <div class="fld" style="margin-bottom:12px"><label>Note (optional)</label><input type="text" id="d-note" placeholder="reason / remark"></div>
+    <div class="remain" id="d-remain"></div>
+    <div class="msg" id="d-msg"></div>
+    <div id="d-codes"></div>
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button class="btn teal" id="d-save">Save settlement</button>
+      <button class="btn ghost" id="d-clear">Clear all</button>
+    </div>
+  </div>
+</div></div>
+
+<script>
+var API="/api/oee/settlement";
+var ctx=null, cur=null, lossTypes=[];
+function $(id){return document.getElementById(id);}
+function pad(n){return String(n).padStart(2,"0");}
+function hm(m){m=Math.max(0,Math.round(m||0));return Math.floor(m/60)+"h "+pad(m%60)+"m";}
+(function(){var d=new Date();$("f-date").value=d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());})();
+
+$("f-load").onclick=load;
+function load(){
+  var date=$("f-date").value, shift=$("f-shift").value;
+  $("list").innerHTML='<div class="empty">Loading...</div>';
+  fetch(API+"/context?entry_date="+date+"&shift="+encodeURIComponent(shift))
+    .then(function(r){return r.json();})
+    .then(function(j){
+      if(!j.success){$("list").innerHTML='<div class="empty">'+(j.error||"Error")+'</div>';return;}
+      ctx=j; lossTypes=j.loss_types||[];
+      $("f-info").textContent=j.machines.length+" machines - shift capacity "+j.capacity+" min";
+      renderList();
+    }).catch(function(){$("list").innerHTML='<div class="empty">Request failed.</div>';});
+}
+function renderList(){
+  if(!ctx.machines.length){$("list").innerHTML='<div class="empty">No OEE entries for this date and shift.</div>';return;}
+  var h='<table><thead><tr><th>Machine</th><th class="num">Entries</th><th class="num">Utilized</th><th class="num">Recorded Loss</th><th class="num">Settled</th><th class="num">Unaccounted</th><th></th></tr></thead><tbody>';
+  ctx.machines.forEach(function(m,i){
+    var pill=m.unaccounted<=0?'<span class="pill z">'+hm(m.unaccounted)+'</span>':'<span class="pill w">'+hm(m.unaccounted)+'</span>';
+    h+='<tr><td><b>'+esc(m.machine_no)+'</b> <span class="muted">'+esc(m.machine_name||"")+'</span></td>'
+      +'<td class="num">'+m.entries+'</td><td class="num">'+hm(m.utilized)+'</td><td class="num">'+hm(m.recorded_loss)+'</td>'
+      +'<td class="num">'+hm(m.settled)+'</td><td class="num">'+pill+'</td>'
+      +'<td class="num"><button class="btn ghost" data-i="'+i+'">Settle</button></td></tr>';
+  });
+  h+='</tbody></table>';
+  $("list").innerHTML=h;
+  $("list").querySelectorAll("button[data-i]").forEach(function(b){b.onclick=function(){openSettle(ctx.machines[+this.getAttribute("data-i")]);};});
+}
+function esc(s){s=String(s==null?"":s);return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+
+function openSettle(m){
+  cur=m;
+  $("d-title").textContent="Settle - "+m.machine_no;
+  $("d-sub").textContent=ctx.entry_date+" - "+ctx.shift+" - "+(m.machine_name||"");
+  var cap=m.capacity, u=m.utilized, r=m.recorded_loss, un=m.unaccounted;
+  $("d-cap").innerHTML='<i class="u" style="width:'+(u/cap*100)+'%"></i><i class="r" style="width:'+(r/cap*100)+'%"></i><i class="un" style="width:'+(un/cap*100)+'%"></i>';
+  $("d-caplbl").innerHTML='<span>Utilized <b>'+hm(u)+'</b></span><span>Recorded <b>'+hm(r)+'</b></span><span>Unaccounted <b>'+hm(un)+'</b></span><span>Capacity <b>'+hm(cap)+'</b></span>';
+  var ops='<option value="">Whole machine (unassigned)</option>';
+  (m.operators||[]).forEach(function(o){ if(o.operator_master_id) ops+='<option value="'+o.operator_master_id+'">'+esc(o.operator_name||("#"+o.operator_master_id))+'</option>';});
+  $("d-op").innerHTML=ops;
+  $("d-note").value=""; $("d-msg").className="msg"; $("d-msg").textContent="";
+  var ar=lossTypes.filter(function(l){return (l.loss_category||"").toUpperCase()!=="PR";});
+  var pr=lossTypes.filter(function(l){return (l.loss_category||"").toUpperCase()==="PR";});
+  var h='';
+  function rows(list){var s='';list.forEach(function(l){s+='<div class="lrow"><span class="code">'+esc(l.loss_code)+'</span><span class="tag '+((l.loss_category||"AR").toUpperCase())+'">'+((l.loss_category||"AR").toUpperCase())+'</span><span class="nm" title="'+esc(l.loss_name)+'">'+esc(l.loss_name)+'</span><input type="number" min="0" step="1" value="0" data-code="'+esc(l.loss_code)+'"></div>';});return s;}
+  h+='<div class="grp">Availability losses (AR)</div>'+rows(ar);
+  h+='<div class="grp">Performance losses (PR)</div>'+rows(pr);
+  $("d-codes").innerHTML=h;
+  $("d-codes").querySelectorAll("input").forEach(function(inp){inp.oninput=recalc;});
+  recalc();
+  $("ov").classList.add("open");
+}
+function recalc(){
+  var sum=0;
+  $("d-codes").querySelectorAll("input").forEach(function(inp){var v=parseInt(inp.value||"0",10);if(isNaN(v)||v<0)v=0;sum+=v;});
+  var un=cur.unaccounted, rem=un-sum;
+  var el=$("d-remain");
+  el.className="remain"+(rem<0?" bad":"");
+  el.innerHTML='<span>Assigned '+sum+' / '+un+' min</span><span>Remaining '+rem+' min</span>';
+  $("d-save").disabled=(sum<=0||rem<0);
+}
+$("d-clear").onclick=function(){$("d-codes").querySelectorAll("input").forEach(function(i){i.value="0";});recalc();};
+$("d-close").onclick=function(){$("ov").classList.remove("open");};
+$("ov").onclick=function(e){if(e.target===$("ov"))$("ov").classList.remove("open");};
+$("d-save").onclick=function(){
+  var allocs=[];
+  $("d-codes").querySelectorAll("input").forEach(function(inp){var v=parseInt(inp.value||"0",10);if(v>0)allocs.push({loss_code:inp.getAttribute("data-code"),minutes:v});});
+  if(!allocs.length)return;
+  $("d-save").disabled=true;
+  fetch(API+"/save",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+    entry_date:ctx.entry_date,shift:ctx.shift,machine_id:cur.machine_id,
+    operator_master_id:$("d-op").value||null,note:$("d-note").value,allocations:allocs
+  })}).then(function(r){return r.json();}).then(function(j){
+    var msg=$("d-msg");
+    if(!j.success){msg.className="msg err";msg.textContent=j.error||"Save failed";$("d-save").disabled=false;return;}
+    msg.className="msg ok";msg.textContent="Saved. "+j.settled_total+" min settled, "+j.unaccounted_now+" min still unaccounted.";
+    load();
+    setTimeout(function(){$("ov").classList.remove("open");},900);
+  }).catch(function(){$("d-msg").className="msg err";$("d-msg").textContent="Request failed.";$("d-save").disabled=false;});
+};
+load();
+</script>
+</body></html>"""
+
+
+@oee_bp.route("/oee-loss-settlement", methods=["GET"])
+def oee_loss_settlement_page():
+    if not _oee_settle_guard():
+        return Response("<h3 style='font-family:sans-serif;padding:40px'>Access restricted.</h3>",
+                        content_type="text/html; charset=utf-8"), 403
+    return render_template("oee_loss_settlement.html")

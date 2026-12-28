@@ -3602,6 +3602,72 @@ def api_oee_dashboard_production_v1():
             "FROM oee_entries WHERE " + w, tuple(params)
         )
         entries = cur.fetchall() or []
+        # OEE_SETTLEMENT_DASHBOARD_V1
+        # Loss Settlement counts against OEE: settled minutes per date/shift/
+        # machine are added to planned time and AR/PR loss of that machine-
+        # shift's entries, split by their planned minutes. A machine-shift
+        # with no entries gets one "Settled loss" record.
+        def _settle_key(r):
+            return (str(r["entry_date"]),
+                    str(r.get("shift_name") or "").strip().lower(),
+                    int(r.get("machine_id") or 0))
+        _settle_rows = []
+        try:
+            _sw = ["s.entry_date BETWEEN %s AND %s"]
+            _sp = [from_date, to_date]
+            if f_zone:
+                _sw.append("COALESCE(m.zone,'') = %s"); _sp.append(f_zone)
+            if f_mach:
+                _sw.append("m.machine_name = %s"); _sp.append(f_mach)
+            if f_shift:
+                _sw.append("TRIM(s.shift_name) = %s"); _sp.append(f_shift)
+            cur.execute(
+                "SELECT s.entry_date, TRIM(s.shift_name) AS shift_name, s.machine_id, "
+                "COALESCE(m.machine_no, s.machine_no, '') AS machine_no, "
+                "COALESCE(m.machine_name, '') AS machine_name, COALESCE(m.zone, '') AS zone, "
+                "UPPER(TRIM(s.loss_code)) AS code, COALESCE(s.loss_name, '') AS name, "
+                "UPPER(COALESCE(NULLIF(TRIM(s.loss_category), ''), 'AR')) AS category, "
+                "COALESCE(s.loss_minutes, 0) AS mins "
+                "FROM oee_loss_settlements s LEFT JOIN oee_machines m ON m.id = s.machine_id "
+                "WHERE " + " AND ".join(_sw), tuple(_sp)
+            )
+            _settle_rows = [r for r in (cur.fetchall() or []) if float(r["mins"] or 0) > 0]
+        except Exception:
+            _settle_rows = []
+        _settle_groups = {}
+        for _r in _settle_rows:
+            _g = _settle_groups.setdefault(_settle_key(_r), {"total": 0.0, "ar": 0.0, "pr": 0.0, "row": _r})
+            _m = float(_r["mins"])
+            _g["total"] += _m
+            if _r["category"] == "PR":
+                _g["pr"] += _m
+            else:
+                _g["ar"] += _m
+        _settle_applied = set()
+        for _gk, _g in _settle_groups.items():
+            _match = [e for e in entries if _settle_key(e) == _gk]
+            if _match:
+                _base = sum(float(e["planned_min"]) for e in _match)
+                for e in _match:
+                    _w = (float(e["planned_min"]) / _base) if _base > 0 else 1.0 / len(_match)
+                    e["planned_min"] = float(e["planned_min"]) + _g["total"] * _w
+                    e["ar_min"] = float(e["ar_min"]) + _g["ar"] * _w
+                    e["pr_min"] = float(e["pr_min"]) + _g["pr"] * _w
+                _settle_applied.add(_gk)
+            elif not f_op:
+                _r = _g["row"]
+                entries.append({
+                    "id": None, "entry_date": _gk[0],
+                    "shift_name": str(_r["shift_name"] or "").strip(),
+                    "machine_name": _r["machine_name"], "operator_name": "Settled loss",
+                    "job_card_no": "", "start_time": None, "end_time": None,
+                    "zone": _r["zone"], "planned_min": _g["total"], "util_min": 0.0,
+                    "run_min": 0.0, "ok_qty": 0, "reject_qty": 0, "hold_qty": 0,
+                    "machine_id": _gk[2], "machine_no": _r["machine_no"],
+                    "ar_min": _g["ar"], "pr_min": _g["pr"],
+                    "a_ratio": 0, "p_ratio": 0, "q_ratio": 0, "oee_ratio": 0,
+                })
+                _settle_applied.add(_gk)
 
         cur.execute(
             "SELECT DISTINCT COALESCE(zone,'') AS zone, machine_name, operator_name "
@@ -3825,7 +3891,7 @@ def api_oee_dashboard_production_v1():
                     "QR": 0.0}  # QR not stored per-row; kept 0 for now
 
         # Loss Pareto from oee_entry_losses
-        entry_ids = [str(e["id"]) for e in entries]
+        entry_ids = [str(e["id"]) for e in entries if e.get("id") is not None]
         pareto_map = defaultdict(lambda: {"total_min": 0.0, "category": ""})
         if entry_ids:
             in_clause = ",".join(["%s"] * len(entry_ids))
@@ -3842,6 +3908,13 @@ def api_oee_dashboard_production_v1():
                 pareto_map[key]["total_min"] += float(l["duration_min"])
                 pareto_map[key]["category"]   = (l["category"] or "").upper()
 
+        # OEE_SETTLEMENT_DASHBOARD_V1: settled losses in the pareto
+        for _r in _settle_rows:
+            if _settle_key(_r) not in _settle_applied:
+                continue
+            _pk = (_r["code"], _r["name"])
+            pareto_map[_pk]["total_min"] += float(_r["mins"])
+            pareto_map[_pk]["category"] = _r["category"]
         pareto = sorted([{"code": k[0], "name": k[1], "category": v["category"],
                           "total_min": round(v["total_min"], 1)}
                          for k, v in pareto_map.items()], key=lambda r: -r["total_min"])[:10]
@@ -3872,6 +3945,10 @@ def api_oee_dashboard_production_v1():
                 _sn = _sup_of_entry.get(l["oee_entry_id"])
                 if _sn:
                     _sup_loss[_sn] += float(l["mins"])
+        # OEE_SETTLEMENT_DASHBOARD_V1: settled minutes in supervisor loss
+        for _gk, _g in _settle_groups.items():
+            if _gk in _settle_applied:
+                _sup_loss[_sup_by_mid.get(_gk[2]) or "(Unassigned)"] += _g["total"]
         for _row in supervisor_ok:
             _vals = _sup_oee.get(_row["supervisor"]) or []
             _row["avg_oee"] = round(sum(_vals) / len(_vals), 1) if _vals else 0.0
@@ -3929,6 +4006,13 @@ def api_oee_dashboard_production_v1():
                 ).strip()
                 loss_by_machine[mk][label] += float(l["mins"])
 
+        # OEE_SETTLEMENT_DASHBOARD_V1: settled losses in machine top losses
+        for _r in _settle_rows:
+            if _settle_key(_r) not in _settle_applied:
+                continue
+            _mk = _r["machine_no"] or _r["machine_name"] or "-"
+            _lbl = (str(_r["code"] or "").strip() + " " + str(_r["name"] or "").strip()).strip()
+            loss_by_machine[_mk][_lbl] += float(_r["mins"])
         mp_map = defaultdict(lambda: defaultdict(
             lambda: {"jobs": set(), "entries": 0, "planned": 0.0,
                      "util": 0.0, "run": 0.0,
