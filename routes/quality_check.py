@@ -209,7 +209,7 @@ def _fetch_process_master_row(cursor, job_card_no, item_name):
     if pm_row:
         return pm_row
 
-    # NOTE: the previous fuzzy LIKE fallback here was removed Ã¢â‚¬â€ it matched
+    # NOTE: the previous fuzzy LIKE fallback here was removed — it matched
     # on a generic prefix shared by hundreds of unrelated rows (e.g. every
     # "Freewheel Oneway Clutch Model: ..." variant), causing MySQL to return
     # an arbitrary, wrong process_master record for items with no exact
@@ -1373,7 +1373,7 @@ def fetch_for_quality_check(job_card_no):
             "SELECT full_name AS name FROM users WHERE role = 'supervisor' ORDER BY full_name")
         supervisors = [r["name"] for r in cursor.fetchall()]
 
-        # Ã¢â€â‚¬Ã¢â€â‚¬ Current logged-in user's process access (supervisors only) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+        # ── Current logged-in user's process access (supervisors only) ─────────
         # Used by the frontend to block the stage-change modal entirely before
         # it opens, instead of letting the user click through and only failing
         # at the final confirm step.
@@ -4478,7 +4478,7 @@ def _update_wip_from_saved_timeline():
             )
 
         if outcome_keys_present and (pending_qty > 0 or hold_qty > 0):
-            # Revert old process Ã¢â‚¬â€ mark it back as not completed.
+            # Revert old process — mark it back as not completed.
             cursor.execute(
                 """
                 UPDATE job_card_process_days
@@ -6296,8 +6296,8 @@ def set_subcontract():
             }), 400
 
         # Rule:
-        # Pending Ã¢â€ â€™ only first process can start
-        # Any current process Ã¢â€ â€™ only immediate next process can go subcontract
+        # Pending → only first process can start
+        # Any current process → only immediate next process can go subcontract
         if current_wip.lower() == "pending":
             if next_idx != 0:
                 return jsonify({
@@ -6478,7 +6478,7 @@ def complete_subcontract():
         conn = get_connection()
         cursor = conn.cursor(dictionary=True)
 
-        # Ã¢â€â‚¬Ã¢â€â‚¬ Supervisor process-access check Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+        # ── Supervisor process-access check ────────────────────────────────────
         if role == "supervisor" and not is_gaurang_special_user() and not supervisor_has_process_access(
             cursor, session.get("user_id"), process
         ):
@@ -6761,7 +6761,7 @@ def rollback_wip_stage():
                 "error": "Rollback target must be before current stage"
             }), 400
 
-        # Reset stages strictly AFTER the target stage Ã¢â‚¬â€ these genuinely
+        # Reset stages strictly AFTER the target stage — these genuinely
         # haven't started yet, so a full reset is correct for them.
         rollback_ids = [r["id"] for r in rows[target_idx + 1:]]
 
@@ -6777,7 +6777,7 @@ def rollback_wip_stage():
                 WHERE id IN ({placeholders})
             """, rollback_ids)
 
-        # Re-open the target stage WITHOUT touching its original in_time Ã¢â‚¬â€
+        # Re-open the target stage WITHOUT touching its original in_time —
         # this preserves the real duration it had been running before it
         # was first completed (e.g. the original 8 days), instead of
         # restarting the clock at "now".
@@ -7048,14 +7048,14 @@ def advance_rework_stage():
                 SET in_time = NOW()
                 WHERE id = %s
             """, (next_stage["id"],))
-            msg += f" Ã¢â€ â€™ moved to '{next_stage['process_name']}'"
+            msg += f" → moved to '{next_stage['process_name']}'"
         else:
             cursor.execute("""
                 UPDATE revoke_process_days
                 SET merged_to_main = 1
                 WHERE revoke_id = %s
             """, (revoke_id,))
-            msg += " Ã¢â‚¬â€ rework complete, ready to merge into main flow"
+            msg += " — rework complete, ready to merge into main flow"
 
         conn.commit()
         cursor.close()
@@ -7377,7 +7377,7 @@ def remove_process():
             WHERE id = %s
         """, (target["id"],))
 
-        # If removed process was current WIP Ã¢â€ â€™ move to next process
+        # If removed process was current WIP → move to next process
         if is_current_wip:
             remaining = [
                 p for p in all_processes if p["id"] != target["id"]
@@ -7395,7 +7395,7 @@ def remove_process():
             if next_process:
                 new_wip = next_process["process_name"]
 
-                # Open next process Ã¢â‚¬â€ set in_time if not set
+                # Open next process — set in_time if not set
                 cursor.execute("""
                     UPDATE job_card_process_days
                     SET in_time = COALESCE(in_time, NOW()),
@@ -7414,7 +7414,7 @@ def remove_process():
                 """, (new_wip, job_card_no, item_name))
 
         # If removed process was first (Drawing) and had in_time set
-        # Ã¢â€ â€™ pass in_time to next process
+        # → pass in_time to next process
         elif target_idx == 0 and target.get("in_time"):
             remaining = [
                 p for p in all_processes if p["id"] != target["id"]
@@ -7453,7 +7453,7 @@ def remove_process():
             conn.close()
 
 
-# Ã¢â€â‚¬Ã¢â€â‚¬ Dashboard API: Overdue -C Parent Status Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+# ── Dashboard API: Overdue -C Parent Status ────────────────────────────────
 @quality_check_bp.route("/api/dashboard/overdue-c-parent-status", methods=["GET"])
 def overdue_c_parent_status_api():
     """
@@ -12262,7 +12262,7 @@ def machine_oee_start_run_v1():
 
 
         # ----------------------------------------------------
-        # START JC Ã¢â‚¬â€ write directly into oee_entries
+        # START JC — write directly into oee_entries
         # (2-table consolidation: no session, no middleware run)
         # ----------------------------------------------------
 
@@ -13294,7 +13294,7 @@ def machine_oee_run_production_v1(run_id):
 
         # ----------------------------------------------------
         # Per-entry planned_minutes from operator-entered start/end
-        # (2-table consolidation Ã¢â‚¬â€ no session aggregate anymore).
+        # (2-table consolidation — no session aggregate anymore).
         # ----------------------------------------------------
         if (
             oee_start_time
