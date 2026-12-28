@@ -686,8 +686,9 @@ function openSettle(m){
     return '<div class="lsx-lrow"><span class="lsx-code">'+esc(l.loss_code)+'</span>'
       +'<span class="lsx-nm" title="'+esc(l.loss_name)+'">'+esc(l.loss_name)+'</span>'
       +'<span class="lsx-min"><input type="number" min="0" step="1" inputmode="numeric" value="0" data-code="'+esc(l.loss_code)+'" data-cat="'+cat+'" aria-label="'+esc(l.loss_code)+' minutes"><em>min</em></span></div>';}).join("");}
-  var h='<div class="lsx-sec">Availability losses (AR) <span id="d-ar-sum"></span></div>'+rows(ar);
-  if(pr.length){h+='<div class="lsx-sec">Performance losses (PR) <span id="d-pr-sum"></span></div>'+rows(pr);}
+  /* OEE_LOSS_SETTLEMENT_DRAWER_NUMBER_ORDER_V1: all loss codes in number order (A1, A2 ... A27) */
+  var allCodes=lossTypes.slice().sort(function(a,b){var x=natKey(a.loss_code),y=natKey(b.loss_code);return x<y?-1:(x>y?1:0);});
+  var h='<div class="lsx-sec">Loss codes <span id="d-all-sum"></span></div>'+rows(allCodes);
   $("d-codes").innerHTML=h;
   $("d-codes").querySelectorAll("input").forEach(function(inp){inp.oninput=recalc;inp.onfocus=function(){this.select();};});
   recalc();
@@ -705,6 +706,7 @@ function recalc(){
   $("d-caplbl").innerHTML=lg(cur.utilized,"#2E7D75","Utilized")+lg(cur.recorded_loss,"#6C9A82","Recorded")+(cur.settled>0?lg(cur.settled,"#8FB3D9","Settled earlier"):"")+lg(asg,"var(--dvv-blue)","Assigning now")+lg(left,"#A37859","Still unaccounted");
   if($("d-ar-sum"))$("d-ar-sum").textContent=ar?ar+" min assigned":"";
   if($("d-pr-sum"))$("d-pr-sum").textContent=pr?pr+" min assigned":"";
+  if($("d-all-sum"))$("d-all-sum").textContent=sum?sum+" min assigned":lossTypes.length+" codes";
   var bad=rem<0;
   $("d-remain").className="lsx-prog"+(bad?" bad":"");
   $("d-remain").innerHTML='<div class="t"><span>Assigned <b>'+sum+'</b> / '+un+' min</span><span>'+(bad?('Over by <b>'+(-rem)+' min</b>'):('Remaining <b>'+rem+' min</b>'))+'</span></div>'
