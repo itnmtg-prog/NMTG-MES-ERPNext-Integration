@@ -4,99 +4,276 @@
 {% block title %}Loss Settlement | NMTG{% endblock %}
 
 {% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/erp-grid.css') }}?v={{ version }}" />
 <style>
-  :root{--lsx-card:#fff;--lsx-soft:#5c6778;--lsx-line:#e2e8f0;--lsx-field:#f8fafc;--lsx-brand:#1d4ed8;--lsx-teal:#0e8c7d;--lsx-amber:#b45309;--lsx-danger:#c0392b}
-  html.jms-dark-theme{--lsx-card:#111b2b;--lsx-soft:#9aa7ba;--lsx-line:#223248;--lsx-field:#0e1826;--lsx-brand:#3b82f6;--lsx-teal:#1aa897;--lsx-amber:#d1943a;--lsx-danger:#e26d5e}
-  .lsx-page{--lsx-card:#fff;--lsx-soft:#5c6778;--lsx-line:#e2e8f0;--lsx-field:#f8fafc;--lsx-brand:#1d4ed8;--lsx-teal:#0e8c7d;--lsx-amber:#b45309;--lsx-danger:#c0392b;max-width:1120px;margin:0 auto;padding:6px 2px 60px}
-  html.jms-dark-theme .lsx-page{--lsx-card:#111b2b;--lsx-soft:#9aa7ba;--lsx-line:#223248;--lsx-field:#0e1826;--lsx-brand:#3b82f6;--lsx-teal:#1aa897;--lsx-amber:#d1943a;--lsx-danger:#e26d5e}
-  .lsx-page h1{font-size:1.5rem;margin:0 0 4px}
-  .lsx-sub{color:var(--lsx-soft);margin:0 0 20px}
-  .lsx-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;background:var(--lsx-card);border:1px solid var(--lsx-line);border-radius:12px;padding:14px 16px;margin-bottom:18px}
-  .lsx-fld{display:flex;flex-direction:column;gap:5px}
-  .lsx-fld label{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--lsx-soft)}
-  .lsx-page input,.lsx-page select{font:inherit;color:inherit;background:var(--lsx-field);border:1.5px solid var(--lsx-line);border-radius:8px;padding:.5rem .7rem}
-  .lsx-page input:focus,.lsx-page select:focus{outline:none;border-color:var(--lsx-brand)}
-  .lsx-btn{font:inherit;font-weight:600;border:0;border-radius:8px;padding:.56rem 1.1rem;cursor:pointer}
-  .lsx-btn.primary{background:var(--lsx-brand);color:#fff}
-  .lsx-btn.ghost{background:var(--lsx-field);color:inherit;border:1px solid var(--lsx-line)}
-  .lsx-btn.teal{background:var(--lsx-teal);color:#fff}
+  /* OEE_LOSS_SETTLEMENT_UI_V2: OEE Summary look (erp-grid.css tokens + standard NMTG table) */
+  .lsx-page{padding:22px 28px 40px;color:var(--dvv-text)}
+  .lsx-crumb{display:flex;align-items:center;gap:6px;margin-bottom:5px;color:var(--dvv-muted);font-size:16px;font-weight:500}
+  .lsx-crumb i{font-size:11px}
+  .lsx-page h1{margin:0;color:var(--dvv-text);font-size:28px;line-height:1.2;font-weight:600}
+  .lsx-sub{margin:4px 0 14px;color:var(--dvv-text-2);font-size:15px}
+  .lsx-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-bottom:9px;padding:10px 12px;background:var(--dvv-surface);border:1px solid var(--dvv-border);border-radius:8px}
+  .lsx-fld{position:relative;display:flex;flex-direction:column;gap:4px;min-width:0}
+  .lsx-fld>label{color:var(--dvv-text-2);font-size:14px;font-weight:700}
+  .lsx-info-right{margin-left:auto;align-self:center;color:var(--dvv-muted);font-size:13.5px}
+  .lsx-btn{height:38px;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--dvv-border-strong);border-radius:6px;background:var(--dvv-surface);color:var(--dvv-text);font:inherit;font-size:15px;font-weight:600;white-space:nowrap;cursor:pointer}
+  .lsx-btn:hover{background:var(--dvv-surface-hover)}
+  .lsx-btn.primary{background:var(--dvv-blue);border-color:var(--dvv-blue);color:#fff}
+  .lsx-btn.primary:hover{background:var(--dvv-blue-dark);border-color:var(--dvv-blue-dark)}
+  .lsx-btn.sm{height:30px;padding:0 12px;font-size:13.5px}
   .lsx-btn:disabled{opacity:.5;cursor:not-allowed}
-  .lsx-page table{width:100%;border-collapse:collapse;background:var(--lsx-card);border:1px solid var(--lsx-line);border-radius:12px;overflow:hidden}
-  .lsx-page th,.lsx-page td{padding:10px 12px;border-bottom:1px solid var(--lsx-line);text-align:left;white-space:nowrap}
-  .lsx-page th{font-size:.72rem;text-transform:uppercase;letter-spacing:.03em;color:var(--lsx-soft);background:var(--lsx-field)}
-  .lsx-page td.num,.lsx-page th.num{text-align:right;font-variant-numeric:tabular-nums}
-  .lsx-pill{display:inline-block;padding:2px 9px;border-radius:999px;font-weight:700;font-size:.8rem}
-  .lsx-pill.z{background:#dcfce7;color:#166534}.lsx-pill.w{background:#fef3c7;color:#92400e}
-  .lsx-muted{color:var(--lsx-soft)}
-  .lsx-ov{position:fixed;inset:0;background:rgba(15,23,42,.5);display:none;align-items:stretch;justify-content:flex-end;z-index:99999}
+  .lsx-warn{color:#b7791f !important}
+
+  .lsx-kpis{display:flex;flex-wrap:wrap;margin-bottom:9px;background:var(--dvv-surface);border:1px solid var(--dvv-border);border-radius:8px;overflow:hidden}
+  .lsx-kpi{flex:1 1 0;min-width:140px;padding:9px 13px;border-right:1px solid var(--dvv-border)}
+  .lsx-kpi:last-child{border-right:0}
+  .lsx-kpi>span{display:block;color:var(--dvv-muted);font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+  .lsx-kpi>strong{display:block;margin-top:2px;color:var(--dvv-text);font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+
+  .lsx-table{background:var(--dvv-surface)}
+  .lsx-table .erp-grid{width:100%}
+  .lsx-table .erp-grid td.c{text-align:center}
+  .lsx-table .erp-grid td b{color:var(--dvv-text);font-weight:600}
+  .lsx-table .erp-grid td .lsx-mname{color:var(--dvv-text-2)}
+  .lsx-table .erp-grid-sort i.on{color:var(--dvv-blue)}
+  .lsx-table .erp-grid tbody tr.lsx-norow{cursor:default}
+  .lsx-table .erp-grid tbody tr.lsx-norow:hover td{background:var(--dvv-surface)}
+  .lsx-table .erp-grid td.lsx-empty{height:120px;text-align:center;color:var(--dvv-muted);white-space:normal}
+  .lsx-table .nmtg-pagination{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--dvv-text-2)}
+  .lsx-table .nmtg-pagination strong{color:var(--dvv-text)}
+  .lsx-table .nmtg-page-actions .lsx-per{position:relative;display:flex;align-items:center;gap:8px}
+  .lsx-table .nmtg-page-actions button{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--dvv-border);border-radius:6px;background:var(--dvv-surface);color:var(--dvv-text-2);cursor:pointer}
+  .lsx-table .nmtg-page-actions button:disabled{opacity:.45;cursor:default}
+
+  .lsx-hidden-select{position:absolute !important;width:1px !important;height:1px !important;opacity:0 !important;pointer-events:none !important}
+  .lsx-nsel{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;height:38px;padding:0 12px;box-sizing:border-box;border:1px solid var(--dvv-border-strong);border-radius:6px;background:var(--dvv-input-bg);color:var(--dvv-text);font-size:16px;font-weight:600;white-space:nowrap;cursor:pointer;user-select:none;outline:none}
+  .lsx-nsel>span{overflow:hidden;text-overflow:ellipsis}
+  .lsx-nsel>i{flex:none;color:var(--dvv-muted);font-size:12px}
+  .lsx-nsel:focus-visible,.lsx-nsel.open{border-color:var(--dvv-blue);box-shadow:0 0 0 3px rgba(2,136,247,.14)}
+  .lsx-nsel.filled{min-width:150px;background:#f2f3f5;border-color:transparent;border-radius:10px;font-size:14px}
+  .lsx-nsel.filled:hover{background:#e9ebee}
+  .lsx-nsel.filled.open{background:var(--dvv-surface);border-color:#15181d;box-shadow:none}
+  .lsx-nsel.sm{min-width:100px;height:32px;padding:0 10px;font-size:14px;font-weight:500}
+  html.jms-dark-theme .lsx-nsel.filled{background:var(--dvv-surface-soft)}
+  html.jms-dark-theme .lsx-nsel.filled.open{border-color:var(--dvv-border-strong)}
+  .lsx-npanel{position:absolute;top:calc(100% + 4px);left:0;z-index:60;display:none;min-width:100%;max-height:280px;overflow-y:auto;box-sizing:border-box;padding:4px;background:var(--dvv-surface);border:1px solid var(--dvv-border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12)}
+  .lsx-npanel.up{top:auto;bottom:calc(100% + 4px)}
+  .lsx-npanel.open{display:block}
+  .lsx-nopt{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;padding:0 10px;border-radius:6px;color:var(--dvv-text-2);font-size:15px;font-weight:600;white-space:nowrap;cursor:pointer}
+  .lsx-nopt:hover,.lsx-nopt.hl{background:var(--dvv-surface-hover);color:var(--dvv-text)}
+  .lsx-nopt.sel{background:var(--dvv-blue-soft);color:var(--dvv-blue)}
+  .lsx-nopt i{font-size:12px}
+
+  .lsx-fmask{position:fixed;inset:0;z-index:100050;background:rgba(0,0,0,.18)}
+  .lsx-fpop{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:100051;width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow-y:auto;box-sizing:border-box;border-radius:8px;background:var(--dvv-surface);border:1px solid var(--dvv-border);box-shadow:0 16px 40px rgba(15,23,42,.18);color:var(--dvv-text)}
+  .lsx-fpop .nmtg-filter-v3-heading{border-bottom:1px solid var(--dvv-border)}
+  .lsx-fpop .nmtg-filter-v3-heading button{border:0;border-radius:6px;background:transparent;color:var(--dvv-muted);cursor:pointer}
+  .lsx-fpop .nmtg-filter-v3-search{padding:10px 12px 6px}
+  .lsx-fpop .nmtg-filter-v3-search input{width:100%;box-sizing:border-box;padding:0 10px;border:1px solid var(--dvv-border-strong);border-radius:6px;background:var(--dvv-input-bg);color:var(--dvv-text);font:inherit}
+  .lsx-fpop .lsx-ftools{display:flex;gap:8px;padding:4px 12px}
+  .lsx-fpop .lsx-ftools button{flex:1;min-height:34px;border:1px solid var(--dvv-border);border-radius:5px;background:var(--dvv-surface);color:var(--dvv-text-2);font:inherit;font-size:14px;cursor:pointer}
+  .lsx-fpop .lsx-fvals{max-height:40dvh;overflow-y:auto;padding:4px 12px}
+  .lsx-fpop .nmtg-filter-v41-option{display:flex;align-items:center;gap:9px;color:var(--dvv-text-2);cursor:pointer}
+  .lsx-fpop .nmtg-filter-v41-option input{width:17px;height:17px;flex:0 0 17px}
+  .lsx-fpop .lsx-ffoot{display:flex;justify-content:flex-end;gap:8px;padding:10px 12px;border-top:1px solid var(--dvv-border)}
+
+  .lsx-ov{position:fixed;inset:0;z-index:99990;display:none;justify-content:flex-end;background:rgba(0,0,0,.42)}
   .lsx-ov.open{display:flex}
-  .lsx-drawer{width:min(560px,100%);height:100%;background:var(--lsx-card);overflow:auto;box-shadow:-10px 0 40px -20px rgba(0,0,0,.5)}
-  .lsx-dh{position:sticky;top:0;background:var(--lsx-card);border-bottom:1px solid var(--lsx-line);padding:16px 18px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;z-index:2}
-  .lsx-dh h2{margin:0;font-size:1.15rem}
-  .lsx-x{border:0;background:var(--lsx-field);border-radius:8px;width:34px;height:34px;cursor:pointer;font-size:1.1rem;color:inherit}
-  .lsx-db{padding:16px 18px}
-  .lsx-cap{display:flex;gap:4px;height:14px;border-radius:7px;overflow:hidden;margin:6px 0 4px;background:var(--lsx-field)}
-  .lsx-cap i{display:block;height:100%}.lsx-cap .u{background:var(--lsx-teal)}.lsx-cap .r{background:#6c9a82}.lsx-cap .un{background:var(--lsx-amber)}
-  .lsx-caplbl{display:flex;gap:14px;font-size:.78rem;color:var(--lsx-soft);margin-bottom:14px;flex-wrap:wrap}
-  .lsx-caplbl b{color:inherit}
-  .lsx-remain{position:sticky;top:70px;background:var(--lsx-field);border:1px solid var(--lsx-line);border-radius:10px;padding:10px 12px;margin-bottom:14px;display:flex;justify-content:space-between;font-weight:700;z-index:1}
-  .lsx-remain.bad{border-color:var(--lsx-danger);color:var(--lsx-danger)}
-  .lsx-grp{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--lsx-soft);margin:14px 0 6px}
-  .lsx-lrow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--lsx-line)}
-  .lsx-lrow .code{font-weight:700;width:38px;flex:none}
-  .lsx-lrow .nm{flex:1;min-width:0;font-size:.86rem;color:var(--lsx-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .lsx-lrow input{width:84px;text-align:right}
-  .lsx-tag{font-size:.72rem;padding:1px 7px;border-radius:5px;font-weight:700}
-  .lsx-tag.AR{background:#e0ecff;color:#1e40af}.lsx-tag.PR{background:#fde8e8;color:#991b1b}
-  .lsx-msg{padding:10px 12px;border-radius:8px;margin:12px 0;font-size:.88rem;display:none}
-  .lsx-msg.err{background:#fde8e8;color:#991b1b;display:block}.lsx-msg.ok{background:#dcfce7;color:#166534;display:block}
-  .lsx-scroll{overflow-x:auto}
-  .lsx-empty{padding:30px;text-align:center;color:var(--lsx-soft)}
-  /* drawer polish + forced backdrop */
-  .lsx-ov{background:rgba(2,6,23,.55) !important}
-  .lsx-drawer{box-shadow:-16px 0 54px -26px rgba(0,0,0,.6)}
-  .lsx-dh{box-shadow:0 1px 0 var(--lsx-line);z-index:3}
-  .lsx-dh h2{font-size:1.08rem}
-  .lsx-db{padding:14px 18px 22px}
-  .lsx-lrow{padding:7px 2px;gap:12px;border-bottom:1px solid var(--lsx-line)}
-  .lsx-lrow:hover{background:rgba(29,78,216,.04)}
-  .lsx-lrow .code{width:34px;font-size:.82rem;color:var(--lsx-soft)}
-  .lsx-lrow .nm{font-size:.84rem;color:var(--lsx-soft)}
-  .lsx-lrow input{width:70px;padding:.32rem .5rem;text-align:right}
-  .lsx-cap{height:12px}
-  .lsx-tag{min-width:26px;text-align:center}
+  .lsx-drawer{width:620px;max-width:94vw;height:100%;display:flex;flex-direction:column;background:var(--dvv-surface);border-left:1px solid var(--dvv-border-strong);box-shadow:-14px 0 40px #0000002e;color:var(--dvv-text)}
+  .lsx-dh{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--dvv-border)}
+  .lsx-dh strong{display:block;font-size:17.5px;font-weight:700}
+  .lsx-dsub{display:block;margin-top:2px;color:var(--dvv-muted);font-size:14px;font-weight:600}
+  .lsx-x{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--dvv-muted);font-size:16px;cursor:pointer}
+  .lsx-x:hover{background:var(--dvv-surface-hover);color:var(--dvv-text)}
+  .lsx-dk{display:flex;border-bottom:1px solid var(--dvv-border)}
+  .lsx-dk>div{flex:1;padding:10px 12px;border-right:1px solid var(--dvv-border);text-align:center}
+  .lsx-dk>div:last-child{border-right:0}
+  .lsx-dk span{display:block;color:var(--dvv-muted);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+  .lsx-dk strong{display:block;margin-top:2px;font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+  .lsx-db{flex:1;overflow-y:auto;padding:4px 16px 14px}
+  .lsx-sec{display:flex;align-items:center;justify-content:space-between;margin:16px 0 8px;padding-bottom:5px;border-bottom:1px solid var(--dvv-border);color:var(--dvv-text);font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+  .lsx-sec span{color:var(--dvv-muted);font-size:13px;font-weight:600;letter-spacing:0;text-transform:none}
+  .lsx-cap{display:flex;height:12px;overflow:hidden;background:var(--dvv-surface-soft);border:1px solid var(--dvv-border);border-radius:6px}
+  .lsx-cap i{display:block;height:100%}
+  .lsx-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;color:var(--dvv-text-2);font-size:13px}
+  .lsx-legend b{color:var(--dvv-text);font-weight:600}
+  .lsx-dot{display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:2px}
+  .lsx-note{margin-top:10px;padding:8px 10px;border-radius:6px;background:#fff4e6;color:#8a5a12;font-size:13.5px}
+  html.jms-dark-theme .lsx-note{background:#392d17;color:#e7c27d}
+  .lsx-form{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .lsx-form .lsx-fld>label{font-size:13.5px}
+  .lsx-text{height:38px;box-sizing:border-box;padding:0 12px;border:1px solid var(--dvv-border-strong);border-radius:6px;background:var(--dvv-input-bg);color:var(--dvv-text);font:inherit;font-size:15px;outline:none}
+  .lsx-text:focus{border-color:var(--dvv-blue);box-shadow:0 0 0 3px rgba(2,136,247,.14)}
+  .lsx-lrow{display:grid;grid-template-columns:52px 1fr 116px;align-items:center;gap:10px;min-height:44px;padding:3px 8px;border-bottom:1px solid var(--dvv-border);border-left:3px solid transparent}
+  .lsx-lrow.on{background:var(--dvv-blue-soft);border-left-color:var(--dvv-blue)}
+  .lsx-code{display:inline-flex;justify-content:center;padding:3px 0;border:1px solid var(--dvv-border);border-radius:4px;background:var(--dvv-surface-soft);color:var(--dvv-text);font-size:13px;font-weight:700}
+  .lsx-lrow.on .lsx-code{background:var(--dvv-surface);border-color:#b9dcfb;color:var(--dvv-blue-dark)}
+  .lsx-nm{overflow:hidden;color:var(--dvv-text-2);font-size:14.5px;white-space:nowrap;text-overflow:ellipsis}
+  .lsx-lrow.on .lsx-nm{color:var(--dvv-text);font-weight:500}
+  .lsx-min{display:flex;align-items:center;height:36px;box-sizing:border-box;padding:0 9px;border:1px solid var(--dvv-border-strong);border-radius:6px;background:var(--dvv-input-bg)}
+  html body .lsx-drawer .lsx-min input:not([type="checkbox"]):not([type="radio"]),
+  html.jms-dark-theme body .lsx-drawer .lsx-min input:not([type="checkbox"]):not([type="radio"]){width:100%;min-width:0;padding:0;border:0 !important;outline:none !important;background:transparent !important;box-shadow:none !important;color:var(--dvv-text);font:inherit;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+  .lsx-min input::-webkit-outer-spin-button,.lsx-min input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .lsx-min em{margin-left:6px;color:var(--dvv-muted);font-size:12px;font-style:normal;font-weight:600}
+  .lsx-min:focus-within{border-color:var(--dvv-blue);box-shadow:0 0 0 3px rgba(2,136,247,.14)}
+  .lsx-lrow.on .lsx-min{border-color:var(--dvv-blue)}
+  .lsx-df{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 16px;border-top:1px solid var(--dvv-border-strong);background:var(--dvv-surface)}
+  .lsx-prog{flex:1;min-width:220px}
+  .lsx-prog .t{display:flex;justify-content:space-between;gap:10px;margin-bottom:6px;color:var(--dvv-text-2);font-size:14px}
+  .lsx-prog .t b{color:var(--dvv-text)}
+  .lsx-prog.bad .t,.lsx-prog.bad .t b{color:var(--dvv-red)}
+  .lsx-track{height:6px;overflow:hidden;border:1px solid var(--dvv-border);border-radius:3px;background:var(--dvv-surface-soft)}
+  .lsx-track i{display:block;height:100%;background:var(--dvv-blue)}
+  .lsx-prog.bad .lsx-track i{background:var(--dvv-red)}
+  .lsx-msg{display:none;flex:1 1 100%;padding:8px 10px;border-radius:6px;font-size:14px}
+  .lsx-msg.err{display:block;background:var(--dvv-red-soft);color:var(--dvv-red)}
+  .lsx-msg.ok{display:block;background:#e6f6ea;color:#1e7b34}
+  html.jms-dark-theme .lsx-msg.ok{background:#173126;color:#7fd39a}
+  /* OEE_LOSS_SETTLEMENT_UI_V3: same table engine as frontend/shared/NMTGStandardTable.vue */
+  @font-face{font-family:primeicons;font-display:block;src:url("{{ url_for('static', filename='vue/oee-summary/assets/primeicons-C6QP2o4f.woff2') }}") format("woff2"),url("{{ url_for('static', filename='vue/oee-summary/assets/primeicons-WjwUDZjB.woff') }}") format("woff"),url("{{ url_for('static', filename='vue/oee-summary/assets/primeicons-MpK4pl85.ttf') }}") format("truetype");font-weight:400;font-style:normal}
+  .lsx-page .pi,.lsx-pophost .pi{font-family:primeicons;speak:none;font-style:normal;font-weight:400;font-variant:normal;text-transform:none;line-height:1;display:inline-block;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+  .pi-filter:before{content:"\e94c"}
+  .pi-sort-alt:before{content:"\e99e"}
+  .pi-sort-amount-down:before{content:"\e9a0"}
+  .pi-sort-amount-up-alt:before{content:"\e9a2"}
+  .pi-table:before{content:"\e969"}
+  .pi-times:before{content:"\e90b"}
+  .pi-search:before{content:"\e908"}
+  .pi-angle-left:before{content:"\e931"}
+  .pi-angle-right:before{content:"\e932"}
+
+  .lsx-table .erp-grid{width:max-content;min-width:100%}
+  .lsx-table .erp-grid th{position:sticky;top:0}
+  .lsx-table .erp-grid thead th[draggable="true"]{cursor:grab;user-select:none}
+  .lsx-table .nmtg-drop-left{box-shadow:inset 3px 0 #2563eb}
+  .lsx-table .nmtg-drop-right{box-shadow:inset -3px 0 #2563eb}
+  .lsx-table .nmtg-column-resize{position:absolute;top:0;right:0;bottom:0;width:7px;cursor:col-resize;touch-action:none;z-index:2}
+  .lsx-table .nmtg-column-resize:hover,body.lsx-resizing .nmtg-column-resize.on{background:#93c5fd}
+  body.lsx-resizing,body.lsx-resizing *{cursor:col-resize !important;user-select:none !important}
+  .lsx-table .erp-grid th.nmtg-pinned-right{position:sticky;top:0;right:0;z-index:6;background:var(--dvv-surface-soft)}
+  .lsx-table .erp-grid td.nmtg-pinned-right{position:sticky;right:0;z-index:3;background:var(--dvv-surface);box-shadow:-2px 0 4px rgba(0,0,0,.04)}
+  .lsx-table .erp-grid tr:hover td.nmtg-pinned-right{background:var(--dvv-surface-hover)}
+
+  .lsx-table .nmtg-oee-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px;padding:8px;background:var(--dvv-surface);border:1px solid var(--dvv-border);border-radius:8px}
+  .lsx-table .nmtg-oee-search{position:relative;min-width:0;max-width:620px;flex:1;display:flex;align-items:center}
+  .lsx-table .nmtg-oee-search>.pi-search{position:absolute;left:10px;color:var(--dvv-muted);font-size:16px;pointer-events:none}
+  .lsx-table .nmtg-oee-search input{box-sizing:border-box;width:100%;height:40px;padding:0 32px;border:1px solid var(--dvv-border-strong);border-radius:6px;background:var(--dvv-input-bg);color:var(--dvv-text);font-family:inherit;font-size:15.5px;outline:none}
+  .lsx-table .nmtg-oee-search input:focus{border-color:var(--dvv-blue)}
+  .lsx-table .nmtg-oee-search input::placeholder{color:var(--dvv-muted)}
+  .lsx-table .nmtg-oee-clear{position:absolute;right:7px;width:25px;height:25px;border:0;background:transparent;color:var(--dvv-muted);cursor:pointer}
+  .lsx-table .nmtg-oee-toolbar-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin-left:auto}
+  .lsx-tbtn{height:34px;display:inline-flex;align-items:center;gap:7px;padding:0 12px;border:1px solid var(--dvv-border-strong);border-radius:6px;background:var(--dvv-surface);color:var(--dvv-text-2);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer}
+  .lsx-tbtn:hover{background:var(--dvv-surface-hover);color:var(--dvv-text)}
+  .lsx-tbtn .pi{font-size:14px}
+  .lsx-tbtn[hidden]{display:none}
+
+  .lsx-table .nmtg-scroll-frame{position:relative;min-width:0}
+  .lsx-table .nmtg-scroll-arrow{position:absolute;top:50%;transform:translateY(-50%);width:34px;height:52px;z-index:8;display:grid;place-items:center;background:var(--dvv-surface);color:var(--dvv-text-2);border:1px solid var(--dvv-border);border-radius:10px;box-shadow:0 3px 12px rgba(0,0,0,.10);cursor:pointer}
+  .lsx-table .nmtg-scroll-arrow[hidden]{display:none}
+  .lsx-table .nmtg-scroll-arrow i{font-size:18px}
+  .lsx-table .nmtg-scroll-left{left:6px}
+  .lsx-table .nmtg-scroll-right{right:6px}
+  .lsx-table .erp-grid-info>span{color:var(--dvv-muted);font-size:13.5px}
+  .lsx-table .nmtg-pagination{border-top:1px solid var(--dvv-border)}
+  .lsx-table .nmtg-page-actions .lsx-pbtn{width:32px;height:32px;min-width:32px;display:grid;place-items:center;padding:0;border:1px solid var(--dvv-border-strong);border-radius:6px;background:var(--dvv-surface);color:var(--dvv-text-2);cursor:pointer}
+  .lsx-table .nmtg-page-actions .lsx-pbtn:hover:not(:disabled){background:var(--dvv-surface-hover)}
+  .lsx-table .nmtg-page-actions .lsx-pbtn:disabled{opacity:.5;cursor:not-allowed}
+
+  .lsx-pophost .nmtg-filter-backdrop{position:fixed;inset:0;z-index:10020}
+  .lsx-pophost .nmtg-filter-popup{position:fixed;box-sizing:border-box;width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 24px);overflow:auto;background:var(--dvv-surface);border:1px solid var(--dvv-border-strong);border-radius:8px;box-shadow:0 12px 34px rgba(0,0,0,.16);color:var(--dvv-text);font-family:"IBM Plex Sans",sans-serif;text-align:left}
+  .lsx-pophost .nmtg-column-popup{width:min(320px,calc(100vw - 16px))}
+  .lsx-pophost .nmtg-filter-head,.lsx-pophost .nmtg-filter-footer,.lsx-pophost .nmtg-filter-buttons{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px}
+  .lsx-pophost .nmtg-filter-head{border-bottom:1px solid var(--dvv-border)}
+  .lsx-pophost .nmtg-filter-head strong{font-size:16px}
+  .lsx-pophost .nmtg-filter-head small{display:block;font-size:13.5px;color:var(--dvv-muted)}
+  .lsx-pophost .nmtg-filter-buttons button,.lsx-pophost .nmtg-filter-head button{border:1px solid var(--dvv-border);border-radius:4px;background:var(--dvv-surface);color:var(--dvv-text-2);font-family:inherit;font-size:14.5px;padding:6px 10px;cursor:pointer}
+  .lsx-pophost .nmtg-value-search{box-sizing:border-box;width:calc(100% - 20px);height:38px;margin:6px 10px;padding:6px 10px;border:1px solid var(--dvv-border-strong);border-radius:5px;background:var(--dvv-input-bg);color:var(--dvv-text);font:inherit;font-size:15.5px;outline:none}
+  .lsx-pophost .nmtg-value-search:focus{border-color:var(--dvv-blue)}
+  .lsx-pophost .nmtg-filter-values{max-height:240px;overflow:auto;border-block:1px solid var(--dvv-border);padding:4px 6px}
+  .lsx-pophost .nmtg-filter-values label{display:flex;align-items:center;gap:7px;min-height:34px;padding:3px 6px;font-size:15.5px;cursor:pointer}
+  .lsx-pophost .nmtg-filter-values label:hover{background:var(--dvv-surface-hover)}
+  .lsx-pophost .nmtg-filter-values span{overflow-wrap:anywhere}
+  .lsx-pophost .nmtg-filter-values .lsx-none{padding:10px 6px;color:var(--dvv-muted);font-size:14px}
+  .lsx-pophost .nmtg-filter-footer .lsx-btn{height:32px;padding:0 14px;font-size:14px}
+  .lsx-pophost .nmtg-column-reset{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--dvv-border);background:transparent;font:inherit;font-size:12px;font-weight:700;color:#2563eb;padding:9px 12px;cursor:pointer}
+  @media (max-width:700px){
+    .lsx-page{padding:16px 12px 32px}
+    .lsx-form{grid-template-columns:1fr}
+    .lsx-lrow{grid-template-columns:46px 1fr 96px}
+    .lsx-info-right{margin-left:0;flex-basis:100%}
+  }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="lsx-page">
+<div class="lsx-page erp-grid-scope">
+  <div class="lsx-crumb">OEE<i class="fa fa-angle-right" aria-hidden="true"></i>Loss Settlement</div>
   <h1>Loss Settlement</h1>
-  <p class="lsx-sub">Assign a shift's unaccounted minutes to loss categories. OEE is not changed.</p>
-  <div class="lsx-bar">
-    <div class="lsx-fld"><label>Date</label><input type="date" id="f-date"></div>
-    <div class="lsx-fld"><label>Shift</label><select id="f-shift"><option>Shift 1</option><option>Shift 2</option></select></div>
-    <button class="lsx-btn primary" id="f-load">Load</button>
-    <span class="lsx-muted" id="f-info" style="margin-left:auto"></span>
+  <p class="lsx-sub">Assign a shift's unaccounted minutes to loss codes. Settled minutes count against availability on the OEE Dashboard.</p>
+
+  <div class="lsx-toolbar">
+    <div class="lsx-fld"><label for="f-date">Date</label><input type="date" id="f-date"></div>
+    <div class="lsx-fld"><label for="f-shift">Shift</label><select id="f-shift" data-nsel="filled"><option>Shift 1</option><option>Shift 2</option></select></div>
+    <button type="button" class="lsx-btn primary" id="f-load"><i class="fa fa-refresh" aria-hidden="true"></i>Load</button>
+    <span class="lsx-info-right" id="f-info"></span>
   </div>
-  <div class="lsx-scroll" id="list"></div>
+
+  <div class="lsx-kpis" id="kpis"></div>
+
+  <section class="nmtg-standard-table lsx-table">
+    <div class="nmtg-oee-toolbar">
+      <div class="nmtg-oee-search">
+        <i class="pi pi-search" aria-hidden="true"></i>
+        <input type="text" id="t-search" placeholder="Search records..." autocomplete="off">
+        <button type="button" class="nmtg-oee-clear" id="t-search-x" aria-label="Clear search" hidden><i class="pi pi-times" aria-hidden="true"></i></button>
+      </div>
+      <div class="nmtg-oee-toolbar-actions">
+        <button type="button" class="lsx-tbtn" id="t-clearf" hidden>Clear filters</button>
+        <button type="button" class="lsx-tbtn" id="t-cols"><i class="pi pi-table" aria-hidden="true"></i><span>Columns</span></button>
+      </div>
+    </div>
+    <section class="erp-grid-card">
+      <div class="erp-grid-info"><div><strong>Machines</strong><span id="t-info">Select a date and shift, then Load.</span></div><span id="t-colcount"></span></div>
+      <div class="nmtg-scroll-frame">
+        <div class="erp-grid-scroll" id="t-scroll">
+          <table class="erp-grid">
+            <thead id="t-head"></thead>
+            <tbody id="list"></tbody>
+          </table>
+        </div>
+        <button type="button" class="nmtg-scroll-arrow nmtg-scroll-left" id="t-sl" aria-label="Scroll table left" hidden><i class="pi pi-angle-left" aria-hidden="true"></i></button>
+        <button type="button" class="nmtg-scroll-arrow nmtg-scroll-right" id="t-sr" aria-label="Scroll table right" hidden><i class="pi pi-angle-right" aria-hidden="true"></i></button>
+      </div>
+      <footer class="nmtg-pagination" id="t-pager"></footer>
+    </section>
+  </section>
 </div>
 
-<div class="lsx-ov" id="ov"><div class="lsx-drawer">
-  <div class="lsx-dh"><div><h2 id="d-title">Settle</h2><div class="lsx-muted" id="d-sub"></div></div><button class="lsx-x" id="d-close">&times;</button></div>
-  <div class="lsx-db">
-    <div class="lsx-cap" id="d-cap"></div>
-    <div class="lsx-caplbl" id="d-caplbl"></div>
-    <div class="lsx-fld" style="margin-bottom:12px"><label>Attribute to operator (optional)</label><select id="d-op"></select></div>
-    <div class="lsx-fld" style="margin-bottom:12px"><label>Note (optional)</label><input type="text" id="d-note" placeholder="reason / remark"></div>
-    <div class="lsx-remain" id="d-remain"></div>
-    <div class="lsx-msg" id="d-msg"></div>
-    <div id="d-codes"></div>
-    <div style="display:flex;gap:10px;margin-top:18px">
-      <button class="lsx-btn teal" id="d-save">Save settlement</button>
-      <button class="lsx-btn ghost" id="d-clear">Clear all</button>
-    </div>
+<div class="lsx-ov erp-grid-scope" id="ov"><aside class="lsx-drawer" role="dialog" aria-modal="true" aria-labelledby="d-title">
+  <div class="lsx-dh">
+    <div><strong id="d-title">Settle loss</strong><span class="lsx-dsub" id="d-sub"></span></div>
+    <button type="button" class="lsx-x" id="d-close" aria-label="Close"><i class="fa fa-times" aria-hidden="true"></i></button>
   </div>
-</div></div>
+  <div class="lsx-dk" id="d-kpis"></div>
+  <div class="lsx-db">
+    <div class="lsx-sec">Shift time <span id="d-capttl"></span></div>
+    <div class="lsx-cap" id="d-cap"></div>
+    <div class="lsx-legend" id="d-caplbl"></div>
+    <div id="d-replace"></div>
+    <div class="lsx-sec">Attribution <span>optional</span></div>
+    <div class="lsx-form">
+      <div class="lsx-fld"><label for="d-op">Operator</label><select id="d-op" data-nsel="plain"></select></div>
+      <div class="lsx-fld"><label for="d-note">Note</label><input type="text" id="d-note" class="lsx-text" placeholder="Reason / remark"></div>
+    </div>
+    <div id="d-codes"></div>
+  </div>
+  <div class="lsx-df">
+    <div class="lsx-msg" id="d-msg"></div>
+    <div class="lsx-prog" id="d-remain"></div>
+    <button type="button" class="lsx-btn" id="d-clear">Clear</button>
+    <button type="button" class="lsx-btn primary" id="d-save"><i class="fa fa-check" aria-hidden="true"></i>Save settlement</button>
+  </div>
+</aside></div>
 {% endblock %}
 
 {% block extra_scripts %}
@@ -110,68 +287,336 @@ function esc(s){s=String(s==null?"":s);return s.replace(/&/g,"&amp;").replace(/<
 (function(){var d=new Date();$("f-date").value=d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());})();
 
 (function(){var o=$("ov");if(o&&o.parentNode!==document.body){document.body.appendChild(o);}})();
-$("f-load").onclick=load;
+/* OEE_LOSS_SETTLEMENT_UI_V3: table follows frontend/shared/NMTGStandardTable.vue (sort, filters, search, column reorder / resize / show-hide, saved layout) */
+var PAGE_SIZES=[25,50,100,250,500];
+var T={key:null,sort:{key:"unaccounted",direction:"desc"},filters:{},search:"",page:1,per:25};
+function natKey(s){return String(s==null?"":s).toLowerCase().replace(/\d+/g,function(d){return d.padStart(8,"0");});}
+var COLS=[
+  {key:"machine",label:"Machine",width:260,sortable:true,filterable:true,val:function(m){return ((m.machine_no||"")+" "+(m.machine_name||"")).trim();},sortv:function(m){return natKey(m.machine_no);}},
+  {key:"entries",label:"Entries",width:110,sortable:true,filterable:true,val:function(m){return String(m.entries);},sortv:function(m){return +m.entries||0;}},
+  {key:"utilized",label:"Utilized",width:140,sortable:true,filterable:true,val:function(m){return hm(m.utilized);},sortv:function(m){return +m.utilized||0;}},
+  {key:"recorded_loss",label:"Recorded loss",width:160,sortable:true,filterable:true,val:function(m){return hm(m.recorded_loss);},sortv:function(m){return +m.recorded_loss||0;}},
+  {key:"settled",label:"Settled",width:130,sortable:true,filterable:true,val:function(m){return hm(m.settled);},sortv:function(m){return +m.settled||0;}},
+  {key:"unaccounted",label:"Unaccounted",width:160,sortable:true,filterable:true,val:function(m){return hm(m.unaccounted);},sortv:function(m){return +m.unaccounted||0;}},
+  {key:"action",label:"Action",width:120,pinRight:true,hideable:false,resizable:false}
+];
+function colByKey(k){for(var i=0;i<COLS.length;i++){if(COLS[i].key===k)return COLS[i];}return null;}
+var LAY_KEY="NMTG_STANDARD_TABLE_V1:oee_loss_settlement",LAY={order:[],widths:{},visibility:{}};
+(function(){try{var j=JSON.parse(window.localStorage.getItem(LAY_KEY)||"null");if(!j||typeof j!=="object")return;
+  if(Array.isArray(j.order))LAY.order=j.order.filter(function(k){return typeof k==="string";});
+  Object.keys(j.widths||{}).forEach(function(k){var w=j.widths[k];if(isFinite(w)&&w>=48&&w<=1600)LAY.widths[k]=w;});
+  Object.keys(j.visibility||{}).forEach(function(k){if(typeof j.visibility[k]==="boolean")LAY.visibility[k]=j.visibility[k];});
+}catch(e){}})();
+function saveLay(){try{window.localStorage.setItem(LAY_KEY,JSON.stringify(LAY));}catch(e){}}
+function orderedCols(){
+  var order=LAY.order.concat(COLS.map(function(c){return c.key;}));
+  return COLS.slice().sort(function(a,b){return ((a.pinRight?1:0)-(b.pinRight?1:0))||(order.indexOf(a.key)-order.indexOf(b.key));})
+    .map(function(c){return {col:c,key:c.key,width:LAY.widths[c.key]||c.width,visible:c.hideable===false?true:(LAY.visibility[c.key]!==undefined?LAY.visibility[c.key]:true)};});
+}
+function visibleCols(){return orderedCols().filter(function(o){return o.visible;});}
+function sumOf(list,k){return list.reduce(function(s,m){return s+(+m[k]||0);},0);}
+function fmtDate(d){var p=String(d||"").split("-");if(p.length!==3)return d||"";var mo=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][(+p[1])-1]||p[1];return (+p[2])+" "+mo+" "+p[0];}
+
+/* ---- styled dropdown on top of a real <select> ---- */
+function nselCloseAll(except){document.querySelectorAll(".lsx-npanel.open").forEach(function(p){if(p!==except){p.classList.remove("open");if(p.previousElementSibling)p.previousElementSibling.classList.remove("open");}});}
+function nselBuild(sel){
+  if(!sel)return null;
+  if(sel._nsel){sel._nsel.sync();return sel._nsel;}
+  var v=sel.getAttribute("data-nsel")||"plain";
+  sel.classList.add("lsx-hidden-select");sel.tabIndex=-1;
+  var trig=document.createElement("div");
+  trig.className="lsx-nsel"+(v==="filled"?" filled":"")+(v==="sm"?" sm":"");
+  trig.tabIndex=0;trig.setAttribute("role","combobox");trig.setAttribute("aria-haspopup","listbox");trig.setAttribute("aria-expanded","false");
+  trig.innerHTML='<span></span><i class="fa fa-chevron-down" aria-hidden="true"></i>';
+  var panel=document.createElement("div");
+  panel.className="lsx-npanel"+(sel.getAttribute("data-nsel-up")?" up":"");panel.setAttribute("role","listbox");
+  sel.insertAdjacentElement("afterend",trig);trig.insertAdjacentElement("afterend",panel);
+  var api={
+    sync:function(){
+      var o=sel.options[sel.selectedIndex];
+      trig.querySelector("span").textContent=o?o.text:"";
+      var h="";
+      for(var i=0;i<sel.options.length;i++){var op=sel.options[i],on=(i===sel.selectedIndex);
+        h+='<div class="lsx-nopt'+(on?' sel':'')+'" role="option" aria-selected="'+on+'" data-idx="'+i+'"><span>'+esc(op.text)+'</span>'+(on?'<i class="fa fa-check" aria-hidden="true"></i>':'')+'</div>';}
+      panel.innerHTML=h;
+    },
+    open:function(){nselCloseAll(panel);api.sync();panel.classList.add("open");trig.classList.add("open");trig.setAttribute("aria-expanded","true");},
+    close:function(){panel.classList.remove("open");trig.classList.remove("open");trig.setAttribute("aria-expanded","false");},
+    pick:function(i){if(i<0||i>=sel.options.length)return;sel.selectedIndex=i;api.sync();api.close();sel.dispatchEvent(new Event("change",{bubbles:true}));trig.focus();}
+  };
+  trig.addEventListener("click",function(e){e.stopPropagation();panel.classList.contains("open")?api.close():api.open();});
+  trig.addEventListener("keydown",function(e){
+    var open=panel.classList.contains("open");
+    if(e.key==="Enter"||e.key===" "){e.preventDefault();if(!open){api.open();return;}var hl=panel.querySelector(".lsx-nopt.hl");if(hl)api.pick(+hl.getAttribute("data-idx"));else api.close();}
+    else if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();if(!open){api.open();}
+      var items=[].slice.call(panel.querySelectorAll(".lsx-nopt"));if(!items.length)return;
+      var cur=panel.querySelector(".lsx-nopt.hl")||panel.querySelector(".lsx-nopt.sel");var ix=items.indexOf(cur);
+      ix=e.key==="ArrowDown"?Math.min(items.length-1,ix+1):Math.max(0,ix-1);
+      items.forEach(function(it){it.classList.remove("hl");});items[ix].classList.add("hl");items[ix].scrollIntoView({block:"nearest"});}
+    else if(e.key==="Tab"){api.close();}
+  });
+  panel.addEventListener("click",function(e){e.stopPropagation();var it=e.target.closest(".lsx-nopt");if(it)api.pick(+it.getAttribute("data-idx"));});
+  sel.addEventListener("change",function(){api.sync();});
+  sel._nsel=api;api.sync();return api;
+}
+document.addEventListener("click",function(){nselCloseAll(null);});
+
+/* ---- table ---- */
+function rowsWhere(skipKey){
+  var q=T.search.trim().toLowerCase();
+  return ((ctx&&ctx.machines)||[]).filter(function(m){
+    if(q){var hit=COLS.some(function(c){return c.val&&String(c.val(m)).toLowerCase().indexOf(q)>=0;});if(!hit)return false;}
+    return Object.keys(T.filters).every(function(k){return k===skipKey||T.filters[k].indexOf(colByKey(k).val(m))>=0;});
+  });
+}
+function rowsView(){
+  var list=rowsWhere(null),c=colByKey(T.sort&&T.sort.key),dir=(T.sort&&T.sort.direction==="desc")?-1:1;
+  if(c&&c.sortv){list=list.slice().sort(function(a,b){var x=c.sortv(a),y=c.sortv(b);return (x<y?-1:(x>y?1:0))*dir;});}
+  return list;
+}
+function sortIcon(k){if(!T.sort||T.sort.key!==k)return "pi pi-sort-alt";return T.sort.direction==="desc"?"pi pi-sort-amount-down":"pi pi-sort-amount-up-alt";}
+function setBody(msg){$("list").innerHTML='<tr class="lsx-norow"><td class="nmtg-empty" colspan="'+Math.max(1,visibleCols().length)+'">'+msg+'</td></tr>';}
+function renderKpis(list){
+  function k(l,v,c){return '<div class="lsx-kpi"><span>'+l+'</span><strong'+(c?' class="'+c+'"':'')+'>'+v+'</strong></div>';}
+  var un=sumOf(list,"unaccounted");
+  $("kpis").innerHTML=k("Machines",list.length)+k("Utilized",hm(sumOf(list,"utilized")))+k("Recorded loss",hm(sumOf(list,"recorded_loss")))+k("Settled",hm(sumOf(list,"settled")))+k("Unaccounted",hm(un),un>0?"lsx-warn":"");
+}
+function renderHead(){
+  var h="<tr>";
+  visibleCols().forEach(function(o){var c=o.col;
+    h+='<th data-key="'+c.key+'" draggable="'+(c.pinRight?"false":"true")+'"'+(c.pinRight?' class="nmtg-pinned-right"':'')+' style="width:'+o.width+'px;min-width:'+o.width+'px"><div class="erp-grid-th">'
+      +(c.sortable?'<button type="button" class="erp-grid-sort" data-sort="'+c.key+'"><span>'+c.label+'</span><i class="'+sortIcon(c.key)+'"></i></button>':'<span style="flex:1">'+c.label+'</span>')
+      +(c.filterable?'<button type="button" class="erp-grid-filter'+(T.filters[c.key]?' active':'')+'" data-filter="'+c.key+'" title="Filter column"><i class="pi pi-filter"></i></button>':'')
+      +'</div>'+(c.resizable!==false?'<span class="nmtg-column-resize" data-resize="'+c.key+'"></span>':'')+'</th>';
+  });
+  $("t-head").innerHTML=h+"</tr>";
+}
+function cellHtml(k,m,i){
+  if(k==="machine")return '<span class="erp-grid-ellipsis"><b>'+esc(m.machine_no)+'</b> <span class="lsx-mname">'+esc(m.machine_name||"")+'</span></span>';
+  if(k==="entries")return String(m.entries);
+  if(k==="unaccounted")return '<span class="erp-badge" data-status="'+(m.unaccounted>0?"warn":"ok")+'">'+hm(m.unaccounted)+'</span>';
+  if(k==="action")return '<button type="button" class="lsx-btn sm" data-i="'+i+'">Settle</button>';
+  return hm(m[k]);
+}
+function renderPager(n,pages){
+  var first=n?(T.page-1)*T.per+1:0,last=n?Math.min(n,T.page*T.per):0;
+  var opts=PAGE_SIZES.map(function(v){return '<option value="'+v+'"'+(v===T.per?' selected':'')+'>'+v+'</option>';}).join("");
+  $("t-pager").innerHTML='<div>Showing <strong>'+first+'</strong> - <strong>'+last+'</strong> of <strong>'+n+'</strong></div>'
+    +'<div class="nmtg-page-actions"><span>Rows</span><span class="lsx-per"><select id="t-per" data-nsel="sm" data-nsel-up="1" aria-label="Rows per page">'+opts+'</select></span>'
+    +'<button type="button" class="lsx-pbtn" id="t-prev" aria-label="Previous page"'+(T.page<=1?' disabled':'')+'><i class="pi pi-angle-left"></i></button>'
+    +'<span class="nmtg-page-label">Page <strong>'+T.page+'</strong> of <strong>'+pages+'</strong></span>'
+    +'<button type="button" class="lsx-pbtn" id="t-next" aria-label="Next page"'+(T.page>=pages?' disabled':'')+'><i class="pi pi-angle-right"></i></button></div>';
+  nselBuild($("t-per"));
+  $("t-per").onchange=function(){T.per=+this.value||25;T.page=1;renderList();};
+  $("t-prev").onclick=function(){if(T.page>1){T.page--;renderList();}};
+  $("t-next").onclick=function(){if(T.page<pages){T.page++;renderList();}};
+}
+function renderList(){
+  renderHead();
+  var vc=visibleCols();
+  $("t-colcount").textContent=vc.length+" columns visible";
+  $("t-clearf").hidden=!Object.keys(T.filters).length;
+  $("t-search-x").hidden=!T.search;
+  if(!ctx){renderKpis([]);$("t-info").textContent="Select a date and shift, then Load.";setBody("Select a date and shift, then Load.");renderPager(0,1);syncScroll();return;}
+  var all=ctx.machines||[],view=rowsView(),n=view.length;
+  var pages=Math.max(1,Math.ceil(n/T.per));if(T.page>pages)T.page=pages;
+  var slice=view.slice((T.page-1)*T.per,T.page*T.per);
+  renderKpis(view);
+  $("t-info").textContent=n+(n===1?" record":" records")+" · shift capacity "+ctx.capacity+" min";
+  if(!all.length){setBody("No OEE entries for this date and shift.");}
+  else if(!n){setBody("No records found");}
+  else{
+    var h="";
+    slice.forEach(function(m){var i=all.indexOf(m);
+      h+='<tr data-i="'+i+'">'+vc.map(function(o){return '<td data-key="'+o.key+'"'+(o.col.pinRight?' class="nmtg-pinned-right"':'')+' style="text-align:center">'+cellHtml(o.key,m,i)+'</td>';}).join("")+'</tr>';});
+    $("list").innerHTML=h;
+    $("list").querySelectorAll("tr[data-i]").forEach(function(tr){tr.onclick=function(){openSettle(ctx.machines[+this.getAttribute("data-i")]);};});
+  }
+  renderPager(n,pages);
+  syncScroll();
+}
 function load(){
-  var date=$("f-date").value, shift=$("f-shift").value;
-  $("list").innerHTML='<div class="lsx-empty">Loading...</div>';
+  var date=$("f-date").value,shift=$("f-shift").value,key=date+"|"+shift;
+  if(T.key!==key){T.key=key;T.filters={};T.page=1;}
+  setBody('Loading...');
   fetch(API+"/context?entry_date="+date+"&shift="+encodeURIComponent(shift))
     .then(function(r){return r.json();})
     .then(function(j){
-      if(!j.success){$("list").innerHTML='<div class="lsx-empty">'+esc(j.error||"Error")+'</div>';return;}
-      ctx=j; lossTypes=j.loss_types||[];
-      $("f-info").textContent=j.machines.length+" machines - shift capacity "+j.capacity+" min";
+      if(!j.success){ctx=null;renderList();setBody(esc(j.error||"Error"));return;}
+      ctx=j;lossTypes=j.loss_types||[];
+      var d=new Date();$("f-info").textContent="Updated "+pad(d.getHours())+":"+pad(d.getMinutes());
       renderList();
-    }).catch(function(){$("list").innerHTML='<div class="lsx-empty">Request failed.</div>';});
-}
-function renderList(){
-  if(!ctx.machines.length){$("list").innerHTML='<div class="lsx-empty">No OEE entries for this date and shift.</div>';return;}
-  var h='<table><thead><tr><th>Machine</th><th class="num">Entries</th><th class="num">Utilized</th><th class="num">Recorded Loss</th><th class="num">Settled</th><th class="num">Unaccounted</th><th></th></tr></thead><tbody>';
-  ctx.machines.forEach(function(m,i){
-    var pill=m.unaccounted<=0?'<span class="lsx-pill z">'+hm(m.unaccounted)+'</span>':'<span class="lsx-pill w">'+hm(m.unaccounted)+'</span>';
-    h+='<tr><td><b>'+esc(m.machine_no)+'</b> <span class="lsx-muted">'+esc(m.machine_name||"")+'</span></td>'
-      +'<td class="num">'+m.entries+'</td><td class="num">'+hm(m.utilized)+'</td><td class="num">'+hm(m.recorded_loss)+'</td>'
-      +'<td class="num">'+hm(m.settled)+'</td><td class="num">'+pill+'</td>'
-      +'<td class="num"><button class="lsx-btn ghost" data-i="'+i+'">Settle</button></td></tr>';
-  });
-  h+='</tbody></table>';
-  $("list").innerHTML=h;
-  $("list").querySelectorAll("button[data-i]").forEach(function(b){b.onclick=function(){openSettle(ctx.machines[+this.getAttribute("data-i")]);};});
+    }).catch(function(){setBody("Request failed.");});
 }
 
+/* horizontal scroll arrows */
+function syncScroll(){var el=$("t-scroll");if(!el)return;$("t-sl").hidden=!(el.scrollLeft>2);$("t-sr").hidden=!(el.scrollWidth-el.clientWidth-el.scrollLeft>2);}
+$("t-scroll").addEventListener("scroll",syncScroll,{passive:true});
+window.addEventListener("resize",syncScroll);
+$("t-sl").onclick=function(){var el=$("t-scroll");el.scrollBy({left:-Math.max(240,el.clientWidth*0.6),behavior:"smooth"});};
+$("t-sr").onclick=function(){var el=$("t-scroll");el.scrollBy({left:Math.max(240,el.clientWidth*0.6),behavior:"smooth"});};
+
+/* toolbar */
+$("t-search").oninput=function(){T.search=this.value;T.page=1;closePops();renderList();};
+$("t-search-x").onclick=function(){T.search="";$("t-search").value="";T.page=1;renderList();};
+$("t-clearf").onclick=function(){T.filters={};T.page=1;renderList();};
+
+/* header: sort, filter, resize, drag to reorder */
+var RZ=null,DRAG=null;
+(function(){
+  var th=$("t-head");
+  th.addEventListener("click",function(e){
+    if(e.target.closest(".nmtg-column-resize"))return;
+    var f=e.target.closest("[data-filter]");if(f){e.stopPropagation();openFilter(f,f.getAttribute("data-filter"));return;}
+    var s=e.target.closest("[data-sort]");if(s){var k=s.getAttribute("data-sort");
+      T.sort={key:k,direction:(T.sort&&T.sort.key===k&&T.sort.direction==="asc")?"desc":"asc"};T.page=1;closePops();renderList();}
+  });
+  th.addEventListener("pointerdown",function(e){
+    var h=e.target.closest(".nmtg-column-resize");if(!h||e.button!==0)return;
+    e.preventDefault();e.stopPropagation();
+    var ths=[].slice.call(th.querySelectorAll("th[data-key]")),cws=ths.map(function(x){return Math.round(x.getBoundingClientRect().width);});
+    ths.forEach(function(x,i){x.style.width=cws[i]+"px";x.style.minWidth=cws[i]+"px";LAY.widths[x.getAttribute("data-key")]=cws[i];});
+    var cell=h.closest("th");RZ={key:h.getAttribute("data-resize"),x:e.clientX,w:cell.getBoundingClientRect().width,th:cell,h:h};
+    h.classList.add("on");document.body.classList.add("lsx-resizing");
+    try{h.setPointerCapture(e.pointerId);}catch(err){}
+  });
+  th.addEventListener("pointermove",function(e){
+    if(!RZ)return;var w=Math.max(48,Math.min(1600,Math.round(RZ.w+e.clientX-RZ.x)));
+    RZ.th.style.width=w+"px";RZ.th.style.minWidth=w+"px";LAY.widths[RZ.key]=w;
+  });
+  function stop(){if(!RZ)return;RZ.h.classList.remove("on");document.body.classList.remove("lsx-resizing");RZ=null;saveLay();syncScroll();}
+  th.addEventListener("pointerup",stop);th.addEventListener("pointercancel",stop);th.addEventListener("lostpointercapture",stop);
+  function clearMarks(){th.querySelectorAll(".nmtg-drop-left,.nmtg-drop-right").forEach(function(x){x.classList.remove("nmtg-drop-left","nmtg-drop-right");});}
+  th.addEventListener("dragstart",function(e){
+    var cell=e.target.closest&&e.target.closest("th");
+    if(RZ||!cell||cell.getAttribute("draggable")!=="true"){e.preventDefault();return;}
+    DRAG={from:cell.getAttribute("data-key"),over:null,side:null};
+    e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",DRAG.from);
+  });
+  th.addEventListener("dragover",function(e){
+    if(!DRAG)return;var cell=e.target.closest("th");clearMarks();
+    if(!cell||cell.getAttribute("draggable")!=="true"||cell.getAttribute("data-key")===DRAG.from){DRAG.over=null;return;}
+    e.preventDefault();var r=cell.getBoundingClientRect();
+    DRAG.over=cell.getAttribute("data-key");DRAG.side=e.clientX<r.left+r.width/2?"left":"right";
+    cell.classList.add(DRAG.side==="left"?"nmtg-drop-left":"nmtg-drop-right");
+  });
+  th.addEventListener("drop",function(e){
+    if(!DRAG)return;e.preventDefault();
+    if(DRAG.over){var order=orderedCols().map(function(o){return o.key;}).filter(function(k){return k!==DRAG.from;});
+      var ix=order.indexOf(DRAG.over);order.splice(ix+(DRAG.side==="right"?1:0),0,DRAG.from);LAY.order=order;saveLay();}
+    DRAG=null;renderList();
+  });
+  th.addEventListener("dragend",function(){DRAG=null;clearMarks();});
+})();
+
+/* popups: column filter + columns menu (same markup as the shared Vue table) */
+function popHost(){var w=$("t-popwrap");if(!w){w=document.createElement("div");w.id="t-popwrap";w.className="erp-grid-scope lsx-pophost";document.body.appendChild(w);}return w;}
+function closePops(){var w=$("t-popwrap");if(w)w.innerHTML="";}
+function closeFilter(){closePops();}
+function popsOpen(){var w=$("t-popwrap");return !!(w&&w.innerHTML);}
+function openFilter(btn,key){
+  if(!ctx)return;
+  var c=colByKey(key),r=btn.getBoundingClientRect(),w=popHost(),seen={},opts=[];
+  rowsWhere(key).forEach(function(m){var v=c.val(m);if(!seen[v]){seen[v]=1;opts.push(v);}});
+  opts.sort(function(a,b){var x=natKey(a),y=natKey(b);return x<y?-1:(x>y?1:0);});
+  var draft=(T.filters[key]||[]).slice(),q="";
+  var left=Math.max(8,Math.min(r.left-150,window.innerWidth-348)),top=Math.max(8,Math.min(r.bottom+4,window.innerHeight-450));
+  w.innerHTML='<div class="nmtg-filter-backdrop" id="fp-bd"><div class="nmtg-filter-popup" id="f-pop" role="dialog" aria-label="Filter '+c.label+'" style="top:'+top+'px;left:'+left+'px">'
+    +'<header class="nmtg-filter-head"><div><strong>'+c.label+'</strong><small>Filter values</small></div><button type="button" id="fp-x" aria-label="Close"><i class="pi pi-times"></i></button></header>'
+    +'<input type="text" class="nmtg-value-search" id="fp-q" placeholder="Search values..." autocomplete="off">'
+    +'<div class="nmtg-filter-buttons"><button type="button" id="fp-all">Select All</button><button type="button" id="fp-none">Deselect All</button></div>'
+    +'<div class="nmtg-filter-values" id="fp-vals"></div>'
+    +'<div class="nmtg-filter-footer"><button type="button" class="lsx-btn" id="fp-clear">Clear</button><button type="button" class="lsx-btn primary" id="fp-apply">Apply</button></div></div></div>';
+  function shown(){return opts.filter(function(v){return v.toLowerCase().indexOf(q.toLowerCase())>=0;});}
+  function draw(){var sv=shown();$("fp-vals").innerHTML=sv.length?sv.map(function(v){return '<label><input type="checkbox" value="'+esc(v)+'"'+(draft.indexOf(v)>=0?' checked':'')+'><span>'+(v===""?"(Blanks)":esc(v))+'</span></label>';}).join(""):'<div class="lsx-none">No values</div>';}
+  function apply(clear){if(clear||!draft.length)delete T.filters[key];else T.filters[key]=draft.slice();T.page=1;closePops();renderList();}
+  draw();
+  $("fp-bd").addEventListener("click",function(e){if(e.target===this)closePops();});
+  $("fp-x").onclick=closePops;
+  $("fp-q").oninput=function(){q=this.value;draw();};
+  $("fp-vals").addEventListener("change",function(e){var v=e.target.value;if(e.target.checked){if(draft.indexOf(v)<0)draft.push(v);}else{draft=draft.filter(function(x){return x!==v;});}});
+  $("fp-all").onclick=function(){draft=shown().slice();draw();};
+  $("fp-none").onclick=function(){draft=[];draw();};
+  $("fp-clear").onclick=function(){apply(true);};
+  $("fp-apply").onclick=function(){apply(false);};
+  $("fp-q").focus();
+}
+function openColumns(btn){
+  var r=btn.getBoundingClientRect(),w=popHost();
+  var left=Math.max(8,Math.min(r.right-320,window.innerWidth-328)),top=Math.max(8,Math.min(r.bottom+4,window.innerHeight-380));
+  function draw(){
+    var oc=orderedCols(),nv=oc.filter(function(o){return o.visible;}).length;
+    w.innerHTML='<div class="nmtg-filter-backdrop" id="cp-bd"><div class="nmtg-filter-popup nmtg-column-popup" id="c-pop" role="dialog" aria-label="Columns" style="top:'+top+'px;left:'+left+'px">'
+      +'<header class="nmtg-filter-head"><div><strong>Columns</strong><small>Show or hide</small></div><button type="button" id="cp-x" aria-label="Close columns"><i class="pi pi-times"></i></button></header>'
+      +'<button type="button" class="nmtg-column-reset" id="cp-reset">Reset column order and width</button>'
+      +'<div class="nmtg-filter-values">'+oc.map(function(o){var dis=o.col.hideable===false||(o.visible&&nv===1);
+        return '<label><input type="checkbox" data-col="'+o.key+'"'+(o.visible?' checked':'')+(dis?' disabled':'')+'><span>'+o.col.label+'</span></label>';}).join("")+'</div></div></div>';
+    $("cp-bd").addEventListener("click",function(e){if(e.target===this)closePops();});
+    $("cp-x").onclick=closePops;
+    $("cp-reset").onclick=function(){LAY.order=[];LAY.widths={};saveLay();renderList();draw();};
+    w.querySelectorAll("[data-col]").forEach(function(cb){cb.onchange=function(){LAY.visibility[this.getAttribute("data-col")]=this.checked;saveLay();renderList();draw();};});
+  }
+  draw();
+}
+$("t-cols").onclick=function(e){e.stopPropagation();openColumns(this);};
+
+/* ---- drawer ---- */
 function openSettle(m){
   cur=m;
-  $("d-title").textContent="Settle - "+m.machine_no;
-  $("d-sub").textContent=ctx.entry_date+" - "+ctx.shift+" - "+(m.machine_name||"");
-  var cap=m.capacity, u=m.utilized, r=m.recorded_loss, un=m.unaccounted;
-  $("d-cap").innerHTML='<i class="u" style="width:'+(u/cap*100)+'%"></i><i class="r" style="width:'+(r/cap*100)+'%"></i><i class="un" style="width:'+(un/cap*100)+'%"></i>';
-  $("d-caplbl").innerHTML='<span>Utilized <b>'+hm(u)+'</b></span><span>Recorded <b>'+hm(r)+'</b></span><span>Unaccounted <b>'+hm(un)+'</b></span><span>Capacity <b>'+hm(cap)+'</b></span>';
+  function dk(l,v,c){return '<div><span>'+l+'</span><strong'+(c?' class="'+c+'"':'')+'>'+v+'</strong></div>';}
+  $("d-title").textContent="Settle loss · "+m.machine_no;
+  $("d-sub").textContent=fmtDate(ctx.entry_date)+" · "+ctx.shift+(m.machine_name?" · "+m.machine_name:"");
+  $("d-kpis").innerHTML=dk("Utilized",hm(m.utilized))+dk("Recorded",hm(m.recorded_loss))+dk("Settled",hm(m.settled))+dk("Unaccounted",hm(m.unaccounted),m.unaccounted>0?"lsx-warn":"");
+  $("d-capttl").textContent="Capacity "+hm(m.capacity||ctx.capacity);
+  $("d-replace").innerHTML=m.settled>0?'<div class="lsx-note"><i class="fa fa-info-circle" aria-hidden="true"></i> '+hm(m.settled)+' is already settled on this machine. Saving again replaces that settlement.</div>':"";
   var ops='<option value="">Whole machine (unassigned)</option>';
-  (m.operators||[]).forEach(function(o){ if(o.operator_master_id) ops+='<option value="'+o.operator_master_id+'">'+esc(o.operator_name||("#"+o.operator_master_id))+'</option>';});
-  $("d-op").innerHTML=ops;
-  $("d-note").value=""; $("d-msg").className="lsx-msg"; $("d-msg").textContent="";
+  (m.operators||[]).forEach(function(o){if(o.operator_master_id)ops+='<option value="'+o.operator_master_id+'">'+esc(o.operator_name||("#"+o.operator_master_id))+'</option>';});
+  $("d-op").innerHTML=ops;nselBuild($("d-op")).sync();
+  $("d-note").value="";$("d-msg").className="lsx-msg";$("d-msg").textContent="";
   var ar=lossTypes.filter(function(l){return (l.loss_category||"").toUpperCase()!=="PR";});
   var pr=lossTypes.filter(function(l){return (l.loss_category||"").toUpperCase()==="PR";});
-  var h='';
-  function rows(list){var s='';list.forEach(function(l){s+='<div class="lsx-lrow"><span class="code">'+esc(l.loss_code)+'</span><span class="lsx-tag '+((l.loss_category||"AR").toUpperCase())+'">'+((l.loss_category||"AR").toUpperCase())+'</span><span class="nm" title="'+esc(l.loss_name)+'">'+esc(l.loss_name)+'</span><input type="number" min="0" step="1" value="0" data-code="'+esc(l.loss_code)+'"></div>';});return s;}
-  h+='<div class="lsx-grp">Availability losses (AR)</div>'+rows(ar);
-  h+='<div class="lsx-grp">Performance losses (PR)</div>'+rows(pr);
+  function rows(list){return list.map(function(l){var cat=(l.loss_category||"AR").toUpperCase();
+    return '<div class="lsx-lrow"><span class="lsx-code">'+esc(l.loss_code)+'</span>'
+      +'<span class="lsx-nm" title="'+esc(l.loss_name)+'">'+esc(l.loss_name)+'</span>'
+      +'<span class="lsx-min"><input type="number" min="0" step="1" inputmode="numeric" value="0" data-code="'+esc(l.loss_code)+'" data-cat="'+cat+'" aria-label="'+esc(l.loss_code)+' minutes"><em>min</em></span></div>';}).join("");}
+  var h='<div class="lsx-sec">Availability losses (AR) <span id="d-ar-sum"></span></div>'+rows(ar);
+  if(pr.length){h+='<div class="lsx-sec">Performance losses (PR) <span id="d-pr-sum"></span></div>'+rows(pr);}
   $("d-codes").innerHTML=h;
-  $("d-codes").querySelectorAll("input").forEach(function(inp){inp.oninput=recalc;});
+  $("d-codes").querySelectorAll("input").forEach(function(inp){inp.oninput=recalc;inp.onfocus=function(){this.select();};});
   recalc();
   $("ov").classList.add("open");
 }
 function recalc(){
-  var sum=0;
-  $("d-codes").querySelectorAll("input").forEach(function(inp){var v=parseInt(inp.value||"0",10);if(isNaN(v)||v<0)v=0;sum+=v;});
-  var un=cur.unaccounted, rem=un-sum;
-  var el=$("d-remain");
-  el.className="lsx-remain"+(rem<0?" bad":"");
-  el.innerHTML='<span>Assigned '+sum+' / '+un+' min</span><span>Remaining '+rem+' min</span>';
+  if(!cur)return;
+  var sum=0,ar=0,pr=0;
+  $("d-codes").querySelectorAll("input").forEach(function(inp){var v=parseInt(inp.value||"0",10);if(isNaN(v)||v<0)v=0;sum+=v;
+    if(inp.getAttribute("data-cat")==="PR")pr+=v;else ar+=v;inp.closest(".lsx-lrow").classList.toggle("on",v>0);});
+  var un=cur.unaccounted,rem=un-sum,cap=cur.capacity||660,asg=Math.min(sum,un),left=Math.max(rem,0);
+  function seg(x,c){return x>0?'<i style="width:'+(x/cap*100)+'%;background:'+c+'"></i>':"";}
+  function lg(x,c,l){return '<span><i class="lsx-dot" style="background:'+c+'"></i>'+l+' <b>'+hm(x)+'</b></span>';}
+  $("d-cap").innerHTML=seg(cur.utilized,"#2E7D75")+seg(cur.recorded_loss,"#6C9A82")+seg(cur.settled,"#8FB3D9")+seg(asg,"var(--dvv-blue)")+seg(left,"#A37859");
+  $("d-caplbl").innerHTML=lg(cur.utilized,"#2E7D75","Utilized")+lg(cur.recorded_loss,"#6C9A82","Recorded")+(cur.settled>0?lg(cur.settled,"#8FB3D9","Settled earlier"):"")+lg(asg,"var(--dvv-blue)","Assigning now")+lg(left,"#A37859","Still unaccounted");
+  if($("d-ar-sum"))$("d-ar-sum").textContent=ar?ar+" min assigned":"";
+  if($("d-pr-sum"))$("d-pr-sum").textContent=pr?pr+" min assigned":"";
+  var bad=rem<0;
+  $("d-remain").className="lsx-prog"+(bad?" bad":"");
+  $("d-remain").innerHTML='<div class="t"><span>Assigned <b>'+sum+'</b> / '+un+' min</span><span>'+(bad?('Over by <b>'+(-rem)+' min</b>'):('Remaining <b>'+rem+' min</b>'))+'</span></div>'
+    +'<div class="lsx-track"><i style="width:'+(un>0?Math.min(100,sum/un*100):0)+'%"></i></div>';
   $("d-save").disabled=(sum<=0||rem<0);
 }
+function closeDrawer(){$("ov").classList.remove("open");nselCloseAll(null);}
+$("f-load").onclick=load;
 $("d-clear").onclick=function(){$("d-codes").querySelectorAll("input").forEach(function(i){i.value="0";});recalc();};
-$("d-close").onclick=function(){$("ov").classList.remove("open");};
-$("ov").onclick=function(e){if(e.target===$("ov"))$("ov").classList.remove("open");};
+$("d-close").onclick=closeDrawer;
+$("ov").onclick=function(e){if(e.target===$("ov"))closeDrawer();};
+document.addEventListener("keydown",function(e){
+  if(e.key!=="Escape")return;
+  if(document.querySelector(".lsx-npanel.open")){nselCloseAll(null);return;}
+  if(popsOpen()){closePops();return;}
+  if($("ov").classList.contains("open"))closeDrawer();
+});
+nselBuild($("f-shift"));nselBuild($("d-op"));
+renderList();
 $("d-save").onclick=function(){
   var allocs=[];
   $("d-codes").querySelectorAll("input").forEach(function(inp){var v=parseInt(inp.value||"0",10);if(v>0)allocs.push({loss_code:inp.getAttribute("data-code"),minutes:v});});
