@@ -5199,6 +5199,8 @@ def oee_settlement_save():
             conn.rollback()
             return _utf8_jsonify({"success": False, "error": "Unknown loss code(s): " + ", ".join(bad)}), 400
 
+        # OEE_LOSS_SETTLEMENT_HISTORY_V1: keep what is being replaced
+        _hist_old = _oee_settle_snapshot(cursor, entry_date, shift, machine_id)
         cursor.execute(
             "DELETE FROM oee_loss_settlements WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) AND machine_id=%s",
             (entry_date, shift, machine_id),
@@ -5216,6 +5218,9 @@ def oee_settlement_save():
                 (entry_date, shift, machine_id, machine_no, operator_master_id, oee_entry_id,
                  code, nm, cat, mins, note or None, uid, uname),
             )
+        # OEE_LOSS_SETTLEMENT_HISTORY_V1: log added / changed / removed codes
+        _oee_settle_write_log(cursor, entry_date, shift, machine_id, machine_no, _hist_old,
+                              allocations, meta, operator_master_id, note, uid, uname)
         conn.commit()
         return _utf8_jsonify({"success": True, "machine_id": machine_id, "settled_total": total,
                               "unaccounted_now": unaccounted - total})
@@ -5401,3 +5406,167 @@ def oee_loss_settlement_page():
         return Response("<h3 style='font-family:sans-serif;padding:40px'>Access restricted.</h3>",
                         content_type="text/html; charset=utf-8"), 403
     return render_template("oee_loss_settlement.html")
+
+
+# ============================================================
+# OEE_LOSS_SETTLEMENT_HISTORY_V1
+# Audit log of every settlement save (added / changed / removed
+# per loss code). Read back only by role admin.
+# ============================================================
+def _oee_settle_ensure_log(cursor):
+    cursor.execute(
+        "CREATE TABLE IF NOT EXISTS oee_loss_settlement_log ("
+        "id BIGINT AUTO_INCREMENT PRIMARY KEY, "
+        "save_ref VARCHAR(40) NOT NULL, "
+        "action VARCHAR(10) NOT NULL, "
+        "entry_date DATE NOT NULL, "
+        "shift_name VARCHAR(40) NOT NULL, "
+        "machine_id INT NOT NULL, "
+        "machine_no VARCHAR(50) NULL, "
+        "loss_code VARCHAR(10) NOT NULL, "
+        "loss_name VARCHAR(255) NULL, "
+        "loss_category VARCHAR(10) NULL, "
+        "old_minutes INT NULL, "
+        "new_minutes INT NULL, "
+        "operator_master_id INT NULL, "
+        "operator_name VARCHAR(190) NULL, "
+        "note VARCHAR(500) NULL, "
+        "changed_by INT NOT NULL, "
+        "changed_by_name VARCHAR(190) NULL, "
+        "changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "INDEX idx_log_dsm (entry_date, shift_name, machine_id), "
+        "INDEX idx_log_ref (save_ref)"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    )
+
+
+def _oee_settle_snapshot(cursor, entry_date, shift, machine_id):
+    _oee_settle_ensure_log(cursor)
+    cursor.execute(
+        "SELECT loss_code, loss_name, loss_category, loss_minutes, operator_master_id, note "
+        "FROM oee_loss_settlements WHERE entry_date=%s AND TRIM(shift_name)=TRIM(%s) AND machine_id=%s",
+        (entry_date, shift, machine_id),
+    )
+    old = {}
+    for r in cursor.fetchall() or []:
+        old[str(r["loss_code"]).upper()] = r
+    return old
+
+
+def _oee_settle_write_log(cursor, entry_date, shift, machine_id, machine_no, old, allocations,
+                          meta, operator_master_id, note, uid, uname):
+    import uuid
+    ref = uuid.uuid4().hex
+    op_name = None
+    if operator_master_id:
+        cursor.execute(
+            "SELECT operator_name FROM oee_entries WHERE operator_master_id=%s AND entry_date=%s "
+            "AND COALESCE(operator_name,'')<>'' LIMIT 1",
+            (operator_master_id, entry_date),
+        )
+        r = cursor.fetchone()
+        op_name = (r or {}).get("operator_name")
+    new = {}
+    for code, mins in allocations:
+        new[code] = new.get(code, 0) + mins
+    rows = []
+    for code, mins in new.items():
+        o = old.get(code)
+        nm, cat = meta.get(code, (None, None))
+        if o is None:
+            rows.append(("added", code, nm, cat, None, mins))
+        else:
+            om = int(o.get("loss_minutes") or 0)
+            same_op = (o.get("operator_master_id") or None) == (operator_master_id or None)
+            same_note = (o.get("note") or None) == (note or None)
+            if om != mins or not same_op or not same_note:
+                rows.append(("changed", code, nm, cat, om, mins))
+    for code, o in old.items():
+        if code not in new:
+            rows.append(("removed", code, o.get("loss_name"), o.get("loss_category"),
+                         int(o.get("loss_minutes") or 0), None))
+    for action, code, nm, cat, om, nmn in rows:
+        cursor.execute(
+            "INSERT INTO oee_loss_settlement_log "
+            "(save_ref, action, entry_date, shift_name, machine_id, machine_no, loss_code, loss_name, "
+            "loss_category, old_minutes, new_minutes, operator_master_id, operator_name, note, "
+            "changed_by, changed_by_name) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (ref, action, entry_date, shift, machine_id, machine_no, code, nm, cat, om, nmn,
+             operator_master_id, op_name, note or None, uid, uname),
+        )
+    return len(rows)
+
+
+def _oee_settle_history_admin():
+    return str(session.get("role") or "").strip().lower() == "admin"
+
+
+@oee_bp.route("/api/oee/settlement/history", methods=["GET"])
+def oee_settlement_history():
+    # OEE_LOSS_SETTLEMENT_HISTORY_V1: role admin only
+    if not _oee_settle_history_admin():
+        return _utf8_jsonify({"success": False, "error": "Only admin can view settlement history."}), 403
+    entry_date = (request.args.get("entry_date") or "").strip()
+    if not entry_date:
+        return _utf8_jsonify({"success": False, "error": "entry_date is required."}), 400
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        _oee_settle_ensure_table(cursor)
+        _oee_settle_ensure_log(cursor)
+        cursor.execute(
+            "SELECT machine_id, MAX(machine_name) AS machine_name FROM oee_entries "
+            "WHERE entry_date=%s GROUP BY machine_id",
+            (entry_date,),
+        )
+        names = {r["machine_id"]: r["machine_name"] for r in (cursor.fetchall() or [])}
+        cursor.execute(
+            "SELECT id, save_ref, action, shift_name, machine_id, machine_no, loss_code, loss_name, "
+            "loss_category, old_minutes, new_minutes, operator_name, note, changed_by_name, changed_at "
+            "FROM oee_loss_settlement_log WHERE entry_date=%s ORDER BY changed_at DESC, id DESC LIMIT 2000",
+            (entry_date,),
+        )
+        logs = cursor.fetchall() or []
+        logged = set((str(r["shift_name"]).strip(), r["machine_id"]) for r in logs)
+        # settlements saved before the log existed: show them once as "added"
+        cursor.execute(
+            "SELECT s.id, s.shift_name, s.machine_id, s.machine_no, s.loss_code, s.loss_name, "
+            "s.loss_category, s.loss_minutes, s.note, s.settled_by_name, s.settled_at, "
+            "(SELECT e.operator_name FROM oee_entries e WHERE e.operator_master_id=s.operator_master_id "
+            " AND e.entry_date=s.entry_date AND COALESCE(e.operator_name,'')<>'' LIMIT 1) AS operator_name "
+            "FROM oee_loss_settlements s WHERE s.entry_date=%s",
+            (entry_date,),
+        )
+        rows = []
+        for r in logs:
+            rows.append({
+                "id": "L%s" % r["id"], "save_ref": r["save_ref"], "action": r["action"],
+                "shift": r["shift_name"], "machine_id": r["machine_id"], "machine_no": r["machine_no"],
+                "machine_name": names.get(r["machine_id"]), "loss_code": r["loss_code"],
+                "loss_name": r["loss_name"], "loss_category": r["loss_category"],
+                "old_minutes": r["old_minutes"], "new_minutes": r["new_minutes"],
+                "operator_name": r["operator_name"], "note": r["note"],
+                "changed_by": r["changed_by_name"],
+                "changed_at": r["changed_at"].strftime("%Y-%m-%d %H:%M:%S") if r["changed_at"] else None,
+            })
+        for r in cursor.fetchall() or []:
+            if (str(r["shift_name"]).strip(), r["machine_id"]) in logged:
+                continue
+            rows.append({
+                "id": "S%s" % r["id"], "save_ref": None, "action": "added",
+                "shift": r["shift_name"], "machine_id": r["machine_id"], "machine_no": r["machine_no"],
+                "machine_name": names.get(r["machine_id"]), "loss_code": r["loss_code"],
+                "loss_name": r["loss_name"], "loss_category": r["loss_category"],
+                "old_minutes": None, "new_minutes": r["loss_minutes"],
+                "operator_name": r["operator_name"], "note": r["note"],
+                "changed_by": r["settled_by_name"],
+                "changed_at": r["settled_at"].strftime("%Y-%m-%d %H:%M:%S") if r["settled_at"] else None,
+            })
+        rows.sort(key=lambda x: (x["changed_at"] or "", x["id"]), reverse=True)
+        return _utf8_jsonify({"success": True, "entry_date": entry_date, "rows": rows})
+    except Exception as exc:
+        return _utf8_jsonify({"success": False, "error": str(exc)}), 500
+    finally:
+        cursor.close()
+        conn.close()

@@ -196,6 +196,18 @@
   .lsx-pophost .nmtg-filter-values .lsx-none{padding:10px 6px;color:var(--dvv-muted);font-size:14px}
   .lsx-pophost .nmtg-filter-footer .lsx-btn{height:32px;padding:0 14px;font-size:14px}
   .lsx-pophost .nmtg-column-reset{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--dvv-border);background:transparent;font:inherit;font-size:12px;font-weight:700;color:#2563eb;padding:9px 12px;cursor:pointer}
+  /* OEE_LOSS_SETTLEMENT_UI_V4: admin settlement history below the machines table */
+  .lsx-table#h-wrap{margin-top:22px}
+  .lsx-table[hidden]{display:none}
+  .lsx-table .erp-grid tbody tr.lsx-static{cursor:default}
+  .lsx-table .erp-grid-info .lsx-adminbadge{font-size:12px;font-weight:700;margin-left:2px}
+  .lsx-table .lsx-type{display:inline-block;min-width:30px;padding:1px 7px;border-radius:4px;font-size:12px;font-weight:700}
+  .lsx-table .lsx-type.AR{background:#e0ecff;color:#1e40af}
+  .lsx-table .lsx-type.PR{background:#fde8e8;color:#991b1b}
+  html.jms-dark-theme .lsx-table .lsx-type.AR{background:#1d2b4a;color:#9cc0ff}
+  html.jms-dark-theme .lsx-table .lsx-type.PR{background:#3a2022;color:#f8a5a5}
+  .lsx-table td .lsx-dim{color:var(--dvv-muted)}
+  .lsx-table td .lsx-strike{color:var(--dvv-muted);text-decoration:line-through}
   @media (max-width:700px){
     .lsx-page{padding:16px 12px 32px}
     .lsx-form{grid-template-columns:1fr}
@@ -238,13 +250,41 @@
         <div class="erp-grid-scroll" id="t-scroll">
           <table class="erp-grid">
             <thead id="t-head"></thead>
-            <tbody id="list"></tbody>
+            <tbody id="t-body"></tbody>
           </table>
         </div>
         <button type="button" class="nmtg-scroll-arrow nmtg-scroll-left" id="t-sl" aria-label="Scroll table left" hidden><i class="pi pi-angle-left" aria-hidden="true"></i></button>
         <button type="button" class="nmtg-scroll-arrow nmtg-scroll-right" id="t-sr" aria-label="Scroll table right" hidden><i class="pi pi-angle-right" aria-hidden="true"></i></button>
       </div>
       <footer class="nmtg-pagination" id="t-pager"></footer>
+    </section>
+  </section>
+
+  <section class="nmtg-standard-table lsx-table" id="h-wrap" hidden>
+    <div class="nmtg-oee-toolbar">
+      <div class="nmtg-oee-search">
+        <i class="pi pi-search" aria-hidden="true"></i>
+        <input type="text" id="h-search" placeholder="Search records..." autocomplete="off">
+        <button type="button" class="nmtg-oee-clear" id="h-search-x" aria-label="Clear search" hidden><i class="pi pi-times" aria-hidden="true"></i></button>
+      </div>
+      <div class="nmtg-oee-toolbar-actions">
+        <button type="button" class="lsx-tbtn" id="h-clearf" hidden>Clear filters</button>
+        <button type="button" class="lsx-tbtn" id="h-cols"><i class="pi pi-table" aria-hidden="true"></i><span>Columns</span></button>
+      </div>
+    </div>
+    <section class="erp-grid-card">
+      <div class="erp-grid-info"><div><strong>Settlement history</strong><span class="erp-badge lsx-adminbadge" data-status="info">Admin only</span><span id="h-info"></span></div><span id="h-colcount"></span></div>
+      <div class="nmtg-scroll-frame">
+        <div class="erp-grid-scroll" id="h-scroll">
+          <table class="erp-grid">
+            <thead id="h-head"></thead>
+            <tbody id="h-body"></tbody>
+          </table>
+        </div>
+        <button type="button" class="nmtg-scroll-arrow nmtg-scroll-left" id="h-sl" aria-label="Scroll table left" hidden><i class="pi pi-angle-left" aria-hidden="true"></i></button>
+        <button type="button" class="nmtg-scroll-arrow nmtg-scroll-right" id="h-sr" aria-label="Scroll table right" hidden><i class="pi pi-angle-right" aria-hidden="true"></i></button>
+      </div>
+      <footer class="nmtg-pagination" id="h-pager"></footer>
     </section>
   </section>
 </div>
@@ -287,35 +327,205 @@ function esc(s){s=String(s==null?"":s);return s.replace(/&/g,"&amp;").replace(/<
 (function(){var d=new Date();$("f-date").value=d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());})();
 
 (function(){var o=$("ov");if(o&&o.parentNode!==document.body){document.body.appendChild(o);}})();
-/* OEE_LOSS_SETTLEMENT_UI_V3: table follows frontend/shared/NMTGStandardTable.vue (sort, filters, search, column reorder / resize / show-hide, saved layout) */
+/* OEE_LOSS_SETTLEMENT_UI_V4: one table engine (same behaviour as frontend/shared/NMTGStandardTable.vue) for the machines table and the admin-only settlement history */
 var PAGE_SIZES=[25,50,100,250,500];
-var T={key:null,sort:{key:"unaccounted",direction:"desc"},filters:{},search:"",page:1,per:25};
 function natKey(s){return String(s==null?"":s).toLowerCase().replace(/\d+/g,function(d){return d.padStart(8,"0");});}
-var COLS=[
-  {key:"machine",label:"Machine",width:260,sortable:true,filterable:true,val:function(m){return ((m.machine_no||"")+" "+(m.machine_name||"")).trim();},sortv:function(m){return natKey(m.machine_no);}},
-  {key:"entries",label:"Entries",width:110,sortable:true,filterable:true,val:function(m){return String(m.entries);},sortv:function(m){return +m.entries||0;}},
-  {key:"utilized",label:"Utilized",width:140,sortable:true,filterable:true,val:function(m){return hm(m.utilized);},sortv:function(m){return +m.utilized||0;}},
-  {key:"recorded_loss",label:"Recorded loss",width:160,sortable:true,filterable:true,val:function(m){return hm(m.recorded_loss);},sortv:function(m){return +m.recorded_loss||0;}},
-  {key:"settled",label:"Settled",width:130,sortable:true,filterable:true,val:function(m){return hm(m.settled);},sortv:function(m){return +m.settled||0;}},
-  {key:"unaccounted",label:"Unaccounted",width:160,sortable:true,filterable:true,val:function(m){return hm(m.unaccounted);},sortv:function(m){return +m.unaccounted||0;}},
-  {key:"action",label:"Action",width:120,pinRight:true,hideable:false,resizable:false}
-];
-function colByKey(k){for(var i=0;i<COLS.length;i++){if(COLS[i].key===k)return COLS[i];}return null;}
-var LAY_KEY="NMTG_STANDARD_TABLE_V1:oee_loss_settlement",LAY={order:[],widths:{},visibility:{}};
-(function(){try{var j=JSON.parse(window.localStorage.getItem(LAY_KEY)||"null");if(!j||typeof j!=="object")return;
-  if(Array.isArray(j.order))LAY.order=j.order.filter(function(k){return typeof k==="string";});
-  Object.keys(j.widths||{}).forEach(function(k){var w=j.widths[k];if(isFinite(w)&&w>=48&&w<=1600)LAY.widths[k]=w;});
-  Object.keys(j.visibility||{}).forEach(function(k){if(typeof j.visibility[k]==="boolean")LAY.visibility[k]=j.visibility[k];});
-}catch(e){}})();
-function saveLay(){try{window.localStorage.setItem(LAY_KEY,JSON.stringify(LAY));}catch(e){}}
-function orderedCols(){
-  var order=LAY.order.concat(COLS.map(function(c){return c.key;}));
-  return COLS.slice().sort(function(a,b){return ((a.pinRight?1:0)-(b.pinRight?1:0))||(order.indexOf(a.key)-order.indexOf(b.key));})
-    .map(function(c){return {col:c,key:c.key,width:LAY.widths[c.key]||c.width,visible:c.hideable===false?true:(LAY.visibility[c.key]!==undefined?LAY.visibility[c.key]:true)};});
-}
-function visibleCols(){return orderedCols().filter(function(o){return o.visible;});}
 function sumOf(list,k){return list.reduce(function(s,m){return s+(+m[k]||0);},0);}
-function fmtDate(d){var p=String(d||"").split("-");if(p.length!==3)return d||"";var mo=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][(+p[1])-1]||p[1];return (+p[2])+" "+mo+" "+p[0];}
+var MONTHS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function fmtDate(d){var p=String(d||"").split("-");if(p.length!==3)return d||"";var mo=MONTHS[(+p[1])-1]||p[1];return (+p[2])+" "+mo+" "+p[0];}
+function fmtStamp(s){if(!s)return "";var p=String(s).split(" ");return fmtDate(p[0])+(p[1]?" "+p[1].slice(0,5):"");}
+function machineCell(m){return '<span class="erp-grid-ellipsis"><b>'+esc(m.machine_no)+'</b> <span class="lsx-mname">'+esc(m.machine_name||"")+'</span></span>';}
+
+/* shared popup host (column filter + columns menu) */
+function popHost(){var w=$("t-popwrap");if(!w){w=document.createElement("div");w.id="t-popwrap";w.className="erp-grid-scope lsx-pophost";document.body.appendChild(w);}return w;}
+function closePops(){var w=$("t-popwrap");if(w)w.innerHTML="";}
+function closeFilter(){closePops();}
+function popsOpen(){var w=$("t-popwrap");return !!(w&&w.innerHTML);}
+
+function loadLay(key){
+  var L={order:[],widths:{},visibility:{}};
+  try{var j=JSON.parse(window.localStorage.getItem(key)||"null");if(j&&typeof j==="object"){
+    if(Array.isArray(j.order))L.order=j.order.filter(function(k){return typeof k==="string";});
+    Object.keys(j.widths||{}).forEach(function(k){var w=j.widths[k];if(isFinite(w)&&w>=48&&w<=1600)L.widths[k]=w;});
+    Object.keys(j.visibility||{}).forEach(function(k){if(typeof j.visibility[k]==="boolean")L.visibility[k]=j.visibility[k];});
+  }}catch(e){}
+  return L;
+}
+
+function StdTable(o){
+  var S={sort:o.sort||null,filters:{},search:"",page:1,per:o.per||25},L=loadLay(o.layoutKey),RZ=null,DRAG=null;
+  function E(x){return $(o.p+"-"+x);}
+  function col(k){for(var i=0;i<o.cols.length;i++){if(o.cols[i].key===k)return o.cols[i];}return null;}
+  function saveLay(){try{window.localStorage.setItem(o.layoutKey,JSON.stringify(L));}catch(e){}}
+  function ordered(){
+    var order=L.order.concat(o.cols.map(function(c){return c.key;}));
+    return o.cols.slice().sort(function(a,b){return ((a.pinRight?1:0)-(b.pinRight?1:0))||(order.indexOf(a.key)-order.indexOf(b.key));})
+      .map(function(c){return {col:c,key:c.key,width:L.widths[c.key]||c.width||140,visible:c.hideable===false?true:(L.visibility[c.key]!==undefined?L.visibility[c.key]:true)};});
+  }
+  function visible(){return ordered().filter(function(x){return x.visible;});}
+  function data(){return o.rows()||[];}
+  function where(skip){
+    var q=S.search.trim().toLowerCase();
+    return data().filter(function(r){
+      if(q&&!o.cols.some(function(c){return c.val&&String(c.val(r)).toLowerCase().indexOf(q)>=0;}))return false;
+      return Object.keys(S.filters).every(function(k){return k===skip||S.filters[k].indexOf(col(k).val(r))>=0;});
+    });
+  }
+  function view(){
+    var list=where(null),c=col(S.sort&&S.sort.key),dir=(S.sort&&S.sort.direction==="desc")?-1:1;
+    if(c&&c.sortv){list=list.slice().sort(function(a,b){var x=c.sortv(a),y=c.sortv(b);return (x<y?-1:(x>y?1:0))*dir;});}
+    return list;
+  }
+  function icon(k){if(!S.sort||S.sort.key!==k)return "pi pi-sort-alt";return S.sort.direction==="desc"?"pi pi-sort-amount-down":"pi pi-sort-amount-up-alt";}
+  function setBody(msg){E("body").innerHTML='<tr class="lsx-norow lsx-static"><td class="nmtg-empty" colspan="'+Math.max(1,visible().length)+'">'+msg+'</td></tr>';}
+  function head(){
+    var h="<tr>";
+    visible().forEach(function(x){var c=x.col;
+      h+='<th data-key="'+c.key+'" draggable="'+(c.pinRight?"false":"true")+'"'+(c.pinRight?' class="nmtg-pinned-right"':'')+' style="width:'+x.width+'px;min-width:'+x.width+'px"><div class="erp-grid-th">'
+        +(c.sortv?'<button type="button" class="erp-grid-sort" data-sort="'+c.key+'"><span>'+c.label+'</span><i class="'+icon(c.key)+'"></i></button>':'<span style="flex:1">'+c.label+'</span>')
+        +(c.val?'<button type="button" class="erp-grid-filter'+(S.filters[c.key]?' active':'')+'" data-filter="'+c.key+'" title="Filter column"><i class="pi pi-filter"></i></button>':'')
+        +'</div>'+(c.resizable!==false?'<span class="nmtg-column-resize" data-resize="'+c.key+'"></span>':'')+'</th>';
+    });
+    E("head").innerHTML=h+"</tr>";
+  }
+  function pager(n,pages){
+    var first=n?(S.page-1)*S.per+1:0,last=n?Math.min(n,S.page*S.per):0;
+    var opts=PAGE_SIZES.map(function(v){return '<option value="'+v+'"'+(v===S.per?' selected':'')+'>'+v+'</option>';}).join("");
+    E("pager").innerHTML='<div>Showing <strong>'+first+'</strong> - <strong>'+last+'</strong> of <strong>'+n+'</strong></div>'
+      +'<div class="nmtg-page-actions"><span>Rows</span><span class="lsx-per"><select id="'+o.p+'-per" data-nsel="sm" data-nsel-up="1" aria-label="Rows per page">'+opts+'</select></span>'
+      +'<button type="button" class="lsx-pbtn" id="'+o.p+'-prev" aria-label="Previous page"'+(S.page<=1?' disabled':'')+'><i class="pi pi-angle-left"></i></button>'
+      +'<span class="nmtg-page-label">Page <strong>'+S.page+'</strong> of <strong>'+pages+'</strong></span>'
+      +'<button type="button" class="lsx-pbtn" id="'+o.p+'-next" aria-label="Next page"'+(S.page>=pages?' disabled':'')+'><i class="pi pi-angle-right"></i></button></div>';
+    nselBuild(E("per"));
+    E("per").onchange=function(){S.per=+this.value||25;S.page=1;render();};
+    E("prev").onclick=function(){if(S.page>1){S.page--;render();}};
+    E("next").onclick=function(){if(S.page<pages){S.page++;render();}};
+  }
+  function sync(){var el=E("scroll");if(!el)return;E("sl").hidden=!(el.scrollLeft>2);E("sr").hidden=!(el.scrollWidth-el.clientWidth-el.scrollLeft>2);}
+  function render(){
+    head();
+    var vc=visible();
+    E("colcount").textContent=vc.length+" columns visible";
+    E("clearf").hidden=!Object.keys(S.filters).length;
+    E("search-x").hidden=!S.search;
+    var st=o.state();
+    if(st){if(o.after)o.after([]);E("info").textContent=o.idle||"";setBody(st);pager(0,1);sync();return;}
+    var all=data(),v=view(),n=v.length;
+    var pages=Math.max(1,Math.ceil(n/S.per));if(S.page>pages)S.page=pages;
+    var slice=v.slice((S.page-1)*S.per,S.page*S.per);
+    if(o.after)o.after(v);
+    E("info").textContent=o.info(n);
+    if(!all.length){setBody(o.noData);}
+    else if(!n){setBody("No records found");}
+    else{
+      E("body").innerHTML=slice.map(function(r){var i=all.indexOf(r);
+        return '<tr data-i="'+i+'"'+(o.onRow?'':' class="lsx-static"')+'>'+vc.map(function(x){var c=x.col;
+          return '<td data-key="'+c.key+'"'+(c.pinRight?' class="nmtg-pinned-right"':'')+' style="text-align:'+(c.align||"center")+'"'+(c.title?' title="'+esc(c.title(r))+'"':'')+'>'+o.cell(c.key,r,i)+'</td>';}).join("")+'</tr>';}).join("");
+      if(o.onRow){E("body").querySelectorAll("tr[data-i]").forEach(function(tr){tr.onclick=function(){o.onRow(all[+this.getAttribute("data-i")]);};});}
+    }
+    pager(n,pages);
+    sync();
+  }
+  function openFilter(btn,key){
+    if(o.state())return;
+    var c=col(key),r=btn.getBoundingClientRect(),w=popHost(),seen={},opts=[];
+    where(key).forEach(function(row){var v=String(c.val(row));if(!seen[v]){seen[v]=1;opts.push(v);}});
+    opts.sort(function(a,b){var x=natKey(a),y=natKey(b);return x<y?-1:(x>y?1:0);});
+    var draft=(S.filters[key]||[]).slice(),q="";
+    var left=Math.max(8,Math.min(r.left-150,window.innerWidth-348)),top=Math.max(8,Math.min(r.bottom+4,window.innerHeight-450));
+    w.innerHTML='<div class="nmtg-filter-backdrop" id="fp-bd"><div class="nmtg-filter-popup" id="f-pop" role="dialog" aria-label="Filter '+c.label+'" style="top:'+top+'px;left:'+left+'px">'
+      +'<header class="nmtg-filter-head"><div><strong>'+c.label+'</strong><small>Filter values</small></div><button type="button" id="fp-x" aria-label="Close"><i class="pi pi-times"></i></button></header>'
+      +'<input type="text" class="nmtg-value-search" id="fp-q" placeholder="Search values..." autocomplete="off">'
+      +'<div class="nmtg-filter-buttons"><button type="button" id="fp-all">Select All</button><button type="button" id="fp-none">Deselect All</button></div>'
+      +'<div class="nmtg-filter-values" id="fp-vals"></div>'
+      +'<div class="nmtg-filter-footer"><button type="button" class="lsx-btn" id="fp-clear">Clear</button><button type="button" class="lsx-btn primary" id="fp-apply">Apply</button></div></div></div>';
+    function shown(){return opts.filter(function(v){return v.toLowerCase().indexOf(q.toLowerCase())>=0;});}
+    function draw(){var sv=shown();$("fp-vals").innerHTML=sv.length?sv.map(function(v){return '<label><input type="checkbox" value="'+esc(v)+'"'+(draft.indexOf(v)>=0?' checked':'')+'><span>'+(v===""?"(Blanks)":esc(v))+'</span></label>';}).join(""):'<div class="lsx-none">No values</div>';}
+    function apply(clear){if(clear||!draft.length)delete S.filters[key];else S.filters[key]=draft.slice();S.page=1;closePops();render();}
+    draw();
+    $("fp-bd").addEventListener("click",function(e){if(e.target===this)closePops();});
+    $("fp-x").onclick=closePops;
+    $("fp-q").oninput=function(){q=this.value;draw();};
+    $("fp-vals").addEventListener("change",function(e){var v=e.target.value;if(e.target.checked){if(draft.indexOf(v)<0)draft.push(v);}else{draft=draft.filter(function(x){return x!==v;});}});
+    $("fp-all").onclick=function(){draft=shown().slice();draw();};
+    $("fp-none").onclick=function(){draft=[];draw();};
+    $("fp-clear").onclick=function(){apply(true);};
+    $("fp-apply").onclick=function(){apply(false);};
+    $("fp-q").focus();
+  }
+  function openColumns(btn){
+    var r=btn.getBoundingClientRect(),w=popHost();
+    var left=Math.max(8,Math.min(r.right-320,window.innerWidth-328)),top=Math.max(8,Math.min(r.bottom+4,window.innerHeight-380));
+    function draw(){
+      var oc=ordered(),nv=oc.filter(function(x){return x.visible;}).length;
+      w.innerHTML='<div class="nmtg-filter-backdrop" id="cp-bd"><div class="nmtg-filter-popup nmtg-column-popup" id="c-pop" role="dialog" aria-label="Columns" style="top:'+top+'px;left:'+left+'px">'
+        +'<header class="nmtg-filter-head"><div><strong>Columns</strong><small>Show or hide</small></div><button type="button" id="cp-x" aria-label="Close columns"><i class="pi pi-times"></i></button></header>'
+        +'<button type="button" class="nmtg-column-reset" id="cp-reset">Reset column order and width</button>'
+        +'<div class="nmtg-filter-values">'+oc.map(function(x){var dis=x.col.hideable===false||(x.visible&&nv===1);
+          return '<label><input type="checkbox" data-col="'+x.key+'"'+(x.visible?' checked':'')+(dis?' disabled':'')+'><span>'+x.col.label+'</span></label>';}).join("")+'</div></div></div>';
+      $("cp-bd").addEventListener("click",function(e){if(e.target===this)closePops();});
+      $("cp-x").onclick=closePops;
+      $("cp-reset").onclick=function(){L.order=[];L.widths={};saveLay();render();draw();};
+      w.querySelectorAll("[data-col]").forEach(function(cb){cb.onchange=function(){L.visibility[this.getAttribute("data-col")]=this.checked;saveLay();render();draw();};});
+    }
+    draw();
+  }
+  /* wiring */
+  E("scroll").addEventListener("scroll",sync,{passive:true});
+  window.addEventListener("resize",sync);
+  E("sl").onclick=function(){var el=E("scroll");el.scrollBy({left:-Math.max(240,el.clientWidth*0.6),behavior:"smooth"});};
+  E("sr").onclick=function(){var el=E("scroll");el.scrollBy({left:Math.max(240,el.clientWidth*0.6),behavior:"smooth"});};
+  E("search").oninput=function(){S.search=this.value;S.page=1;closePops();render();};
+  E("search-x").onclick=function(){S.search="";E("search").value="";S.page=1;render();};
+  E("clearf").onclick=function(){S.filters={};S.page=1;render();};
+  E("cols").onclick=function(e){e.stopPropagation();openColumns(this);};
+  (function(){
+    var th=E("head");
+    th.addEventListener("click",function(e){
+      if(e.target.closest(".nmtg-column-resize"))return;
+      var f=e.target.closest("[data-filter]");if(f){e.stopPropagation();openFilter(f,f.getAttribute("data-filter"));return;}
+      var s=e.target.closest("[data-sort]");if(s){var k=s.getAttribute("data-sort");
+        S.sort={key:k,direction:(S.sort&&S.sort.key===k&&S.sort.direction==="asc")?"desc":"asc"};S.page=1;closePops();render();}
+    });
+    th.addEventListener("pointerdown",function(e){
+      var h=e.target.closest(".nmtg-column-resize");if(!h||e.button!==0)return;
+      e.preventDefault();e.stopPropagation();
+      var ths=[].slice.call(th.querySelectorAll("th[data-key]")),cws=ths.map(function(x){return Math.round(x.getBoundingClientRect().width);});
+      ths.forEach(function(x,i){x.style.width=cws[i]+"px";x.style.minWidth=cws[i]+"px";L.widths[x.getAttribute("data-key")]=cws[i];});
+      var cell=h.closest("th");RZ={key:h.getAttribute("data-resize"),x:e.clientX,w:cell.getBoundingClientRect().width,th:cell,h:h};
+      h.classList.add("on");document.body.classList.add("lsx-resizing");
+      try{h.setPointerCapture(e.pointerId);}catch(err){}
+    });
+    th.addEventListener("pointermove",function(e){
+      if(!RZ)return;var w=Math.max(48,Math.min(1600,Math.round(RZ.w+e.clientX-RZ.x)));
+      RZ.th.style.width=w+"px";RZ.th.style.minWidth=w+"px";L.widths[RZ.key]=w;
+    });
+    function stop(){if(!RZ)return;RZ.h.classList.remove("on");document.body.classList.remove("lsx-resizing");RZ=null;saveLay();sync();}
+    th.addEventListener("pointerup",stop);th.addEventListener("pointercancel",stop);th.addEventListener("lostpointercapture",stop);
+    function clearMarks(){th.querySelectorAll(".nmtg-drop-left,.nmtg-drop-right").forEach(function(x){x.classList.remove("nmtg-drop-left","nmtg-drop-right");});}
+    th.addEventListener("dragstart",function(e){
+      var cell=e.target.closest&&e.target.closest("th");
+      if(RZ||!cell||cell.getAttribute("draggable")!=="true"){e.preventDefault();return;}
+      DRAG={from:cell.getAttribute("data-key"),over:null,side:null};
+      e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",DRAG.from);
+    });
+    th.addEventListener("dragover",function(e){
+      if(!DRAG)return;var cell=e.target.closest("th");clearMarks();
+      if(!cell||cell.getAttribute("draggable")!=="true"||cell.getAttribute("data-key")===DRAG.from){DRAG.over=null;return;}
+      e.preventDefault();var r=cell.getBoundingClientRect();
+      DRAG.over=cell.getAttribute("data-key");DRAG.side=e.clientX<r.left+r.width/2?"left":"right";
+      cell.classList.add(DRAG.side==="left"?"nmtg-drop-left":"nmtg-drop-right");
+    });
+    th.addEventListener("drop",function(e){
+      if(!DRAG)return;e.preventDefault();
+      if(DRAG.over){var order=ordered().map(function(x){return x.key;}).filter(function(k){return k!==DRAG.from;});
+        var ix=order.indexOf(DRAG.over);order.splice(ix+(DRAG.side==="right"?1:0),0,DRAG.from);L.order=order;saveLay();}
+      DRAG=null;render();
+    });
+    th.addEventListener("dragend",function(){DRAG=null;clearMarks();});
+  })();
+  return {S:S,render:render,setBody:setBody};
+}
 
 /* ---- styled dropdown on top of a real <select> ---- */
 function nselCloseAll(except){document.querySelectorAll(".lsx-npanel.open").forEach(function(p){if(p!==except){p.classList.remove("open");if(p.previousElementSibling)p.previousElementSibling.classList.remove("open");}});}
@@ -361,83 +571,90 @@ function nselBuild(sel){
 }
 document.addEventListener("click",function(){nselCloseAll(null);});
 
-/* ---- table ---- */
-function rowsWhere(skipKey){
-  var q=T.search.trim().toLowerCase();
-  return ((ctx&&ctx.machines)||[]).filter(function(m){
-    if(q){var hit=COLS.some(function(c){return c.val&&String(c.val(m)).toLowerCase().indexOf(q)>=0;});if(!hit)return false;}
-    return Object.keys(T.filters).every(function(k){return k===skipKey||T.filters[k].indexOf(colByKey(k).val(m))>=0;});
-  });
-}
-function rowsView(){
-  var list=rowsWhere(null),c=colByKey(T.sort&&T.sort.key),dir=(T.sort&&T.sort.direction==="desc")?-1:1;
-  if(c&&c.sortv){list=list.slice().sort(function(a,b){var x=c.sortv(a),y=c.sortv(b);return (x<y?-1:(x>y?1:0))*dir;});}
-  return list;
-}
-function sortIcon(k){if(!T.sort||T.sort.key!==k)return "pi pi-sort-alt";return T.sort.direction==="desc"?"pi pi-sort-amount-down":"pi pi-sort-amount-up-alt";}
-function setBody(msg){$("list").innerHTML='<tr class="lsx-norow"><td class="nmtg-empty" colspan="'+Math.max(1,visibleCols().length)+'">'+msg+'</td></tr>';}
+/* ---- machines table ---- */
+var COLS=[
+  {key:"machine",label:"Machine",width:260,val:function(m){return ((m.machine_no||"")+" "+(m.machine_name||"")).trim();},sortv:function(m){return natKey(m.machine_no);}},
+  {key:"entries",label:"Entries",width:110,val:function(m){return String(m.entries);},sortv:function(m){return +m.entries||0;}},
+  {key:"utilized",label:"Utilized",width:140,val:function(m){return hm(m.utilized);},sortv:function(m){return +m.utilized||0;}},
+  {key:"recorded_loss",label:"Recorded loss",width:160,val:function(m){return hm(m.recorded_loss);},sortv:function(m){return +m.recorded_loss||0;}},
+  {key:"settled",label:"Settled",width:130,val:function(m){return hm(m.settled);},sortv:function(m){return +m.settled||0;}},
+  {key:"unaccounted",label:"Unaccounted",width:160,val:function(m){return hm(m.unaccounted);},sortv:function(m){return +m.unaccounted||0;}},
+  {key:"action",label:"Action",width:120,pinRight:true,hideable:false,resizable:false}
+];
 function renderKpis(list){
   function k(l,v,c){return '<div class="lsx-kpi"><span>'+l+'</span><strong'+(c?' class="'+c+'"':'')+'>'+v+'</strong></div>';}
   var un=sumOf(list,"unaccounted");
   $("kpis").innerHTML=k("Machines",list.length)+k("Utilized",hm(sumOf(list,"utilized")))+k("Recorded loss",hm(sumOf(list,"recorded_loss")))+k("Settled",hm(sumOf(list,"settled")))+k("Unaccounted",hm(un),un>0?"lsx-warn":"");
 }
-function renderHead(){
-  var h="<tr>";
-  visibleCols().forEach(function(o){var c=o.col;
-    h+='<th data-key="'+c.key+'" draggable="'+(c.pinRight?"false":"true")+'"'+(c.pinRight?' class="nmtg-pinned-right"':'')+' style="width:'+o.width+'px;min-width:'+o.width+'px"><div class="erp-grid-th">'
-      +(c.sortable?'<button type="button" class="erp-grid-sort" data-sort="'+c.key+'"><span>'+c.label+'</span><i class="'+sortIcon(c.key)+'"></i></button>':'<span style="flex:1">'+c.label+'</span>')
-      +(c.filterable?'<button type="button" class="erp-grid-filter'+(T.filters[c.key]?' active':'')+'" data-filter="'+c.key+'" title="Filter column"><i class="pi pi-filter"></i></button>':'')
-      +'</div>'+(c.resizable!==false?'<span class="nmtg-column-resize" data-resize="'+c.key+'"></span>':'')+'</th>';
-  });
-  $("t-head").innerHTML=h+"</tr>";
+var MT=StdTable({p:"t",layoutKey:"NMTG_STANDARD_TABLE_V1:oee_loss_settlement",sort:{key:"unaccounted",direction:"desc"},cols:COLS,
+  rows:function(){return ctx?(ctx.machines||[]):[];},
+  state:function(){return ctx?null:"Select a date and shift, then Load.";},
+  idle:"Select a date and shift, then Load.",
+  noData:"No OEE entries for this date and shift.",
+  info:function(n){return n+(n===1?" record":" records")+" · shift capacity "+ctx.capacity+" min";},
+  cell:function(k,m,i){
+    if(k==="machine")return machineCell(m);
+    if(k==="entries")return String(m.entries);
+    if(k==="unaccounted")return '<span class="erp-badge" data-status="'+(m.unaccounted>0?"warn":"ok")+'">'+hm(m.unaccounted)+'</span>';
+    if(k==="action")return '<button type="button" class="lsx-btn sm">Settle</button>';
+    return hm(m[k]);
+  },
+  onRow:function(m){openSettle(m);},
+  after:renderKpis});
+function renderList(){MT.render();}
+function setBody(msg){MT.setBody(msg);}
+
+/* ---- settlement history (role admin only; the API answers 403 for everyone else) ---- */
+var HIST={allowed:true,date:null,rows:null,state:"Loading..."};
+var ACTION_TXT={added:"Added",changed:"Changed",removed:"Removed"},ACTION_ST={added:"ok",changed:"warn",removed:"err"};
+function minTxt(v){return v==null?"-":hm(v);}
+var HCOLS=[
+  {key:"changed_at",label:"Settled at",width:170,val:function(r){return fmtStamp(r.changed_at);},sortv:function(r){return r.changed_at||"";}},
+  {key:"action",label:"Action",width:120,val:function(r){return ACTION_TXT[r.action]||r.action;},sortv:function(r){return r.action||"";}},
+  {key:"shift",label:"Shift",width:110,val:function(r){return r.shift||"";},sortv:function(r){return natKey(r.shift);}},
+  {key:"machine",label:"Machine",width:230,val:function(r){return ((r.machine_no||"")+" "+(r.machine_name||"")).trim();},sortv:function(r){return natKey(r.machine_no);}},
+  {key:"loss_code",label:"Code",width:100,val:function(r){return r.loss_code||"";},sortv:function(r){return natKey(r.loss_code);}},
+  {key:"loss_name",label:"Loss",width:300,val:function(r){return r.loss_name||"";},sortv:function(r){return String(r.loss_name||"").toLowerCase();},title:function(r){return r.loss_name||"";}},
+  {key:"loss_category",label:"Type",width:100,val:function(r){return String(r.loss_category||"").toUpperCase();},sortv:function(r){return String(r.loss_category||"");}},
+  {key:"old_minutes",label:"Before",width:120,val:function(r){return minTxt(r.old_minutes);},sortv:function(r){return r.old_minutes==null?-1:+r.old_minutes;}},
+  {key:"new_minutes",label:"After",width:120,val:function(r){return minTxt(r.new_minutes);},sortv:function(r){return r.new_minutes==null?-1:+r.new_minutes;}},
+  {key:"operator_name",label:"Operator",width:230,val:function(r){return r.operator_name||"";},sortv:function(r){return String(r.operator_name||"").toLowerCase();},title:function(r){return r.operator_name||"";}},
+  {key:"changed_by",label:"Settled by",width:160,val:function(r){return r.changed_by||"";},sortv:function(r){return String(r.changed_by||"").toLowerCase();}}
+];
+var HT=StdTable({p:"h",layoutKey:"NMTG_STANDARD_TABLE_V1:oee_loss_settlement_history",sort:{key:"changed_at",direction:"desc"},cols:HCOLS,
+  rows:function(){return HIST.rows||[];},
+  state:function(){return HIST.rows?null:HIST.state;},
+  idle:"",
+  noData:"No settlements saved for this day.",
+  info:function(n){return n+(n===1?" record":" records")+" · "+fmtDate(HIST.date)+" · both shifts";},
+  cell:function(k,r){
+    if(k==="changed_at")return esc(fmtStamp(r.changed_at));
+    if(k==="action")return '<span class="erp-badge" data-status="'+(ACTION_ST[r.action]||"info")+'">'+esc(ACTION_TXT[r.action]||r.action)+'</span>';
+    if(k==="machine")return machineCell(r);
+    if(k==="loss_code")return '<b>'+esc(r.loss_code)+'</b>';
+    if(k==="loss_category"){var t=String(r.loss_category||"").toUpperCase();return t?'<span class="lsx-type '+esc(t)+'">'+esc(t)+'</span>':'';}
+    if(k==="old_minutes")return r.old_minutes==null?'<span class="lsx-dim">-</span>':(r.action==="removed"?'<span class="lsx-strike">'+hm(r.old_minutes)+'</span>':hm(r.old_minutes));
+    if(k==="new_minutes")return r.new_minutes==null?'<span class="lsx-dim">-</span>':'<b>'+hm(r.new_minutes)+'</b>';
+    var v=r[k];return v?'<span class="erp-grid-ellipsis">'+esc(v)+'</span>':'<span class="lsx-dim">-</span>';
+  },
+  onRow:null});
+function loadHistory(date){
+  if(!HIST.allowed)return;
+  if(HIST.date!==date){HT.S.filters={};HT.S.page=1;}
+  HIST.date=date;HIST.rows=null;HIST.state="Loading...";HT.render();
+  fetch(API+"/history?entry_date="+encodeURIComponent(date),{credentials:"same-origin",cache:"no-store"})
+    .then(function(r){if(r.status===403){HIST.allowed=false;$("h-wrap").hidden=true;return null;}return r.json();})
+    .then(function(j){
+      if(!j)return;
+      $("h-wrap").hidden=false;
+      if(!j.success){HIST.state=esc(j.error||"History request failed.");HT.render();return;}
+      HIST.rows=j.rows||[];HT.render();
+    }).catch(function(){HIST.state="History request failed.";HT.render();});
 }
-function cellHtml(k,m,i){
-  if(k==="machine")return '<span class="erp-grid-ellipsis"><b>'+esc(m.machine_no)+'</b> <span class="lsx-mname">'+esc(m.machine_name||"")+'</span></span>';
-  if(k==="entries")return String(m.entries);
-  if(k==="unaccounted")return '<span class="erp-badge" data-status="'+(m.unaccounted>0?"warn":"ok")+'">'+hm(m.unaccounted)+'</span>';
-  if(k==="action")return '<button type="button" class="lsx-btn sm" data-i="'+i+'">Settle</button>';
-  return hm(m[k]);
-}
-function renderPager(n,pages){
-  var first=n?(T.page-1)*T.per+1:0,last=n?Math.min(n,T.page*T.per):0;
-  var opts=PAGE_SIZES.map(function(v){return '<option value="'+v+'"'+(v===T.per?' selected':'')+'>'+v+'</option>';}).join("");
-  $("t-pager").innerHTML='<div>Showing <strong>'+first+'</strong> - <strong>'+last+'</strong> of <strong>'+n+'</strong></div>'
-    +'<div class="nmtg-page-actions"><span>Rows</span><span class="lsx-per"><select id="t-per" data-nsel="sm" data-nsel-up="1" aria-label="Rows per page">'+opts+'</select></span>'
-    +'<button type="button" class="lsx-pbtn" id="t-prev" aria-label="Previous page"'+(T.page<=1?' disabled':'')+'><i class="pi pi-angle-left"></i></button>'
-    +'<span class="nmtg-page-label">Page <strong>'+T.page+'</strong> of <strong>'+pages+'</strong></span>'
-    +'<button type="button" class="lsx-pbtn" id="t-next" aria-label="Next page"'+(T.page>=pages?' disabled':'')+'><i class="pi pi-angle-right"></i></button></div>';
-  nselBuild($("t-per"));
-  $("t-per").onchange=function(){T.per=+this.value||25;T.page=1;renderList();};
-  $("t-prev").onclick=function(){if(T.page>1){T.page--;renderList();}};
-  $("t-next").onclick=function(){if(T.page<pages){T.page++;renderList();}};
-}
-function renderList(){
-  renderHead();
-  var vc=visibleCols();
-  $("t-colcount").textContent=vc.length+" columns visible";
-  $("t-clearf").hidden=!Object.keys(T.filters).length;
-  $("t-search-x").hidden=!T.search;
-  if(!ctx){renderKpis([]);$("t-info").textContent="Select a date and shift, then Load.";setBody("Select a date and shift, then Load.");renderPager(0,1);syncScroll();return;}
-  var all=ctx.machines||[],view=rowsView(),n=view.length;
-  var pages=Math.max(1,Math.ceil(n/T.per));if(T.page>pages)T.page=pages;
-  var slice=view.slice((T.page-1)*T.per,T.page*T.per);
-  renderKpis(view);
-  $("t-info").textContent=n+(n===1?" record":" records")+" · shift capacity "+ctx.capacity+" min";
-  if(!all.length){setBody("No OEE entries for this date and shift.");}
-  else if(!n){setBody("No records found");}
-  else{
-    var h="";
-    slice.forEach(function(m){var i=all.indexOf(m);
-      h+='<tr data-i="'+i+'">'+vc.map(function(o){return '<td data-key="'+o.key+'"'+(o.col.pinRight?' class="nmtg-pinned-right"':'')+' style="text-align:center">'+cellHtml(o.key,m,i)+'</td>';}).join("")+'</tr>';});
-    $("list").innerHTML=h;
-    $("list").querySelectorAll("tr[data-i]").forEach(function(tr){tr.onclick=function(){openSettle(ctx.machines[+this.getAttribute("data-i")]);};});
-  }
-  renderPager(n,pages);
-  syncScroll();
-}
+
 function load(){
   var date=$("f-date").value,shift=$("f-shift").value,key=date+"|"+shift;
-  if(T.key!==key){T.key=key;T.filters={};T.page=1;}
+  if(load.key!==key){load.key=key;MT.S.filters={};MT.S.page=1;}
   setBody('Loading...');
   fetch(API+"/context?entry_date="+date+"&shift="+encodeURIComponent(shift))
     .then(function(r){return r.json();})
@@ -447,118 +664,8 @@ function load(){
       var d=new Date();$("f-info").textContent="Updated "+pad(d.getHours())+":"+pad(d.getMinutes());
       renderList();
     }).catch(function(){setBody("Request failed.");});
+  loadHistory(date);
 }
-
-/* horizontal scroll arrows */
-function syncScroll(){var el=$("t-scroll");if(!el)return;$("t-sl").hidden=!(el.scrollLeft>2);$("t-sr").hidden=!(el.scrollWidth-el.clientWidth-el.scrollLeft>2);}
-$("t-scroll").addEventListener("scroll",syncScroll,{passive:true});
-window.addEventListener("resize",syncScroll);
-$("t-sl").onclick=function(){var el=$("t-scroll");el.scrollBy({left:-Math.max(240,el.clientWidth*0.6),behavior:"smooth"});};
-$("t-sr").onclick=function(){var el=$("t-scroll");el.scrollBy({left:Math.max(240,el.clientWidth*0.6),behavior:"smooth"});};
-
-/* toolbar */
-$("t-search").oninput=function(){T.search=this.value;T.page=1;closePops();renderList();};
-$("t-search-x").onclick=function(){T.search="";$("t-search").value="";T.page=1;renderList();};
-$("t-clearf").onclick=function(){T.filters={};T.page=1;renderList();};
-
-/* header: sort, filter, resize, drag to reorder */
-var RZ=null,DRAG=null;
-(function(){
-  var th=$("t-head");
-  th.addEventListener("click",function(e){
-    if(e.target.closest(".nmtg-column-resize"))return;
-    var f=e.target.closest("[data-filter]");if(f){e.stopPropagation();openFilter(f,f.getAttribute("data-filter"));return;}
-    var s=e.target.closest("[data-sort]");if(s){var k=s.getAttribute("data-sort");
-      T.sort={key:k,direction:(T.sort&&T.sort.key===k&&T.sort.direction==="asc")?"desc":"asc"};T.page=1;closePops();renderList();}
-  });
-  th.addEventListener("pointerdown",function(e){
-    var h=e.target.closest(".nmtg-column-resize");if(!h||e.button!==0)return;
-    e.preventDefault();e.stopPropagation();
-    var ths=[].slice.call(th.querySelectorAll("th[data-key]")),cws=ths.map(function(x){return Math.round(x.getBoundingClientRect().width);});
-    ths.forEach(function(x,i){x.style.width=cws[i]+"px";x.style.minWidth=cws[i]+"px";LAY.widths[x.getAttribute("data-key")]=cws[i];});
-    var cell=h.closest("th");RZ={key:h.getAttribute("data-resize"),x:e.clientX,w:cell.getBoundingClientRect().width,th:cell,h:h};
-    h.classList.add("on");document.body.classList.add("lsx-resizing");
-    try{h.setPointerCapture(e.pointerId);}catch(err){}
-  });
-  th.addEventListener("pointermove",function(e){
-    if(!RZ)return;var w=Math.max(48,Math.min(1600,Math.round(RZ.w+e.clientX-RZ.x)));
-    RZ.th.style.width=w+"px";RZ.th.style.minWidth=w+"px";LAY.widths[RZ.key]=w;
-  });
-  function stop(){if(!RZ)return;RZ.h.classList.remove("on");document.body.classList.remove("lsx-resizing");RZ=null;saveLay();syncScroll();}
-  th.addEventListener("pointerup",stop);th.addEventListener("pointercancel",stop);th.addEventListener("lostpointercapture",stop);
-  function clearMarks(){th.querySelectorAll(".nmtg-drop-left,.nmtg-drop-right").forEach(function(x){x.classList.remove("nmtg-drop-left","nmtg-drop-right");});}
-  th.addEventListener("dragstart",function(e){
-    var cell=e.target.closest&&e.target.closest("th");
-    if(RZ||!cell||cell.getAttribute("draggable")!=="true"){e.preventDefault();return;}
-    DRAG={from:cell.getAttribute("data-key"),over:null,side:null};
-    e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",DRAG.from);
-  });
-  th.addEventListener("dragover",function(e){
-    if(!DRAG)return;var cell=e.target.closest("th");clearMarks();
-    if(!cell||cell.getAttribute("draggable")!=="true"||cell.getAttribute("data-key")===DRAG.from){DRAG.over=null;return;}
-    e.preventDefault();var r=cell.getBoundingClientRect();
-    DRAG.over=cell.getAttribute("data-key");DRAG.side=e.clientX<r.left+r.width/2?"left":"right";
-    cell.classList.add(DRAG.side==="left"?"nmtg-drop-left":"nmtg-drop-right");
-  });
-  th.addEventListener("drop",function(e){
-    if(!DRAG)return;e.preventDefault();
-    if(DRAG.over){var order=orderedCols().map(function(o){return o.key;}).filter(function(k){return k!==DRAG.from;});
-      var ix=order.indexOf(DRAG.over);order.splice(ix+(DRAG.side==="right"?1:0),0,DRAG.from);LAY.order=order;saveLay();}
-    DRAG=null;renderList();
-  });
-  th.addEventListener("dragend",function(){DRAG=null;clearMarks();});
-})();
-
-/* popups: column filter + columns menu (same markup as the shared Vue table) */
-function popHost(){var w=$("t-popwrap");if(!w){w=document.createElement("div");w.id="t-popwrap";w.className="erp-grid-scope lsx-pophost";document.body.appendChild(w);}return w;}
-function closePops(){var w=$("t-popwrap");if(w)w.innerHTML="";}
-function closeFilter(){closePops();}
-function popsOpen(){var w=$("t-popwrap");return !!(w&&w.innerHTML);}
-function openFilter(btn,key){
-  if(!ctx)return;
-  var c=colByKey(key),r=btn.getBoundingClientRect(),w=popHost(),seen={},opts=[];
-  rowsWhere(key).forEach(function(m){var v=c.val(m);if(!seen[v]){seen[v]=1;opts.push(v);}});
-  opts.sort(function(a,b){var x=natKey(a),y=natKey(b);return x<y?-1:(x>y?1:0);});
-  var draft=(T.filters[key]||[]).slice(),q="";
-  var left=Math.max(8,Math.min(r.left-150,window.innerWidth-348)),top=Math.max(8,Math.min(r.bottom+4,window.innerHeight-450));
-  w.innerHTML='<div class="nmtg-filter-backdrop" id="fp-bd"><div class="nmtg-filter-popup" id="f-pop" role="dialog" aria-label="Filter '+c.label+'" style="top:'+top+'px;left:'+left+'px">'
-    +'<header class="nmtg-filter-head"><div><strong>'+c.label+'</strong><small>Filter values</small></div><button type="button" id="fp-x" aria-label="Close"><i class="pi pi-times"></i></button></header>'
-    +'<input type="text" class="nmtg-value-search" id="fp-q" placeholder="Search values..." autocomplete="off">'
-    +'<div class="nmtg-filter-buttons"><button type="button" id="fp-all">Select All</button><button type="button" id="fp-none">Deselect All</button></div>'
-    +'<div class="nmtg-filter-values" id="fp-vals"></div>'
-    +'<div class="nmtg-filter-footer"><button type="button" class="lsx-btn" id="fp-clear">Clear</button><button type="button" class="lsx-btn primary" id="fp-apply">Apply</button></div></div></div>';
-  function shown(){return opts.filter(function(v){return v.toLowerCase().indexOf(q.toLowerCase())>=0;});}
-  function draw(){var sv=shown();$("fp-vals").innerHTML=sv.length?sv.map(function(v){return '<label><input type="checkbox" value="'+esc(v)+'"'+(draft.indexOf(v)>=0?' checked':'')+'><span>'+(v===""?"(Blanks)":esc(v))+'</span></label>';}).join(""):'<div class="lsx-none">No values</div>';}
-  function apply(clear){if(clear||!draft.length)delete T.filters[key];else T.filters[key]=draft.slice();T.page=1;closePops();renderList();}
-  draw();
-  $("fp-bd").addEventListener("click",function(e){if(e.target===this)closePops();});
-  $("fp-x").onclick=closePops;
-  $("fp-q").oninput=function(){q=this.value;draw();};
-  $("fp-vals").addEventListener("change",function(e){var v=e.target.value;if(e.target.checked){if(draft.indexOf(v)<0)draft.push(v);}else{draft=draft.filter(function(x){return x!==v;});}});
-  $("fp-all").onclick=function(){draft=shown().slice();draw();};
-  $("fp-none").onclick=function(){draft=[];draw();};
-  $("fp-clear").onclick=function(){apply(true);};
-  $("fp-apply").onclick=function(){apply(false);};
-  $("fp-q").focus();
-}
-function openColumns(btn){
-  var r=btn.getBoundingClientRect(),w=popHost();
-  var left=Math.max(8,Math.min(r.right-320,window.innerWidth-328)),top=Math.max(8,Math.min(r.bottom+4,window.innerHeight-380));
-  function draw(){
-    var oc=orderedCols(),nv=oc.filter(function(o){return o.visible;}).length;
-    w.innerHTML='<div class="nmtg-filter-backdrop" id="cp-bd"><div class="nmtg-filter-popup nmtg-column-popup" id="c-pop" role="dialog" aria-label="Columns" style="top:'+top+'px;left:'+left+'px">'
-      +'<header class="nmtg-filter-head"><div><strong>Columns</strong><small>Show or hide</small></div><button type="button" id="cp-x" aria-label="Close columns"><i class="pi pi-times"></i></button></header>'
-      +'<button type="button" class="nmtg-column-reset" id="cp-reset">Reset column order and width</button>'
-      +'<div class="nmtg-filter-values">'+oc.map(function(o){var dis=o.col.hideable===false||(o.visible&&nv===1);
-        return '<label><input type="checkbox" data-col="'+o.key+'"'+(o.visible?' checked':'')+(dis?' disabled':'')+'><span>'+o.col.label+'</span></label>';}).join("")+'</div></div></div>';
-    $("cp-bd").addEventListener("click",function(e){if(e.target===this)closePops();});
-    $("cp-x").onclick=closePops;
-    $("cp-reset").onclick=function(){LAY.order=[];LAY.widths={};saveLay();renderList();draw();};
-    w.querySelectorAll("[data-col]").forEach(function(cb){cb.onchange=function(){LAY.visibility[this.getAttribute("data-col")]=this.checked;saveLay();renderList();draw();};});
-  }
-  draw();
-}
-$("t-cols").onclick=function(e){e.stopPropagation();openColumns(this);};
 
 /* ---- drawer ---- */
 function openSettle(m){
