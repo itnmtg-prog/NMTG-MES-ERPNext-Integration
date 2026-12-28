@@ -24,7 +24,7 @@ from permission_utils import (
 )
 
 _IST = timedelta(hours=5, minutes=30)
-def _to_ist(dt): return dt + _IST if dt else dt
+def _to_ist(dt): return dt  # DB stores IST; no shift
 
 
 data_view_bp = Blueprint("data_view", __name__)
@@ -5119,7 +5119,7 @@ def get_wip_summary_detail():
                 jci.item_name,
                 at.changed_by,
                 DATE_FORMAT(
-                    CONVERT_TZ(at.changed_at, '+00:00', '+05:30'),
+                    at.changed_at,
                     '%d-%m-%Y %h:%i %p'
                 ) AS changed_at_ist,
                 at.new_stage AS advanced_to
@@ -5127,7 +5127,7 @@ def get_wip_summary_detail():
             LEFT JOIN job_card_items jci
                 ON jci.job_card_no = at.job_card_no
             WHERE LOWER(TRIM(at.old_stage)) = LOWER(TRIM(%s))
-              AND DATE(CONVERT_TZ(at.changed_at, '+00:00', '+05:30')) = %s
+              AND DATE(at.changed_at) = %s
             ORDER BY at.changed_at ASC
         """, (process, detail_date))
 
