@@ -42,3 +42,4 @@ jms_full.log
 export_env/
 *.sql
 node_modules/
+_attendance_backups/
