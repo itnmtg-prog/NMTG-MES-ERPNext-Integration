@@ -43,3 +43,15 @@ export_env/
 *.sql
 node_modules/
 _attendance_backups/
+_backup*/
+*_backups/
+*_backup/
+*.bak
+*.bak_*
+*.bak-*
+*.bak.*
+*.BAK
+*.pushbak
+*.monbak
+*.orig
+*.before_*
