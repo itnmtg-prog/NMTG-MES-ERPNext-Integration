@@ -1111,6 +1111,10 @@ def data_job_card_filter_options():
         LIMIT 1
     ), '')
 """,
+            "forging_od": "CAST(ji.forging_od AS CHAR)",
+            "forging_id": "CAST(ji.forging_id AS CHAR)",
+            "forging_tl": "CAST(ji.forging_tl AS CHAR)",
+            "hrc": "COALESCE(ji.hrc, '')",
         }
 
         if column not in allowed_columns:
@@ -1227,6 +1231,10 @@ def data_job_card_filter_options():
             "item_name": "ji.item_name",
             "size": "ji.size",
             "part": "ji.part",
+            "forging_od": "CAST(ji.forging_od AS CHAR)",
+            "forging_id": "CAST(ji.forging_id AS CHAR)",
+            "forging_tl": "CAST(ji.forging_tl AS CHAR)",
+            "hrc": "COALESCE(ji.hrc, '')",
             "so_qty": "ji.so_qty",
             "actual_qty": "ji.actual_qty",
             "wip_status": "ji.wip_status",
