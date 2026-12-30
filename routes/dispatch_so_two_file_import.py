@@ -7,6 +7,7 @@ existing manual Advance SO allocation endpoint.
 
 import csv
 import io
+import itertools
 import json
 import os
 import posixpath
@@ -164,6 +165,50 @@ def _wo_report_records(raw):
 
 
 
+_EXCEL_ESCAPE = re.compile(r'_x([0-9A-Fa-f]{4})_')
+
+
+def _excel_text(value):
+    """Decode Excel _xHHHH_ escapes in one left-to-right pass; tidy each line.
+
+    A single pass makes _x005F_x000D_ decode to the literal text _x000D_: _x005F_
+    becomes the underscore and the scan resumes after it, at x000D_. Line breaks
+    are kept as a single \\n because _product() ends MODEL and SIZE at a break.
+    """
+    value = _EXCEL_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), value)
+    lines = (' '.join(line.split()) for line in re.split(r'\r\n|\r|\n', value))
+    return '\n'.join(line for line in lines if line)
+
+
+def _column_index(letters):
+    """Spreadsheet column order: A=1 ... Z=26, AA=27, so AA sorts after Z."""
+    index = 0
+    for char in letters.upper():
+        index = index * 26 + (ord(char) - 64)
+    return index
+
+
+def _size_like(value):
+    compact = re.sub(r'\s+', '', value.lower().replace('mm', '').replace('\u00f8', ''))
+    if not compact or len(value) > 25 or not re.search(r'\d', compact):
+        return False
+    return sum(c.isdigit() or c in 'x/-.*\u00d7' for c in compact) / len(compact) >= 0.7
+
+
+def _description_like(value):
+    letters = sum(c.isalpha() for c in value)
+    return len(value) >= 8 and ' ' in value.strip() and letters / len(value) >= 0.5
+
+
+def _column_profile(values):
+    """Fractions of non-blank values that look like sizes and like descriptions."""
+    values = [v for v in values if v]
+    if not values:
+        return 0.0, 0.0
+    return (sum(map(_size_like, values)) / len(values),
+            sum(map(_description_like, values)) / len(values))
+
+
 def _xlsx_rows(raw, max_rows=MAX_PREVIEW, *, limit=None):
     """Locate a single Sales Order table by its headers in the workbook."""
     from routes.dispatch_so_source_fields import sales_line
@@ -206,7 +251,7 @@ def _xlsx_rows(raw, max_rows=MAX_PREVIEW, *, limit=None):
             shared = []
             if 'xl/sharedStrings.xml' in files:
                 root = ET.fromstring(book.read('xl/sharedStrings.xml'))
-                shared = [''.join(t.text or '' for t in si.iter(EXCEL_NS + 't'))
+                shared = [_excel_text(''.join(t.text or '' for t in si.iter(EXCEL_NS + 't')))
                           for si in root.findall(EXCEL_NS + 'si')]
             book_xml = ET.fromstring(book.read('xl/workbook.xml'))
             props = book_xml.find(EXCEL_NS + 'workbookPr')
@@ -231,7 +276,7 @@ def _xlsx_rows(raw, max_rows=MAX_PREVIEW, *, limit=None):
                     kind = cell.get('t')
                     value = cell.findtext(EXCEL_NS + 'v', '')
                     if kind == 'inlineStr':
-                        value = ''.join(t.text or '' for t in cell.iter(EXCEL_NS + 't'))
+                        value = _excel_text(''.join(t.text or '' for t in cell.iter(EXCEL_NS + 't')))
                     elif kind == 's':
                         value = shared[int(value)]
                     elif kind == 'e':
@@ -264,10 +309,20 @@ def _xlsx_rows(raw, max_rows=MAX_PREVIEW, *, limit=None):
                         if missing_best is None or len(missing) < len(missing_best[1]):
                             missing_best = (location, missing)
                         continue
-                    # The old export labels the adjacent model and size fields identically.
-                    # Only that established J/L layout has a known interpretation.
-                    if set(heading['description']) == {'J', 'L'} and not heading['size_description']:
-                        heading['description'], heading['size_description'] = ['J'], ['L']
+                    # Some exports label the model and size fields identically. With
+                    # exactly two such columns, the left one is the description and the
+                    # right one the size, unless the data clearly says the reverse.
+                    if len(heading['description']) == 2 and not heading['size_description']:
+                        left, right = sorted(heading['description'], key=_column_index)
+                        sample = list(itertools.islice(rows, 50))
+                        rows = itertools.chain(sample, rows)
+                        sampled = [cells(r) for r in sample]
+                        left_size, left_desc = _column_profile([v.get(left, '') for v in sampled])
+                        right_size, right_desc = _column_profile([v.get(right, '') for v in sampled])
+                        if (left_size >= 0.6 and left_size > left_desc
+                                and right_desc >= 0.6 and right_desc > right_size):
+                            left, right = right, left
+                        heading['description'], heading['size_description'] = [left], [right]
                     ambiguous = ['%s (%s)' % (aliases[key][0], ', '.join(cols))
                                  for key, cols in heading.items() if len(cols) > 1
                                  and key not in ('original_amount', 'unclassified_amount')]
