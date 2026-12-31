@@ -5,6 +5,39 @@
    ========================================================================== */
 (function (window, document) {
   "use strict";
+
+  // NMTG_RANDOMUUID_POLYFILL_V1
+  // crypto.randomUUID exists only in secure contexts (HTTPS or localhost).
+  // Over the plain-HTTP LAN URL it is undefined, and every save that mints a
+  // request id throws. crypto.getRandomValues works in insecure contexts, so
+  // build an RFC 4122 v4 UUID from it. A native randomUUID is never replaced.
+  (function () {
+    try {
+      var c = window.crypto;
+      if (!c || typeof c.randomUUID === "function" ||
+          typeof c.getRandomValues !== "function") return;
+      var hex = [];
+      for (var i = 0; i < 256; i++) hex.push((i + 0x100).toString(16).slice(1));
+      var randomUUID = function () {
+        var b = c.getRandomValues(new Uint8Array(16));
+        b[6] = (b[6] & 0x0f) | 0x40; // version 4
+        b[8] = (b[8] & 0x3f) | 0x80; // variant 10xx
+        return hex[b[0]] + hex[b[1]] + hex[b[2]] + hex[b[3]] + "-" +
+          hex[b[4]] + hex[b[5]] + "-" + hex[b[6]] + hex[b[7]] + "-" +
+          hex[b[8]] + hex[b[9]] + "-" + hex[b[10]] + hex[b[11]] +
+          hex[b[12]] + hex[b[13]] + hex[b[14]] + hex[b[15]];
+      };
+      try {
+        Object.defineProperty(c, "randomUUID", {
+          value: randomUUID, configurable: true, writable: true, enumerable: false
+        });
+      } catch (_) { /* fall through to plain assignment */ }
+      if (typeof c.randomUUID !== "function") {
+        try { c.randomUUID = randomUUID; } catch (_) { /* leave page load intact */ }
+      }
+    } catch (_) { /* never break page load */ }
+  })();
+
   var ERP = window.ERP || {};
 
   ERP.$  = function (sel, root) { return (root || document).querySelector(sel); };
