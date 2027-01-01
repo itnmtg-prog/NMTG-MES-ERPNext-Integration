@@ -1460,3 +1460,136 @@ mark { background: var(--hit); padding: 0 1px; border-radius: 2px; }
   color: #64748b !important;
   font-weight: 700 !important;
 }
+
+/* BOM_REVIEW_MOVE_V1: verdicts, sign-off and move dialog */
+.pm-rv,
+.pm-rv-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.pm-rv-mark {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #cbd5e1;
+  background: #fff;
+}
+
+.pm-rv-mark.pm-rv-correct { background: var(--pm-green); border-color: var(--pm-green); }
+.pm-rv-mark.pm-rv-incorrect { background: var(--pm-red); border-color: var(--pm-red); }
+
+.pm-rv-btn {
+  height: 24px;
+  min-width: 26px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #fff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pm-rv-btn:disabled { opacity: .45; cursor: not-allowed; }
+.pm-rv-btn:hover:not(:disabled) { border-color: var(--pm-accent); color: var(--pm-accent); }
+.pm-rv-yes.active { background: var(--pm-green-soft); border-color: var(--pm-green); color: var(--pm-green); }
+.pm-rv-no.active { background: var(--pm-red-soft); border-color: var(--pm-red); color: var(--pm-red); }
+
+.pm-rv-chip {
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 800;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.pm-rv-chip-in_review { background: var(--pm-amber-soft); color: var(--pm-amber); }
+.pm-rv-chip-correct,
+.pm-rv-chip-corrected { background: var(--pm-green-soft); color: var(--pm-green); }
+.pm-rv-chip-incorrect { background: var(--pm-red-soft); color: var(--pm-red); }
+
+.pm-rv-form {
+  display: flex;
+  gap: 8px;
+  padding: 8px 14px 8px 108px;
+  background: var(--pm-red-soft);
+  border-bottom: 1px solid #fecaca;
+}
+
+.pm-rv-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--pm-border);
+  border-radius: var(--pm-radius);
+  font: inherit;
+  font-size: 13px;
+}
+
+.pm-rv-form .pm-btn:disabled,
+#pm-move-modal .pm-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Rows carry a varying number of cells, so extra ones take automatic columns
+   instead of wrapping onto a second line. */
+@media (min-width: 761px) {
+  .pm-tree-line.pm-rv-row {
+    grid-template-columns: 28px 92px 138px minmax(140px, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: auto;
+  }
+}
+
+.pm-move-line { font-size: 13px; line-height: 1.6; margin-bottom: 12px; color: var(--pm-ink); }
+
+.pm-move-targets {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--pm-border);
+  border-radius: var(--pm-radius);
+}
+
+.pm-move-target {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid #eef2f7;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pm-move-target .pm-tree-desc { flex: 1; min-width: 0; }
+.pm-move-target:hover:not(:disabled) { background: #f8fbff; }
+.pm-move-target.selected { background: var(--pm-accent-soft); box-shadow: inset 4px 0 0 var(--pm-accent); }
+.pm-move-target:disabled { opacity: .6; cursor: not-allowed; }
+.pm-move-why { color: var(--pm-amber); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.pm-move-none { padding: 12px; font-size: 12px; color: var(--pm-ink-muted); }
+
+.pm-move-effect { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.pm-move-effect > div { border: 1px solid var(--pm-border); border-radius: var(--pm-radius); padding: 8px 12px; }
+.pm-move-effect label { display: block; font-size: 11px; color: var(--pm-ink-muted); }
+.pm-move-effect span { font-family: var(--pm-mono); font-size: 16px; font-weight: 800; color: var(--pm-ink); }
+
+.pm-move-warning {
+  display: none;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: var(--pm-radius);
+  background: var(--pm-amber-soft);
+  color: var(--pm-amber);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pm-move-error { min-height: 16px; margin-top: 8px; color: var(--pm-red); font-size: 12px; font-weight: 700; }

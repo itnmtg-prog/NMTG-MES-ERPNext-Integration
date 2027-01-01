@@ -1721,6 +1721,51 @@
   </div>
 </div>
 
+<!-- Move BOM line Modal: BOM_REVIEW_MOVE_V1 -->
+<div class="pm-modal-overlay" id="pm-move-modal">
+  <div class="pm-modal" style="max-width: 620px">
+    <div class="pm-modal-header">
+      <h3>Move BOM Line</h3>
+      <button
+        onclick="pmCloseMoveDialog()"
+        aria-label="Close"
+        style="
+          background: rgba(255, 255, 255, 0.15);
+          border: none;
+          color: #fff;
+          border-radius: 4px;
+          padding: 4px 10px;
+          cursor: pointer;
+        "
+      >
+        ✕
+      </button>
+    </div>
+    <div class="pm-modal-body">
+      <div class="pm-move-line" id="pm-move-line"></div>
+      <div class="pm-form-group">
+        <label for="pm-move-search">New parent *</label>
+        <input type="text" id="pm-move-search" placeholder="Search item code or description" autocomplete="off" />
+      </div>
+      <div class="pm-move-targets" id="pm-move-targets"></div>
+      <div class="pm-move-effect">
+        <div><label>Effective quantity now</label><span id="pm-move-before">—</span></div>
+        <div><label>After the move</label><span id="pm-move-after">—</span></div>
+      </div>
+      <div class="pm-move-warning" id="pm-move-warning"></div>
+      <div class="pm-form-group">
+        <label for="pm-move-reason">Reason *</label>
+        <input type="text" id="pm-move-reason" maxlength="1000" placeholder="Why does this line belong there?" />
+      </div>
+      <div class="pm-move-error" id="pm-move-error" role="alert"></div>
+    </div>
+    <div class="pm-modal-footer">
+      <button class="pm-btn pm-btn-secondary" onclick="pmCloseMoveDialog()">Cancel</button>
+      <button class="pm-btn pm-btn-primary" id="pm-move-confirm" onclick="pmConfirmMove()" disabled>Confirm move</button>
+    </div>
+  </div>
+</div>
+
 <!-- Upload Modal -->
 <div class="pm-modal-overlay" id="upload-modal">
   <div class="pm-modal" style="max-width: 860px; width: 95vw">
