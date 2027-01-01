@@ -59,6 +59,29 @@ FORGING_SELECT = f"""
     {WEIGHT_SELECT}
 """
 
+# PAGE5_CHALLAN_NO_V1: challan for the job card's current process, only while
+# that process is still out at the vendor. NULL again once the stage moves on.
+# Needs only the ji alias, so the SELECTs and the filters share it.
+CHALLAN_NO_SQL = """(
+    SELECT c.challan_no
+      FROM jobwork_challan_item ci
+      JOIN jobwork_challan c ON c.id = ci.challan_id
+      JOIN job_card_process_days p
+        ON p.job_card_no = ci.job_card_no
+       AND LOWER(REPLACE(p.process_name, ' ', ''))
+           = LOWER(REPLACE(COALESCE(ji.wip_status, ''), ' ', ''))
+     WHERE ci.job_card_no = ji.job_card_no
+       AND p.is_subcontract = 1
+       AND p.is_completed = 0
+       AND LOWER(REPLACE(c.processing_type, ' ', ''))
+           LIKE CONCAT('%', LOWER(REPLACE(COALESCE(ji.wip_status, ''), ' ', '')), '%')
+     ORDER BY c.id DESC
+     LIMIT 1
+)"""
+# The same challan's id, for the link to Job Work Challan. Derived from the
+# query above so the two can never point at different challans.
+CHALLAN_ID_SQL = CHALLAN_NO_SQL.replace("SELECT c.challan_no", "SELECT c.id", 1)
+
 def page5_forging_editable_fields(cursor, role, user_id):
     # PAGE5_FORGING_ALL_USERS_V1: every signed-in user except Plant Head (Remarks only).
     if not user_id or role == "plant_head":
@@ -1027,6 +1050,7 @@ def data_job_card_filter_options():
         allowed_columns = {
             "cut_size": "COALESCE(NULLIF(TRIM(ji.cutting_size), ''), '')",  # PAGE5_CUT_SIZE_AND_BLANK_FIX_V1
             "hrc": "COALESCE(NULLIF(TRIM(ji.hrc), ''), '')",  # PAGE5_HRC_V1
+            "challan_no": f"COALESCE({CHALLAN_NO_SQL}, '')",  # PAGE5_CHALLAN_NO_V1
             "is_priority": "CASE WHEN COALESCE(ji.is_priority, 0) = 1 THEN 'Yes' ELSE 'No' END",
             "job_card_no": "jc.job_card_no",
             "waiting_for_jc": "''",
@@ -1235,6 +1259,7 @@ def data_job_card_filter_options():
             "forging_id": "CAST(ji.forging_id AS CHAR)",
             "forging_tl": "CAST(ji.forging_tl AS CHAR)",
             "hrc": "COALESCE(ji.hrc, '')",
+            "challan_no": f"COALESCE({CHALLAN_NO_SQL}, '')",  # PAGE5_CHALLAN_NO_V1
             "so_qty": "ji.so_qty",
             "actual_qty": "ji.actual_qty",
             "wip_status": "ji.wip_status",
@@ -1693,6 +1718,7 @@ def data_job_cards():
 
         allowed_sorts = {
             "is_priority": "COALESCE(ji.is_priority, 0)",
+            "challan_no": CHALLAN_NO_SQL,  # PAGE5_CHALLAN_NO_V1
             "job_card_no": "jc.job_card_no",
             "so_no": "jc.so_no",
             "customer_name": "jc.customer_name",
@@ -1815,6 +1841,7 @@ def data_job_cards():
         excel_filter_columns = {
             "cut_size": "COALESCE(NULLIF(TRIM(ji.cutting_size), ''), '')",  # PAGE5_CUT_SIZE_AND_BLANK_FIX_V1
             "hrc": "COALESCE(NULLIF(TRIM(ji.hrc), ''), '')",  # PAGE5_HRC_V1
+            "challan_no": f"COALESCE({CHALLAN_NO_SQL}, '')",  # PAGE5_CHALLAN_NO_V1
             "is_priority": "CASE WHEN COALESCE(ji.is_priority, 0) = 1 THEN 'Yes' ELSE 'No' END",
             "job_card_no": "jc.job_card_no",
             "so_no": "jc.so_no",
@@ -2641,6 +2668,8 @@ def data_job_cards():
                     COALESCE(NULLIF(ji.material, ''), '') AS material,
                     COALESCE(NULLIF(TRIM(ji.cutting_size), ''), '') AS cut_size,
                     COALESCE(NULLIF(TRIM(ji.hrc), ''), '') AS hrc,
+                    {CHALLAN_NO_SQL} AS challan_no,
+                    {CHALLAN_ID_SQL} AS challan_id,
                     {FORGING_SELECT},
                     ji.so_qty,
                     ji.actual_qty,
@@ -2985,6 +3014,8 @@ def data_job_cards():
                    ) AS material,
                    COALESCE(NULLIF(TRIM(ji.cutting_size), ''), '') AS cut_size, ji.so_qty, ji.actual_qty,
                    COALESCE(NULLIF(TRIM(ji.hrc), ''), '') AS hrc,
+                   {CHALLAN_NO_SQL} AS challan_no,
+                   {CHALLAN_ID_SQL} AS challan_id,
                    {FORGING_SELECT},
                    ji.wip_status,
                    COALESCE(ji.rm_hold_reason, '') AS rm_hold_reason,
