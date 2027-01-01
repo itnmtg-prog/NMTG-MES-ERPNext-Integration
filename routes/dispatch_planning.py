@@ -1513,7 +1513,6 @@ def rows(*, read_only=False):
               AND NULLIF(TRIM(work_order_no), '') IS NOT NULL
         """)
 
-        verified_groups = {}
         # NMTG_VERIFIED_SO_REPORT_QTY_V1
         verified_qty_groups = {}
 
@@ -1523,21 +1522,10 @@ def rows(*, read_only=False):
 
             key = (so_key, wo_key)
 
-            verified_groups.setdefault(key, set()).add(
-                str(jc['so_date'])[:10]
-            )
-
             if jc.get('so_report_qty') is not None:
                 verified_qty_groups.setdefault(key, set()).add(
                     int(jc['so_report_qty'])
                 )
-
-        # Conflicting dates are excluded, never guessed.
-        verified_csv_dates = {
-            key: next(iter(values))
-            for key, values in verified_groups.items()
-            if len(values) == 1
-        }
 
         verified_csv_quantities = {
             key: next(iter(values))
@@ -1572,22 +1560,68 @@ def rows(*, read_only=False):
             if len(values) == 1
         }
 
+        # NMTG_SO_DATE_EXCEL_THEN_WO_REPORT_V1
+        # SO Date: SO Excel (all batches, newest batch wins, item match preferred),
+        # else WO report (SO+WO, else SO), else blank. Never job_cards.
+        from collections import defaultdict
+        from routes.dispatch_so_two_file_import import _wo_key
+        so_keys = sorted({str(r.get('so_no') or '').strip().upper() for r in data} - {''})
+        excel_so_lines = defaultdict(list)
+        report_so_lines = defaultdict(list)
+        for offset in range(0, len(so_keys), 500):
+            subset = so_keys[offset:offset + 500]
+            marks = ','.join(['%s'] * len(subset))
+            cursor.execute(f"""
+                SELECT UPPER(TRIM(so_no)) AS so, UPPER(TRIM(COALESCE(item_code, ''))) AS item,
+                       batch_id, so_date
+                FROM dispatch_so_source_lines
+                WHERE so_date IS NOT NULL AND UPPER(TRIM(so_no)) IN ({marks})
+            """, tuple(subset))
+            for line in cursor.fetchall() or []:
+                excel_so_lines[line['so']].append(line)
+            cursor.execute(f"""
+                SELECT UPPER(TRIM(so_no)) AS so, work_order_no, batch_id, so_date
+                FROM dispatch_wo_so_source_lines
+                WHERE so_date IS NOT NULL AND UPPER(TRIM(so_no)) IN ({marks})
+            """, tuple(subset))
+            for line in cursor.fetchall() or []:
+                line['wo'] = _wo_key(line['work_order_no'])
+                report_so_lines[line['so']].append(line)
+
+        def newest_single_date(lines):
+            if not lines:
+                return None
+            top = max(line['batch_id'] for line in lines)
+            dates = {str(line['so_date'])[:10] for line in lines if line['batch_id'] == top}
+            return next(iter(dates)) if len(dates) == 1 else None
+
+        def resolve_so_date(record):
+            so_key = str(record.get('so_no') or '').strip().upper()
+            item = str(record.get('parent_code') or '').strip().upper()
+            lines = excel_so_lines.get(so_key, [])
+            matched = [line for line in lines if item and line['item'] == item]
+            value = newest_single_date(matched or lines)
+            if value:
+                return value, 'SO Excel (SO + item)' if matched else 'SO Excel (SO only)'
+            lines = report_so_lines.get(so_key, [])
+            wo = _wo_key(record.get('work_order_no'))
+            matched = [line for line in lines if wo and line['wo'] == wo]
+            value = newest_single_date(matched or lines)
+            if value:
+                return value, 'WO report (SO + WO)' if matched else 'WO report (SO only)'
+            return None, None
+
         for record in data:
             so_date, dd, ambiguous = imported_dates(
                 record.get('so_no')
             )
+            so_date, record['so_date_source'] = resolve_so_date(record)
 
-            # Prefer exact verified SO/WO dates from WO CSV.
-            # Never substitute an unverified Job Card date.
+            # job_cards dates never override the resolved SO Date.
             csv_key = (
                 str(record.get('so_no') or '').strip().upper(),
                 str(record.get('work_order_no') or '').strip().upper()
             )
-
-            verified_date = verified_csv_dates.get(csv_key)
-
-            if verified_date:
-                so_date = verified_date
 
             record['so_date'] = so_date
             record['so_report_qty'] = verified_csv_quantities.get(
@@ -1678,6 +1712,10 @@ def rows(*, read_only=False):
                 uploaded = source.get(field)
                 if record[flag] or (saved and uploaded and saved != uploaded):
                     date_conflicts.add(field)
+                if field == 'so_date':
+                    # Keep the SO Date resolved above (SO Excel, else WO report).
+                    # No job_cards fallback, no blanking on conflict.
+                    continue
                 record[output] = None if field in date_conflicts else uploaded or saved
             record.update(
                 source_dd_ambiguous=('delivery_date' in date_conflicts or (not source.get('batch_id') and record['source_dd_ambiguous'])),

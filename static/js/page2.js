@@ -231,6 +231,7 @@ async function loadBom() {
     if (empty) empty.style.display = "none";
 
     pmTotal = data.total || 0;
+    pmReviewPerms = data.permissions || pmReviewPerms;
 
     data.data.forEach(bom => {
       tree.appendChild(createBomRow(bom));
@@ -412,6 +413,9 @@ function bindNestedItemClicks(container) {
 function createBomRow(bom) {
   const wrap = document.createElement("div");
   wrap.className = "pm-tree-block";
+  wrap.dataset.rootCode = bom.parent_code || "";
+  wrap.dataset.bomNo = bom.bom_no || "";
+  wrap.dataset.structureVersion = bom.assembly_review ? bom.assembly_review.structure_version : 0;
 
   const buyItems = bom.buy_items || [];
   const makeItems = bom.make_items || [];
@@ -420,7 +424,7 @@ function createBomRow(bom) {
   const bomId = `bom-${String(bom.bom_no || bom.parent_code || Math.random()).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
   wrap.innerHTML = `
-    <div class="pm-tree-line pm-tree-bom-row" data-toggle-target="${bomId}">
+    <div class="pm-tree-line pm-tree-bom-row pm-rv-row" data-toggle-target="${bomId}">
       <button type="button" class="pm-tree-toggle" aria-label="Expand">+</button>
       <span class="pm-tree-bom">${esc(bom.bom_no || "NO BOM")}</span>
       <span class="pm-tree-code pm-tree-clickable" data-item-code="${esc(bom.parent_code)}">${esc(bom.parent_code || "")}</span>
@@ -430,11 +434,12 @@ function createBomRow(bom) {
       <span class="pm-tree-badge pm-tree-badge-assembly">${esc(bom.parent_type || "ASSEMBLY")}</span>
       <button type="button" class="pm-flow-btn" data-flow-bom="${esc(bom.bom_no || "")}" onclick="window.pmOpenManufacturingFlow && window.pmOpenManufacturingFlow(this, event)">Manufacturing Flow</button>
       <span class="pm-tree-count">${totalParts} part${totalParts !== 1 ? "s" : ""}</span>
+      ${renderPmAssemblyReview(bom.parent_code, bom.assembly_review)}
     </div>
 
     <div class="pm-tree-children" id="${bomId}">
-      ${renderPmTreeGroup("A / MAKE ITEMS", makeItems.map(item => renderPmMakeNode(item)))}
-      ${renderPmTreeGroup("I / BUY ITEMS", buyItems.map(item => renderPmBuyNode(item)))}
+      ${renderPmTreeGroup("A / MAKE ITEMS", makeItems.map(item => renderPmMakeNode(item, bom.parent_code)))}
+      ${renderPmTreeGroup("I / BUY ITEMS", buyItems.map(item => renderPmBuyNode(item, bom.parent_code)))}
     </div>
   `;
 
@@ -451,11 +456,11 @@ function renderPmTreeGroup(title, rows) {
   `;
 }
 
-function renderPmBuyNode(item) {
+function renderPmBuyNode(item, parentCode) {
   const nodeId = `buy-${String(item.child_code || Math.random()).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
   return `
-    <div class="pm-tree-line pm-tree-level-1 pm-tree-buy-row" data-toggle-target="${nodeId}">
+    <div class="pm-tree-line pm-tree-level-1 pm-tree-buy-row pm-rv-row" data-toggle-target="${nodeId}">
       <button type="button" class="pm-tree-toggle pm-tree-leaf" aria-label="No children">•</button>
       <span class="pm-tree-bom">${esc(item.bom_no || "")}</span>
       <span class="pm-tree-code pm-tree-clickable" data-item-code="${esc(item.child_code)}">${esc(item.child_code || "")}</span>
@@ -464,11 +469,12 @@ function renderPmBuyNode(item) {
       ${renderAltBadge(item)}
       <span class="pm-tree-qty">${formatBomQty(item.quantity)} ${esc(item.uom || "Nos.")}</span>
       ${item.cutting_size ? `<span class="pm-tree-cutting">Cutting Size - ${esc(item.cutting_size)}</span>` : ""}
+      ${renderPmLineControls(item, parentCode)}
     </div>
   `;
 }
 
-function renderPmMakeNode(item) {
+function renderPmMakeNode(item, parentCode) {
   const codeSafe = String(item.child_code || Math.random()).replace(/[^a-zA-Z0-9_-]/g, "_");
   const nodeId = `make-${codeSafe}`;
   const procId = `proc-${codeSafe}`;
@@ -478,13 +484,14 @@ function renderPmMakeNode(item) {
 
   return `
     <div class="pm-tree-node">
-      <div class="pm-tree-line pm-tree-level-1 pm-tree-make-row" data-toggle-target="${nodeId}">
+      <div class="pm-tree-line pm-tree-level-1 pm-tree-make-row pm-rv-row" data-toggle-target="${nodeId}">
         <button type="button" class="pm-tree-toggle" aria-label="Expand">+</button>
         <span class="pm-tree-bom">${esc(item.bom_no || "")}</span>
         <span class="pm-tree-code pm-tree-clickable" data-item-code="${esc(item.child_code)}">${esc(item.child_code || "")}</span>
         <span class="pm-tree-desc" title="${esc(item.child_desc || "")}">${esc(item.child_desc || "—")}</span>
         <span class="pm-tree-badge pm-tree-badge-make">MAKE</span>
         <span class="pm-tree-qty">${formatBomQty(item.quantity)} ${esc(item.uom || "Nos.")}</span>
+        ${renderPmLineControls(item, parentCode)}
       </div>
 
       <div class="pm-tree-children" id="${nodeId}">
@@ -501,11 +508,14 @@ function renderPmMakeNode(item) {
         <div class="pm-tree-line pm-tree-level-2 pm-tree-section-row" data-toggle-target="${rawId}">
           <button type="button" class="pm-tree-toggle" aria-label="Expand">+</button>
           <span class="pm-tree-section-name">${esc(item.raw_material_title || "Raw Materials")}</span>
-          <span class="pm-tree-count">${rawRows.length} item${rawRows.length !== 1 ? "s" : ""}</span>
+          <span style="display:flex;gap:8px;align-items:center;">
+            <span class="pm-tree-count">${rawRows.length} item${rawRows.length !== 1 ? "s" : ""}</span>
+            ${renderPmAssemblyReview(item.child_code, item.assembly_review)}
+          </span>
         </div>
 
         <div class="pm-tree-children" id="${rawId}">
-          ${rawRows.length ? rawRows.map(renderPmRawNode).join("") : `<div class="pm-tree-empty-line pm-tree-level-3">No raw material found</div>`}
+          ${rawRows.length ? rawRows.map(raw => renderPmRawNode(raw, item.child_code)).join("") : `<div class="pm-tree-empty-line pm-tree-level-3">No raw material found</div>`}
         </div>
       </div>
     </div>
@@ -522,7 +532,7 @@ function renderPmProcessNode(process) {
   `;
 }
 
-function renderPmRawNode(raw) {
+function renderPmRawNode(raw, parentCode) {
   // PROCESS_MASTER_RAW_QTY_UOM_HIDE_V1
   const isAlt = raw && (
     raw.is_alternate === 1 ||
@@ -531,7 +541,7 @@ function renderPmRawNode(raw) {
   );
 
   return `
-    <div class="pm-tree-line pm-tree-level-3 pm-tree-raw-row">
+    <div class="pm-tree-line pm-tree-level-3 pm-tree-raw-row pm-rv-row">
       <button type="button" class="pm-tree-toggle pm-tree-leaf" aria-label="No children"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#1d4ed8;"></span></button>
       <span class="pm-tree-bom">${esc(raw.bom_no || "")}</span>
       <span class="pm-tree-code pm-tree-clickable" data-item-code="${esc(raw.child_code)}">${esc(raw.child_code || "")}</span>
@@ -543,13 +553,364 @@ function renderPmRawNode(raw) {
       </span>
 
       ${raw.cutting_size ? `<span class="pm-tree-cutting">Cutting Size - ${esc(raw.cutting_size)}</span>` : ""}
+      ${renderPmLineControls(raw, parentCode)}
     </div>
   `;
 }
+
+/* BOM_REVIEW_MOVE_V1_START
+   Verdict per BOM line, assembly sign-off, and moving a line to another parent.
+   The server enforces every rule again; this only renders and asks. */
+let pmReviewPerms = { review: false, move: false };
+let pmMoveState = null;
+
+const PM_REVIEW_LABELS = {
+  PENDING: "Not reviewed",
+  IN_REVIEW: "In review",
+  CORRECT: "Correct",
+  INCORRECT: "Incorrect",
+  CORRECTED: "Corrected",
+};
+
+// crypto.randomUUID only exists on https and localhost, and this page is also
+// opened over http at the LAN address. getRandomValues works on both.
+function pmNewRequestId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function pmVerdictTitle(review) {
+  if (!review) return "Not reviewed";
+  const word = review.verdict === "CORRECT" ? "Correct" : "Incorrect";
+  const who = review.reviewer || "Unknown reviewer";
+  return `${word} · ${who} · ${review.reviewed_at}${review.remark ? " · " + review.remark : ""}`;
+}
+
+function pmLineControlsInner(linkId, review, isAlternate) {
+  const verdict = review ? review.verdict : "";
+  const mark = `<span class="pm-rv-mark ${verdict ? "pm-rv-" + verdict.toLowerCase() : ""}" title="${esc(pmVerdictTitle(review))}"></span>`;
+  const verdictButtons = pmReviewPerms.review ? `
+    <button type="button" class="pm-rv-btn pm-rv-yes ${verdict === "CORRECT" ? "active" : ""}" data-rv-action="correct" title="Mark correct" aria-label="Mark correct">✓</button>
+    <button type="button" class="pm-rv-btn pm-rv-no ${verdict === "INCORRECT" ? "active" : ""}" data-rv-action="incorrect" title="Mark incorrect" aria-label="Mark incorrect">✕</button>` : "";
+  const moveButton = pmReviewPerms.move ? `
+    <button type="button" class="pm-rv-btn pm-rv-move" data-rv-action="move" ${isAlternate
+      ? 'disabled title="Alternates move with their primary line"'
+      : 'title="Move to another parent"'}>Move</button>` : "";
+  return mark + verdictButtons + moveButton;
+}
+
+function renderPmLineControls(item, parentCode) {
+  if (!item.link_id) return "";
+  const isAlt = String(item.is_alternate || "") === "1";
+  return `<span class="pm-rv" data-rv-link="${esc(item.link_id)}" data-rv-parent="${esc(parentCode)}" data-rv-alt="${isAlt ? 1 : 0}" data-rv-remark="${esc(item.review ? item.review.remark : "")}">${pmLineControlsInner(item.link_id, item.review, isAlt)}</span>`;
+}
+
+function pmAssemblyReviewInner(review) {
+  const label = PM_REVIEW_LABELS[review.status] || review.status;
+  const final = ["CORRECT", "INCORRECT", "CORRECTED"].includes(review.status);
+  const ready = review.total > 0 && review.reviewed === review.total;
+  const text = final ? label : `${label} ${review.reviewed} of ${review.total}`;
+  const title = final
+    ? `Signed off by ${review.reviewer || "Unknown reviewer"} · ${review.reviewed_at}`
+    : `${review.reviewed} of ${review.total} lines have a verdict, ${review.incorrect} incorrect`;
+  const button = pmReviewPerms.review && !final ? `
+    <button type="button" class="pm-rv-btn pm-rv-sign" data-rv-action="signoff" ${ready ? "" : "disabled"}
+      title="${ready ? "Sign off this BOM" : "Every line needs a verdict first"}">Mark BOM reviewed</button>` : "";
+  return `<span class="pm-rv-chip pm-rv-chip-${esc(review.status.toLowerCase())}" title="${esc(title)}">${esc(text)}</span>${button}`;
+}
+
+function renderPmAssemblyReview(code, review) {
+  if (!review || !review.total) return "";
+  return `<span class="pm-rv-head" data-rv-assembly="${esc(code)}">${pmAssemblyReviewInner(review)}</span>`;
+}
+
+async function pmReviewPost(url, body) {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return await res.json();
+  } catch (e) {
+    return { success: false, error: "Could not reach the server. Try again." };
+  }
+}
+
+// The same sub-assembly can be on screen under several BOMs.
+function pmApplyAssemblyReview(code, review) {
+  document.querySelectorAll(`[data-rv-assembly="${CSS.escape(code)}"]`).forEach(el => {
+    el.innerHTML = pmAssemblyReviewInner(review);
+  });
+}
+
+function pmApplyLineReview(linkId, review) {
+  document.querySelectorAll(`[data-rv-link="${CSS.escape(String(linkId))}"]`).forEach(el => {
+    el.dataset.rvRemark = review ? review.remark : "";
+    el.innerHTML = pmLineControlsInner(linkId, review, el.dataset.rvAlt === "1");
+  });
+}
+
+async function pmSaveVerdict(controls, verdict, remark) {
+  const linkId = controls.dataset.rvLink;
+  const data = await pmReviewPost(`/api/bom/link/${linkId}/review`, {
+    verdict, remark, parent_code: controls.dataset.rvParent,
+  });
+  if (!data.success) {
+    showToast(data.error || "Could not save the verdict.", "error");
+    return false;
+  }
+  pmApplyLineReview(linkId, data.review);
+  pmApplyAssemblyReview(data.parent_code, data.assembly_review);
+  return true;
+}
+
+function pmCloseRemarkForm(line) {
+  const form = line.nextElementSibling;
+  if (form && form.classList.contains("pm-rv-form")) form.remove();
+}
+
+function pmOpenRemarkForm(controls) {
+  const line = controls.closest(".pm-tree-line");
+  const existing = line.nextElementSibling;
+  if (existing && existing.classList.contains("pm-rv-form")) {
+    existing.remove();
+    return;
+  }
+  const form = document.createElement("div");
+  form.className = "pm-rv-form";
+  form.innerHTML = `
+    <input type="text" maxlength="1000" placeholder="What is wrong with this line? (required)" aria-label="Remark" />
+    <button type="button" class="pm-btn pm-btn-danger" data-rv-form="save" disabled>Save as incorrect</button>
+    <button type="button" class="pm-btn pm-btn-secondary" data-rv-form="cancel">Cancel</button>`;
+  line.after(form);
+
+  const input = form.querySelector("input");
+  const save = form.querySelector('[data-rv-form="save"]');
+  const refresh = () => { save.disabled = !input.value.trim(); };
+  const submit = async () => {
+    if (save.disabled) return;
+    save.disabled = true;
+    if (await pmSaveVerdict(controls, "INCORRECT", input.value.trim())) form.remove();
+    else refresh();
+  };
+  input.value = controls.dataset.rvRemark || "";
+  refresh();
+  input.addEventListener("input", refresh);
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter") submit();
+    if (e.key === "Escape") form.remove();
+  });
+  save.addEventListener("click", submit);
+  form.querySelector('[data-rv-form="cancel"]').addEventListener("click", () => form.remove());
+  input.focus();
+}
+
+async function pmSignOffAssembly(head) {
+  const code = head.dataset.rvAssembly;
+  const data = await pmReviewPost(`/api/bom/item/${encodeURIComponent(code)}/review`, {});
+  if (!data.success) {
+    showToast(data.error || "Could not sign off this BOM.", "error");
+    return;
+  }
+  pmApplyAssemblyReview(code, data.assembly_review);
+  showToast(`${code} signed off: ${PM_REVIEW_LABELS[data.assembly_review.status]}`, "success");
+}
+
+// Re-read one BOM from the server and keep whatever was expanded open.
+async function pmReloadBomBlock(block) {
+  const bomNo = block.dataset.bomNo;
+  const params = new URLSearchParams({ q: bomNo, bom_level: "all", page: 1, per_page: 5 });
+  if (pmFilters.make_buy) params.set("make_buy", pmFilters.make_buy);
+  try {
+    const res = await fetch(`/api/bom/bom_tree_nested?${params}`);
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error);
+    const bom = (data.data || []).find(b => b.parent_code === block.dataset.rootCode);
+    if (!bom) {
+      block.remove();
+      return;
+    }
+    const open = Array.from(block.querySelectorAll(".pm-tree-children.open"), el => el.id);
+    const fresh = createBomRow(bom);
+    open.forEach(id => {
+      const row = fresh.querySelector(`[data-toggle-target="${CSS.escape(id)}"]`);
+      const target = fresh.querySelector(`#${CSS.escape(id)}`);
+      if (!row || !target) return;
+      target.classList.add("open");
+      row.classList.add("expanded");
+      const toggle = row.querySelector(".pm-tree-toggle:not(.pm-tree-leaf)");
+      if (toggle) toggle.textContent = "-";
+    });
+    block.replaceWith(fresh);
+  } catch (e) {
+    showToast("Saved, but the tree could not be refreshed. Reload the page.", "error");
+  }
+}
+
+// ── Move dialog ──
+async function pmOpenMoveDialog(controls) {
+  const block = controls.closest(".pm-tree-block");
+  const linkId = controls.dataset.rvLink;
+  const state = {
+    linkId,
+    block,
+    rootCode: block.dataset.rootCode,
+    // The version of the tree on screen, so a stale screen is rejected.
+    version: Number(block.dataset.structureVersion || 0),
+    requestId: pmNewRequestId(),
+    target: null,
+    info: null,
+    saving: false,
+  };
+  pmMoveState = state;
+
+  document.getElementById("pm-move-line").textContent = "Loading...";
+  document.getElementById("pm-move-search").value = "";
+  document.getElementById("pm-move-reason").value = "";
+  document.getElementById("pm-move-targets").innerHTML = "";
+  document.getElementById("pm-move-error").textContent = "";
+  pmRenderMoveEffect();
+  document.getElementById("pm-move-modal").classList.add("open");
+
+  let data;
+  try {
+    const res = await fetch(`/api/bom/link/${linkId}/move-options?root_code=${encodeURIComponent(state.rootCode)}`);
+    data = await res.json();
+  } catch (e) {
+    data = { success: false, error: "Could not reach the server. Try again." };
+  }
+  if (pmMoveState !== state) return;
+  if (!data.success) {
+    document.getElementById("pm-move-line").textContent = "This line cannot be moved.";
+    document.getElementById("pm-move-error").textContent = data.error || "Could not load the parents.";
+    return;
+  }
+  state.info = data;
+  document.getElementById("pm-move-line").innerHTML =
+    `<b>${esc(data.link.child_code)}</b> ${esc(data.link.description)}<br>Now under <b>${esc(data.link.parent_code)}</b>` +
+    (data.alternates.length ? `<br>Alternates moving with it: <b>${esc(data.alternates.join(", "))}</b>` : "");
+  pmRenderMoveTargets();
+  pmRenderMoveEffect();
+  document.getElementById("pm-move-search").focus();
+}
+
+function pmCloseMoveDialog() {
+  pmMoveState = null;
+  document.getElementById("pm-move-modal").classList.remove("open");
+}
+
+function pmRenderMoveTargets() {
+  const state = pmMoveState;
+  if (!state || !state.info) return;
+  const q = document.getElementById("pm-move-search").value.trim().toLowerCase();
+  const rows = state.info.targets.filter(t =>
+    !q || `${t.item_code} ${t.description}`.toLowerCase().includes(q));
+  document.getElementById("pm-move-targets").innerHTML = rows.map(t => `
+    <button type="button" class="pm-move-target ${state.target === t ? "selected" : ""}" data-move-target="${esc(t.item_code)}" ${t.unavailable ? "disabled" : ""}>
+      <span class="pm-tree-code">${esc(t.item_code)}</span>
+      <span class="pm-tree-desc" title="${esc(t.description)}">${esc(t.description || "—")}</span>
+      ${t.unavailable ? `<span class="pm-move-why">Already contains this item</span>` : ""}
+    </button>`).join("") || `<div class="pm-move-none">No matching parent in this assembly</div>`;
+}
+
+function pmRenderMoveEffect() {
+  const state = pmMoveState;
+  const info = state && state.info;
+  const target = state && state.target;
+  const uom = info ? info.link.uom : "";
+  document.getElementById("pm-move-before").textContent =
+    info ? `${formatMoveQty(info.effective_before)} ${uom}` : "—";
+  document.getElementById("pm-move-after").textContent =
+    target ? `${formatMoveQty(target.effective_after)} ${uom}` : "—";
+  const notes = [];
+  if (target && target.affected_top_level > 1) {
+    notes.push(`This changes ${target.affected_top_level} top-level assemblies, because one of these parents is shared.`);
+  }
+  if (target && info.hides_old_parent) {
+    notes.push(`${info.link.parent_code} will have no BOM number left, so it will no longer be listed in this tree.`);
+  }
+  const box = document.getElementById("pm-move-warning");
+  box.textContent = notes.join(" ");
+  box.style.display = notes.length ? "block" : "none";
+  document.getElementById("pm-move-confirm").disabled =
+    !target || state.saving || !document.getElementById("pm-move-reason").value.trim();
+}
+
+// Unlike formatBomQty, a real zero stays zero here.
+function formatMoveQty(value) {
+  return String(Number(Number(value).toFixed(3)));
+}
+
+async function pmConfirmMove() {
+  const state = pmMoveState;
+  const reason = document.getElementById("pm-move-reason").value.trim();
+  if (!state || !state.target || !reason || state.saving) return;
+  state.saving = true;
+  document.getElementById("pm-move-error").textContent = "";
+  pmRenderMoveEffect();
+  const data = await pmReviewPost(`/api/bom/link/${state.linkId}/move`, {
+    new_parent_code: state.target.item_code,
+    reason,
+    structure_version: state.version,
+    request_id: state.requestId,
+    root_code: state.rootCode,
+  });
+  state.saving = false;
+  if (!data.success) {
+    if (pmMoveState === state) {
+      document.getElementById("pm-move-error").textContent = data.error || "The move failed.";
+      pmRenderMoveEffect();
+    }
+    return;
+  }
+  if (pmMoveState === state) pmCloseMoveDialog();
+  showToast(`${data.moved.join(", ")} moved to ${data.new_parent_code} (change #${data.change_id})`, "success");
+  const blocks = new Set([state.block]);
+  [data.old_parent_code, data.new_parent_code].forEach(code => {
+    document.querySelectorAll(`[data-rv-assembly="${CSS.escape(code)}"]`).forEach(el => {
+      blocks.add(el.closest(".pm-tree-block"));
+    });
+  });
+  await Promise.all(Array.from(blocks).filter(Boolean).map(pmReloadBomBlock));
+}
+
+document.addEventListener("click", async e => {
+  const pick = e.target.closest("[data-move-target]");
+  if (pick && pmMoveState && pmMoveState.info) {
+    pmMoveState.target = pmMoveState.info.targets.find(t => t.item_code === pick.dataset.moveTarget);
+    pmRenderMoveTargets();
+    pmRenderMoveEffect();
+    return;
+  }
+  const button = e.target.closest("[data-rv-action]");
+  if (!button || button.disabled) return;
+  const action = button.dataset.rvAction;
+  const controls = button.closest(".pm-rv");
+  if (action === "incorrect") pmOpenRemarkForm(controls);
+  if (action === "move") pmOpenMoveDialog(controls);
+  if (action === "correct" || action === "signoff") {
+    button.disabled = true;
+    if (action === "signoff") {
+      await pmSignOffAssembly(button.closest(".pm-rv-head"));
+    } else {
+      pmCloseRemarkForm(controls.closest(".pm-tree-line"));
+      await pmSaveVerdict(controls, "CORRECT", "");
+    }
+    button.disabled = false;
+  }
+});
+
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("pm-move-search")?.addEventListener("input", pmRenderMoveTargets);
+  document.getElementById("pm-move-reason")?.addEventListener("input", pmRenderMoveEffect);
+});
+/* BOM_REVIEW_MOVE_V1_END */
+
 function bindPmTreeInteractions(container) {
   container.querySelectorAll("[data-toggle-target]").forEach(row => {
     row.addEventListener("click", e => {
-      if (e.target.closest(".pm-tree-clickable")) return;
+      if (e.target.closest(".pm-tree-clickable, .pm-rv, .pm-rv-head")) return;
 
       const targetId = row.dataset.toggleTarget;
       const target = container.querySelector(`#${CSS.escape(targetId)}`);

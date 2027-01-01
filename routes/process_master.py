@@ -220,9 +220,22 @@ def get_children(item_code):
         children = [_item_row_to_dict(r) for r in cursor.fetchall()]
         _enrich_items(cursor, children)
 
+        _ensure_bom_review_tables(cursor)
+        conn.commit()
+        line_reviews = _get_link_reviews(cursor, [c["link_id"] for c in children])
+        assembly_reviews = _get_assembly_reviews(
+            cursor, [item_code] + [c["item_code"] for c in children])
+        for child in children:
+            child["review"] = line_reviews.get(child["link_id"])
+            child["assembly_review"] = assembly_reviews.get(child["item_code"])
+
         cursor.close()
         conn.close()
-        return jsonify({"success": True, "children": children})
+        return jsonify({
+            "success": True,
+            "children": children,
+            "assembly_review": assembly_reviews.get(item_code),
+        })
     except Error as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
@@ -1561,7 +1574,7 @@ def get_item_changes(item_code):
         cursor = conn.cursor(dictionary=True)
         _ensure_change_log_table(cursor)
         cursor.execute("""
-            SELECT changed_at, changed_by, change_remark, action_type, old_data, new_data
+            SELECT id, changed_at, changed_by, change_remark, action_type, old_data, new_data
             FROM process_master_change_log
             WHERE item_code = %s
             ORDER BY changed_at DESC, id DESC
@@ -2045,6 +2058,16 @@ def get_processes():
 
 # ── BOM LINK CRUD ─────────────────────────────────────────────────────────
 
+# Every assembly above one item. Shared by add link and move link.
+_BOM_ANCESTORS_CTE = """
+    WITH RECURSIVE ancestors AS (
+        SELECT parent_code AS ancestor FROM bom_links WHERE child_code = %s
+        UNION
+        SELECT bl.parent_code FROM ancestors a JOIN bom_links bl ON bl.child_code = a.ancestor
+    )
+"""
+
+
 @process_master_bp.route("/api/bom/link", methods=["POST"])
 def add_bom_link():
     """Add a parent-child BOM link."""
@@ -2075,14 +2098,9 @@ def add_bom_link():
             return jsonify({"success": False, "error": f"Child '{child}' not found"}), 404
 
         # Check for circular reference: child must not be an ancestor of parent
-        cursor.execute("""
-            WITH RECURSIVE ancestors AS (
-                SELECT parent_code AS ancestor FROM bom_links WHERE child_code = %s
-                UNION
-                SELECT bl.parent_code FROM ancestors a JOIN bom_links bl ON bl.child_code = a.ancestor
-            )
-            SELECT 1 FROM ancestors WHERE ancestor = %s LIMIT 1
-        """, (parent, child))
+        cursor.execute(
+            _BOM_ANCESTORS_CTE + "SELECT 1 FROM ancestors WHERE ancestor = %s LIMIT 1",
+            (parent, child))
         if cursor.fetchone():
             cursor.close()
             conn.close()
@@ -3101,6 +3119,7 @@ def get_bom_tree_nested():
                 "quantity": str(row.get("quantity") or "1"),
                 "uom": row.get("uom") or "Nos.",
                 "cutting_size": row.get("cutting_size") or "",
+                "is_alternate": int(row.get("is_alternate") or 0),
             }
 
             if row.get("make_buy") == "A":
@@ -3138,8 +3157,25 @@ def get_bom_tree_nested():
             else:
                 tree[root_bom_no]["buy_items"].append(child)
 
+        # 6) Review verdicts, so the UI needs no extra round trips
+        _ensure_bom_review_tables(cursor)
+        conn.commit()
+        raw_rows = [raw for rows in raw_map.values() for raw in rows]
+        line_reviews = _get_link_reviews(
+            cursor, [r["link_id"] for r in direct_rows + raw_rows])
+        assembly_reviews = _get_assembly_reviews(
+            cursor, root_parent_codes + make_codes)
+        for raw in raw_rows:
+            raw["review"] = line_reviews.get(raw["link_id"])
+        for bom in tree.values():
+            bom["assembly_review"] = assembly_reviews.get(bom["parent_code"])
+            for child in bom["buy_items"] + bom["make_items"]:
+                child["review"] = line_reviews.get(child["link_id"])
+                child["assembly_review"] = assembly_reviews.get(child["child_code"])
+
         return jsonify({
             "success": True,
+            "permissions": _bom_review_permissions(),
             "total": total,
             "page": page,
             "per_page": per_page,
@@ -3319,7 +3355,7 @@ def get_bom_process_flow(bom_no):
 
 # DEV-only central route integration. Original server OEE route editing stays intact.
 from services.process_route_service import RouteError
-from auth_utils import api_required
+from auth_utils import api_required, current_access
 
 def _central_pm_enabled():
     from routes.job_cards import _central_route_release_enabled
@@ -3670,3 +3706,741 @@ def _central_assert_bulk_route_schema(cursor):
         raise RouteError("Unverified trigger on bom_links; bulk upload blocked.")
 
 
+# ── BOM REVIEW + NODE MOVE ────────────────────────────────────────────────
+# BOM_REVIEW_MOVE_V1
+# Two capabilities: a verdict per BOM line plus an assembly sign-off, and
+# moving a line to another parent. Moves apply at once, are logged in
+# process_master_change_log as BOM_LINK_MOVE, and can be reverted from there.
+
+BOM_REVIEW_KEY = "bom_review"
+BOM_MOVE_KEY = "bom_move"
+BOM_MOVE_ACTION = "BOM_LINK_MOVE"
+_BOM_FINAL_STATUSES = ("CORRECT", "INCORRECT", "CORRECTED")
+_bom_review_schema_ready = False
+
+
+class BomMoveError(Exception):
+    """A rejected review or move. The message is shown to the user."""
+
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def _ensure_bom_review_tables(cursor):
+    """Create the review tables and rights keys. The caller must commit."""
+    global _bom_review_schema_ready
+    if _bom_review_schema_ready:
+        return
+
+    _ensure_change_log_table(cursor)
+    # parent_code and child_code are copied in so a verdict survives the
+    # line being deleted later.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS bom_link_review (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            bom_link_id INT NOT NULL,
+            parent_code VARCHAR(30),
+            child_code VARCHAR(30),
+            verdict ENUM('CORRECT','INCORRECT') NOT NULL,
+            remark VARCHAR(1000) NULL,
+            reviewed_by INT,
+            reviewed_at DATETIME,
+            UNIQUE KEY uq_blr_link (bom_link_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS bom_review (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            item_code VARCHAR(30) NOT NULL,
+            bom_no VARCHAR(20) NULL,
+            status ENUM('PENDING','IN_REVIEW','CORRECT','INCORRECT','CORRECTED') NOT NULL,
+            remark VARCHAR(1000) NULL,
+            reviewed_by INT,
+            reviewed_at DATETIME,
+            structure_version INT NOT NULL DEFAULT 0,
+            UNIQUE KEY uq_br_item (item_code)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """)
+    # Listed in Page Rights so Admin can grant each one separately.
+    for key, label, order in (
+        (BOM_REVIEW_KEY, "Process Master: BOM Review", 110),
+        (BOM_MOVE_KEY, "Process Master: BOM Move", 111),
+    ):
+        cursor.execute("""
+            INSERT IGNORE INTO system_pages
+                (page_key, label, group_name, group_order, sort_order)
+            VALUES (%s, %s, 'Existing JMS', 20, %s)
+        """, (key, label, order))
+        cursor.execute("""
+            INSERT IGNORE INTO role_page_permissions (role, page_key, can_access)
+            VALUES ('admin', %s, 1)
+        """, (key,))
+    _bom_review_schema_ready = True
+
+
+def _bom_review_permissions():
+    """What the signed-in user may do, for rendering only."""
+    # app.py blocks every Plant Head write, so never offer the controls.
+    if str(session.get("role") or "").strip().lower() == "plant_head":
+        return {"review": False, "move": False}
+    return {
+        "review": current_access(BOM_REVIEW_KEY) == "full",
+        "move": current_access(BOM_MOVE_KEY) == "full",
+    }
+
+
+def _bom_in(codes):
+    return ",".join(["%s"] * len(codes))
+
+
+def _get_link_reviews(cursor, link_ids):
+    """Return {link_id: verdict details} for the given lines."""
+    link_ids = [i for i in link_ids if i]
+    if not link_ids:
+        return {}
+    cursor.execute(f"""
+        SELECT r.bom_link_id, r.verdict, r.remark, r.reviewed_by, r.reviewed_at,
+               COALESCE(NULLIF(u.full_name, ''), u.username) AS reviewer
+        FROM bom_link_review r
+        LEFT JOIN users u ON u.id = r.reviewed_by
+        WHERE r.bom_link_id IN ({_bom_in(link_ids)})
+    """, tuple(link_ids))
+    return {
+        r["bom_link_id"]: {
+            "verdict": r["verdict"],
+            "remark": r["remark"] or "",
+            "reviewed_by": r["reviewed_by"],
+            "reviewer": r["reviewer"] or "",
+            "reviewed_at": r["reviewed_at"].strftime("%Y-%m-%d %H:%M")
+            if r["reviewed_at"] else "",
+        }
+        for r in cursor.fetchall()
+    }
+
+
+def _get_assembly_reviews(cursor, item_codes):
+    """Return {item_code: status, progress and structure_version}."""
+    item_codes = list(dict.fromkeys(c for c in item_codes if c))
+    if not item_codes:
+        return {}
+    marks = _bom_in(item_codes)
+    result = {
+        code: {
+            "status": "PENDING", "structure_version": 0, "total": 0,
+            "reviewed": 0, "incorrect": 0, "remark": "",
+            "reviewer": "", "reviewed_at": "",
+        }
+        for code in item_codes
+    }
+    cursor.execute(f"""
+        SELECT bl.parent_code, COUNT(*) AS total,
+               COUNT(r.id) AS reviewed,
+               COALESCE(SUM(r.verdict = 'INCORRECT'), 0) AS incorrect
+        FROM bom_links bl
+        LEFT JOIN bom_link_review r ON r.bom_link_id = bl.id
+        WHERE bl.parent_code IN ({marks})
+        GROUP BY bl.parent_code
+    """, tuple(item_codes))
+    for r in cursor.fetchall():
+        if r["parent_code"] in result:
+            result[r["parent_code"]].update(
+                total=int(r["total"]), reviewed=int(r["reviewed"]),
+                incorrect=int(r["incorrect"]))
+    cursor.execute(f"""
+        SELECT b.item_code, b.status, b.remark, b.reviewed_at, b.structure_version,
+               COALESCE(NULLIF(u.full_name, ''), u.username) AS reviewer
+        FROM bom_review b
+        LEFT JOIN users u ON u.id = b.reviewed_by
+        WHERE b.item_code IN ({marks})
+    """, tuple(item_codes))
+    for r in cursor.fetchall():
+        if r["item_code"] in result:
+            result[r["item_code"]].update(
+                status=r["status"],
+                structure_version=int(r["structure_version"]),
+                remark=r["remark"] or "",
+                reviewer=r["reviewer"] or "",
+                reviewed_at=r["reviewed_at"].strftime("%Y-%m-%d %H:%M")
+                if r["reviewed_at"] else "")
+    for info in result.values():
+        # A line added after sign-off reopens the review.
+        if info["reviewed"] < info["total"] or not info["total"]:
+            info["status"] = "IN_REVIEW" if info["reviewed"] else "PENDING"
+        elif info["status"] == "PENDING":
+            info["status"] = "IN_REVIEW"
+    return result
+
+
+def _bom_clean_text(value, label, required=False):
+    text = str(value or "").strip()
+    if required and not text:
+        raise BomMoveError(f"{label} is required.")
+    if len(text) > 1000:
+        raise BomMoveError(f"{label} must be 1000 characters or fewer.")
+    return text
+
+
+def _bom_endpoint(work):
+    """Run one review/move request in a transaction with uniform errors."""
+    conn = cursor = None
+    try:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            data = {}
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+        _ensure_bom_review_tables(cursor)
+        conn.commit()
+        payload = work(cursor, data)
+        conn.commit()
+        return jsonify({"success": True, **payload})
+    except BomMoveError as e:
+        if conn:
+            conn.rollback()
+        return jsonify({"success": False, "error": str(e)}), e.status
+    except Error as e:
+        if conn:
+            conn.rollback()
+        if getattr(e, "errno", None) == 1062:
+            return jsonify({"success": False, "error":
+                            "The target assembly already contains this item."}), 409
+        return jsonify({"success": False, "error": str(e)}), 500
+    finally:
+        # Closing the connection also releases the move lock.
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+@process_master_bp.route("/api/bom/link/<int:link_id>/review", methods=["POST"])
+@api_required(BOM_REVIEW_KEY)
+def review_bom_link(link_id):
+    """Record a CORRECT or INCORRECT verdict on one BOM line."""
+    def work(cursor, data):
+        verdict = str(data.get("verdict") or "").strip().upper()
+        if verdict not in ("CORRECT", "INCORRECT"):
+            raise BomMoveError("Verdict must be CORRECT or INCORRECT.")
+        remark = str(data.get("remark") or "").strip()
+        if verdict == "INCORRECT" and not remark:
+            raise BomMoveError("A remark is required when a line is marked incorrect.")
+        remark = _bom_clean_text(remark, "Remark")
+
+        cursor.execute(
+            "SELECT id, parent_code, child_code, bom_no FROM bom_links WHERE id = %s FOR UPDATE",
+            (link_id,))
+        link = cursor.fetchone()
+        if not link:
+            raise BomMoveError("BOM line not found. Reload the page.", 404)
+        seen_parent = str(data.get("parent_code") or "").strip()
+        if seen_parent and seen_parent != link["parent_code"]:
+            raise BomMoveError(
+                f"This line has moved to {link['parent_code']} since you opened the page. Reload and review it there.", 409)
+
+        cursor.execute("""
+            INSERT INTO bom_link_review
+                (bom_link_id, parent_code, child_code, verdict, remark, reviewed_by, reviewed_at)
+            VALUES (%s, %s, %s, %s, %s, %s, NOW())
+            ON DUPLICATE KEY UPDATE
+                parent_code = VALUES(parent_code), child_code = VALUES(child_code),
+                verdict = VALUES(verdict), remark = VALUES(remark),
+                reviewed_by = VALUES(reviewed_by), reviewed_at = VALUES(reviewed_at)
+        """, (link_id, link["parent_code"], link["child_code"], verdict,
+              remark or None, session.get("user_id")))
+        # Any new verdict reopens an assembly that was already signed off.
+        _set_bom_review_status(cursor, link["parent_code"], "IN_REVIEW")
+        return {
+            "link_id": link_id,
+            "parent_code": link["parent_code"],
+            "review": _get_link_reviews(cursor, [link_id]).get(link_id),
+            "assembly_review": _get_assembly_reviews(
+                cursor, [link["parent_code"]])[link["parent_code"]],
+        }
+    return _bom_endpoint(work)
+
+
+def _bom_no_of(cursor, parent_code):
+    cursor.execute("""
+        SELECT MAX(NULLIF(bom_no, '')) AS bom_no FROM bom_links WHERE parent_code = %s
+    """, (parent_code,))
+    return cursor.fetchone()["bom_no"]
+
+
+def _set_bom_review_status(cursor, item_code, status, remark=None, signed=False):
+    cursor.execute("""
+        INSERT INTO bom_review (item_code, bom_no, status, remark, reviewed_by, reviewed_at)
+        VALUES (%s, %s, %s, %s, %s, IF(%s, NOW(), NULL))
+        ON DUPLICATE KEY UPDATE
+            bom_no = VALUES(bom_no), status = VALUES(status), remark = VALUES(remark),
+            reviewed_by = VALUES(reviewed_by), reviewed_at = VALUES(reviewed_at)
+    """, (item_code, _bom_no_of(cursor, item_code), status, remark or None,
+          session.get("user_id") if signed else None, 1 if signed else 0))
+
+
+def _bom_structure_was_corrected(cursor, item_code):
+    """True when logged moves leave this assembly different from how it began."""
+    cursor.execute("""
+        SELECT old_data, new_data FROM process_master_change_log
+        WHERE action_type = %s ORDER BY id
+    """, (BOM_MOVE_ACTION,))
+    span = {}
+    for row in cursor.fetchall():
+        old = _parse_json_column(row["old_data"]) or {}
+        new = _parse_json_column(row["new_data"]) or {}
+        first = span.get(old.get("link_id"), (old.get("parent_code"),))[0]
+        span[old.get("link_id")] = (first, new.get("parent_code"))
+    return any(a != b and item_code in (a, b) for a, b in span.values())
+
+
+@process_master_bp.route("/api/bom/item/<item_code>/review", methods=["POST"])
+@api_required(BOM_REVIEW_KEY)
+def review_bom_assembly(item_code):
+    """Sign off one assembly once every line directly under it has a verdict."""
+    def work(cursor, data):
+        remark = _bom_clean_text(data.get("remark"), "Remark")
+        cursor.execute("""
+            SELECT bl.id, bl.parent_code, r.verdict
+            FROM bom_links bl LEFT JOIN bom_link_review r ON r.bom_link_id = bl.id
+            WHERE bl.parent_code = %s FOR UPDATE
+        """, (item_code,))
+        lines = cursor.fetchall()
+        if not lines:
+            raise BomMoveError(f"{item_code} has no BOM lines to review.", 404)
+        code = lines[0]["parent_code"]
+        missing = sum(1 for r in lines if not r["verdict"])
+        if missing:
+            raise BomMoveError(
+                f"{missing} of {len(lines)} lines under {code} have no verdict yet.")
+        if any(r["verdict"] == "INCORRECT" for r in lines):
+            status = "INCORRECT"
+        elif _bom_structure_was_corrected(cursor, code):
+            status = "CORRECTED"
+        else:
+            status = "CORRECT"
+        _set_bom_review_status(cursor, code, status, remark, signed=True)
+        return {
+            "item_code": code,
+            "assembly_review": _get_assembly_reviews(cursor, [code])[code],
+        }
+    return _bom_endpoint(work)
+
+
+# ── Move validation ───────────────────────────────────────────────────────
+
+def _get_bom_ancestors(cursor, item_code):
+    cursor.execute(
+        _BOM_ANCESTORS_CTE + "SELECT ancestor FROM ancestors", (item_code,))
+    return {r["ancestor"] for r in cursor.fetchall()}
+
+
+def _get_top_levels(cursor, codes):
+    codes = list(codes)
+    cursor.execute(
+        f"SELECT DISTINCT child_code FROM bom_links WHERE child_code IN ({_bom_in(codes)})",
+        tuple(codes))
+    return set(codes) - {r["child_code"] for r in cursor.fetchall()}
+
+
+def _get_bom_link(cursor, link_id, lock=False):
+    cursor.execute(
+        "SELECT * FROM bom_links WHERE id = %s" + (" FOR UPDATE" if lock else ""),
+        (link_id,))
+    link = cursor.fetchone()
+    if not link:
+        raise BomMoveError("BOM line not found. Reload the page.", 404)
+    return link
+
+
+def _get_move_group(cursor, link):
+    """The line plus the alternates that must travel with it, primary first."""
+    if int(link.get("is_alternate") or 0):
+        raise BomMoveError(
+            f"{link['child_code']} is an alternate. Alternates follow their primary, so move the primary line instead.")
+    cursor.execute("""
+        SELECT * FROM bom_links
+        WHERE parent_code = %s AND make_buy <=> %s
+        ORDER BY COALESCE(sr_no, 999999), id
+    """, (link["parent_code"], link["make_buy"]))
+    siblings = cursor.fetchall()
+    alternates = [r for r in siblings if int(r["is_alternate"] or 0)]
+    if alternates and len(siblings) - len(alternates) > 1:
+        # bom_links does not record which primary an alternate belongs to.
+        kind = {"A": "MAKE", "I": "BUY"}.get(link["make_buy"], "")
+        names = ", ".join(r["child_code"] for r in alternates)
+        raise BomMoveError(
+            f"Cannot move {link['child_code']}: {link['parent_code']} has several {kind} lines and alternate {names}, "
+            "and the BOM does not record which line the alternate belongs to.")
+    return [link] + alternates
+
+
+def _check_move_target(cursor, group, target_code):
+    """Validate the target for every line in the group. Returns its real code."""
+    cursor.execute("""
+        SELECT i.item_code, i.item_type, i.make_default,
+               EXISTS(SELECT 1 FROM bom_links a WHERE a.child_code = i.item_code AND a.make_buy = 'A') AS used_make,
+               EXISTS(SELECT 1 FROM bom_links b WHERE b.child_code = i.item_code AND b.make_buy = 'I') AS used_buy
+        FROM items i WHERE i.item_code = %s
+    """, (target_code,))
+    item = cursor.fetchone()
+    if not item:
+        raise BomMoveError(f"Target parent '{target_code}' was not found in items.", 404)
+    target = item["item_code"]
+    made = item["make_default"] == "A" or item["used_make"]
+    bought = item["make_default"] == "I" or item["used_buy"]
+    if item["item_type"] == "RAW_MATERIAL":
+        raise BomMoveError(f"{target} is a raw material and cannot hold BOM lines.")
+    if bought and not made:
+        raise BomMoveError(f"{target} is a BUY item and cannot hold BOM lines.")
+    if item["item_type"] != "ASSEMBLY" and not made:
+        raise BomMoveError(f"{target} is not an assembly or a MAKE part, so it cannot hold BOM lines.")
+
+    if target == group[0]["parent_code"]:
+        raise BomMoveError(f"{group[0]['child_code']} is already under {target}.")
+    above_target = _get_bom_ancestors(cursor, target) | {target}
+    for row in group:
+        if row["child_code"] in above_target:
+            raise BomMoveError(
+                f"Cannot move {row['child_code']} under {target}: this would create a circular reference.")
+    for row in group:
+        cursor.execute(
+            "SELECT 1 AS found FROM bom_links WHERE parent_code = %s AND child_code = %s",
+            (target, row["child_code"]))
+        if cursor.fetchone():
+            raise BomMoveError(
+                f"{target} already contains {row['child_code']}. Nothing was moved or merged.", 409)
+    return target, above_target
+
+
+def _bom_order_ids(cursor, parent_code):
+    """Line ids of a parent in display order, locked for the move."""
+    cursor.execute("""
+        SELECT id FROM bom_links WHERE parent_code = %s
+        ORDER BY COALESCE(sr_no, 999999), id FOR UPDATE
+    """, (parent_code,))
+    return [r["id"] for r in cursor.fetchall()]
+
+
+def _resequence_bom_lines(cursor, ordered_ids):
+    for sr_no, link_id in enumerate(ordered_ids, start=1):
+        cursor.execute(
+            "UPDATE bom_links SET sr_no = %s WHERE id = %s AND NOT (sr_no <=> %s)",
+            (sr_no, link_id, sr_no))
+
+
+def _bom_link_snapshot(link, position):
+    return {
+        "link_id": link["id"],
+        "parent_code": link["parent_code"],
+        "bom_no": link["bom_no"],
+        "sr_no": link["sr_no"],
+        "position": position,
+        "quantity": str(link["quantity"]),
+        "uom": link["uom"],
+        "cutting_size": link["cutting_size"],
+    }
+
+
+def _find_move_by_request(cursor, request_id):
+    """The logged result of an earlier move call, or None."""
+    cursor.execute("""
+        SELECT id, item_code, old_data, new_data FROM process_master_change_log
+        WHERE action_type = %s
+          AND JSON_UNQUOTE(JSON_EXTRACT(new_data, '$.request_id')) = %s
+        ORDER BY id
+    """, (BOM_MOVE_ACTION, request_id))
+    rows = cursor.fetchall()
+    if not rows:
+        return None
+    old = _parse_json_column(rows[0]["old_data"])
+    new = _parse_json_column(rows[0]["new_data"])
+    return {
+        "change_id": rows[0]["id"],
+        "change_ids": [r["id"] for r in rows],
+        "link_id": old["link_id"],
+        "moved": [r["item_code"] for r in rows],
+        "old_parent_code": old["parent_code"],
+        "new_parent_code": new["parent_code"],
+        "root_code": new["root_code"],
+        "structure_version": new["structure_version"],
+        "affected_top_level": new["affected_top_level"],
+        "reverts_change_id": new.get("reverts_change_id"),
+    }
+
+
+def _take_bom_move_lock(cursor):
+    """One structural change at a time, released when the connection closes.
+
+    Two moves that are each valid alone could otherwise form a loop together.
+    Must run before any other read, so the transaction sees the latest data.
+    """
+    cursor.execute("SELECT GET_LOCK('jms_bom_link_move', 10) AS got")
+    if not cursor.fetchone()["got"]:
+        raise BomMoveError("Another BOM move is in progress. Try again.", 409)
+
+
+def _run_bom_move(cursor, data, link_id, target_code, revert=None):
+    """Validate and apply one move. revert is the parsed log row being undone."""
+    reason = _bom_clean_text(data.get("reason"), "Reason", required=True)
+    request_id = str(data.get("request_id") or "").strip()
+    if not request_id or len(request_id) > 64:
+        raise BomMoveError("request_id is required (64 characters or fewer).")
+    target_code = str(target_code or "").strip()
+    if not target_code:
+        raise BomMoveError("new_parent_code is required.")
+    try:
+        seen_version = int(data.get("structure_version"))
+    except (TypeError, ValueError):
+        raise BomMoveError("structure_version is required.")
+
+    # A repeat of a request that already succeeded returns that result.
+    done = _find_move_by_request(cursor, request_id)
+    if done:
+        same = (done["link_id"] == link_id
+                and done["new_parent_code"].upper() == target_code.upper()
+                and done["reverts_change_id"] == (revert["id"] if revert else None))
+        if not same:
+            raise BomMoveError("This request_id was already used for a different move.", 409)
+        return {**done, "replayed": True}
+
+    link = _get_bom_link(cursor, link_id, lock=True)
+    old_parent = link["parent_code"]
+    above_old = _get_bom_ancestors(cursor, old_parent) | {old_parent}
+
+    # The assembly the user was looking at. Without it, it must be unambiguous.
+    root = str(data.get("root_code") or (revert or {}).get("root_code") or "").strip()
+    if not root:
+        tops = _get_top_levels(cursor, above_old)
+        if len(tops) != 1:
+            raise BomMoveError(
+                f"{old_parent} is used by {len(tops)} top-level assemblies. Send root_code to say which one is open.")
+        root = tops.pop()
+    stale = BomMoveError(
+        f"The structure of {root} has changed since you opened it. Reload the page and try again.", 409)
+    if root not in above_old:
+        raise stale
+    cursor.execute(
+        "SELECT structure_version FROM bom_review WHERE item_code = %s FOR UPDATE", (root,))
+    row = cursor.fetchone()
+    if seen_version != (int(row["structure_version"]) if row else 0):
+        raise stale
+
+    if revert:
+        # The log already says exactly which lines travelled together.
+        if revert["reverted_by"]:
+            raise BomMoveError(
+                f"Change #{revert['id']} was already reverted by change #{revert['reverted_by']}.", 409)
+        group = [link] + [
+            _get_bom_link(cursor, i, lock=True) for i in revert["alternate_link_ids"]]
+        if any(r["parent_code"] != revert["new_parent_code"] for r in group):
+            raise BomMoveError(
+                f"{link['child_code']} has been moved again since change #{revert['id']}. Revert the later move first.", 409)
+    else:
+        group = _get_move_group(cursor, link)
+
+    target, above_target = _check_move_target(cursor, group, target_code)
+    if root not in above_target:
+        raise BomMoveError(f"{target} is not part of {root}. Choose a parent inside the same assembly.")
+
+    moved_ids = [r["id"] for r in group]
+    old_order = _bom_order_ids(cursor, old_parent)
+    new_order = _bom_order_ids(cursor, target)
+    before = [_bom_link_snapshot(r, old_order.index(r["id"]) + 1) for r in group]
+    if revert:
+        for place, moved_id in sorted(
+                (revert["positions"][i], i) for i in moved_ids):
+            new_order.insert(place - 1, moved_id)
+    else:
+        new_order += moved_ids
+
+    # bom_no names the parent's BOM, so a numbered line takes its new parent's.
+    target_bom_no = _bom_no_of(cursor, target)
+    for r in group:
+        bom_no = revert["bom_nos"][r["id"]] if revert else (
+            target_bom_no if r["bom_no"] else r["bom_no"])
+        cursor.execute(
+            "UPDATE bom_links SET parent_code = %s, bom_no = %s WHERE id = %s",
+            (target, bom_no, r["id"]))
+    _resequence_bom_lines(cursor, [i for i in old_order if i not in moved_ids])
+    _resequence_bom_lines(cursor, new_order)
+
+    # Every assembly above either parent now has a different structure.
+    affected = above_old | above_target
+    for code in sorted(affected):
+        cursor.execute("""
+            INSERT INTO bom_review (item_code, status, structure_version)
+            VALUES (%s, 'PENDING', 1)
+            ON DUPLICATE KEY UPDATE structure_version = structure_version + 1
+        """, (code,))
+    cursor.execute("""
+        DELETE r FROM bom_link_review r JOIN bom_links bl ON bl.id = r.bom_link_id
+        WHERE bl.parent_code IN (%s, %s)
+    """, (old_parent, target))
+    for code in (old_parent, target):
+        _set_bom_review_status(cursor, code, "PENDING")
+    cursor.execute("SELECT structure_version FROM bom_review WHERE item_code = %s", (root,))
+    new_version = int(cursor.fetchone()["structure_version"])
+    top_count = len(_get_top_levels(cursor, affected))
+
+    for index, r in enumerate(group):
+        after = _bom_link_snapshot(
+            _get_bom_link(cursor, r["id"]), new_order.index(r["id"]) + 1)
+        after.update(
+            request_id=request_id, root_code=root, structure_version=new_version,
+            affected_top_level=top_count)
+        if index == 0:
+            after["alternate_link_ids"] = moved_ids[1:]
+            if revert:
+                after["reverts_change_id"] = revert["id"]
+        else:
+            after["primary_link_id"] = group[0]["id"]
+        cursor.execute("""
+            INSERT INTO process_master_change_log
+                (item_code, action_type, old_data, new_data, change_remark, changed_by)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (
+            r["child_code"], BOM_MOVE_ACTION,
+            json.dumps(before[index], default=_json_default),
+            json.dumps(after, default=_json_default),
+            reason,
+            session.get("username") or session.get("full_name") or "System",
+        ))
+    return {**_find_move_by_request(cursor, request_id), "replayed": False}
+
+
+@process_master_bp.route("/api/bom/link/<int:link_id>/move", methods=["POST"])
+@api_required(BOM_MOVE_KEY)
+def move_bom_link(link_id):
+    """Move a BOM line, with its alternates, to another parent."""
+    def work(cursor, data):
+        _take_bom_move_lock(cursor)
+        return _run_bom_move(cursor, data, link_id, data.get("new_parent_code"))
+    return _bom_endpoint(work)
+
+
+@process_master_bp.route("/api/bom/change/<int:change_log_id>/revert", methods=["POST"])
+@api_required(BOM_MOVE_KEY)
+def revert_bom_change(change_log_id):
+    """Undo one BOM_LINK_MOVE by applying and logging the inverse move."""
+    def work(cursor, data):
+        _take_bom_move_lock(cursor)
+        cursor.execute("""
+            SELECT id, action_type, old_data, new_data
+            FROM process_master_change_log WHERE id = %s
+        """, (change_log_id,))
+        row = cursor.fetchone()
+        if not row:
+            raise BomMoveError(f"Change #{change_log_id} was not found.", 404)
+        if row["action_type"] != BOM_MOVE_ACTION:
+            raise BomMoveError(f"Change #{change_log_id} is not a BOM move and cannot be reverted here.")
+        old = _parse_json_column(row["old_data"])
+        new = _parse_json_column(row["new_data"])
+        if new.get("primary_link_id"):
+            raise BomMoveError(
+                "This row is an alternate that moved with its primary. Revert the primary's change instead.")
+        cursor.execute("""
+            SELECT id, old_data, new_data FROM process_master_change_log
+            WHERE action_type = %s AND JSON_EXTRACT(new_data, '$.request_id') = JSON_EXTRACT(%s, '$.request_id')
+        """, (BOM_MOVE_ACTION, json.dumps({"request_id": new["request_id"]})))
+        olds = [_parse_json_column(r["old_data"]) for r in cursor.fetchall()]
+        cursor.execute("""
+            SELECT MAX(id) AS id FROM process_master_change_log
+            WHERE action_type = %s AND JSON_EXTRACT(new_data, '$.reverts_change_id') = %s
+        """, (BOM_MOVE_ACTION, change_log_id))
+        reverted_by = cursor.fetchone()["id"]
+        return _run_bom_move(
+            cursor, data, old["link_id"], old["parent_code"],
+            revert={
+                "id": change_log_id,
+                "reverted_by": reverted_by,
+                "root_code": new["root_code"],
+                "new_parent_code": new["parent_code"],
+                "alternate_link_ids": new.get("alternate_link_ids") or [],
+                "positions": {o["link_id"]: o["position"] for o in olds},
+                "bom_nos": {o["link_id"]: o["bom_no"] for o in olds},
+            })
+    return _bom_endpoint(work)
+
+
+@process_master_bp.route("/api/bom/link/<int:link_id>/move-options", methods=["GET"])
+@api_required(BOM_MOVE_KEY)
+def get_bom_move_options(link_id):
+    """Possible parents inside one assembly, with the quantity effect of each."""
+    def work(cursor, data):
+        from decimal import Decimal
+        root = (request.args.get("root_code") or "").strip()
+        link = _get_bom_link(cursor, link_id)
+        group = _get_move_group(cursor, link)
+        above_old = _get_bom_ancestors(cursor, link["parent_code"]) | {link["parent_code"]}
+        if root not in above_old:
+            raise BomMoveError("This line is no longer part of that assembly. Reload the page.", 409)
+
+        cursor.execute("""
+            WITH RECURSIVE below AS (
+                SELECT child_code AS code FROM bom_links WHERE parent_code = %s
+                UNION
+                SELECT bl.child_code FROM below b JOIN bom_links bl ON bl.parent_code = b.code
+            )
+            SELECT parent_code, child_code, quantity FROM bom_links
+            WHERE parent_code = %s OR parent_code IN (SELECT code FROM below)
+        """, (root, root))
+        used_in = {}
+        codes = {root}
+        for r in cursor.fetchall():
+            used_in.setdefault(r["child_code"], []).append((r["parent_code"], r["quantity"]))
+            codes.add(r["child_code"])
+
+        memo = {root: Decimal(1)}
+
+        def per_root(code, path=()):
+            """How many of an item one top assembly needs, over all its paths."""
+            if code not in memo:
+                if code in path:
+                    return Decimal(0)
+                memo[code] = sum(
+                    (per_root(p, path + (code,)) * (q or 0) for p, q in used_in.get(code, [])),
+                    Decimal(0))
+            return memo[code]
+
+        cursor.execute(
+            f"SELECT item_code, item_description FROM items WHERE item_code IN ({_bom_in(codes)})",
+            tuple(codes))
+        names = {r["item_code"]: r["item_description"] or "" for r in cursor.fetchall()}
+
+        targets = []
+        for code in sorted(codes, key=lambda c: (c != root, c)):
+            if code == link["parent_code"]:
+                continue
+            entry = {"item_code": code, "description": names.get(code, "")}
+            try:
+                _, above = _check_move_target(cursor, group, code)
+            except BomMoveError as e:
+                # Duplicates stay visible so it is clear why they are not offered.
+                if e.status != 409:
+                    continue
+                entry["unavailable"] = str(e)
+            else:
+                entry["effective_after"] = str(per_root(code) * (link["quantity"] or 0))
+                entry["affected_top_level"] = len(_get_top_levels(cursor, above_old | above))
+            targets.append(entry)
+
+        cursor.execute("""
+            SELECT COUNT(*) AS n FROM bom_links
+            WHERE parent_code = %s AND NULLIF(bom_no, '') IS NOT NULL
+              AND id NOT IN (""" + _bom_in(group) + ")",
+            (link["parent_code"], *[r["id"] for r in group]))
+        return {
+            "link": {
+                "link_id": link["id"], "child_code": link["child_code"],
+                "description": names.get(link["child_code"], ""),
+                "parent_code": link["parent_code"],
+                "quantity": str(link["quantity"]), "uom": link["uom"] or "Nos.",
+            },
+            "root_code": root,
+            "effective_before": str(per_root(link["parent_code"]) * (link["quantity"] or 0)),
+            "alternates": [r["child_code"] for r in group[1:]],
+            # The tree lists parents by BOM number, so losing it hides them.
+            "hides_old_parent": bool(link["bom_no"]) and not cursor.fetchone()["n"],
+            "targets": targets,
+        }
+    return _bom_endpoint(work)
